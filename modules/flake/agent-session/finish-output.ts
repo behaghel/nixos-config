@@ -6,6 +6,22 @@ import type { PresentationOptions } from "./types.ts";
 import type { Outcome } from "./batch.ts";
 import { writeCleanupDiagnostics, type CleanupOutcome } from "./batch-output.ts";
 
+/** Observe terminal layout, never change its settings or infer consent. */
+export function cleanupTerminal(presentation: PresentationOptions): { columns: number; rows: number } | undefined {
+	if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY || process.env.TERM === "dumb" || presentation.verbose) return;
+	try {
+		const devices = [0, 1, 2].map((fd) => { const stat = fstatSync(fd); return `${stat.dev}:${stat.ino}:${stat.rdev}`; });
+		if (!devices.every((device) => device === devices[0])) return;
+		const options = { stdio: ["inherit", "pipe", "pipe"] as ["inherit", "pipe", "pipe"], encoding: "utf8" as const, timeout: 1000 };
+		const modes = spawnSync("stty", ["-a"], options);
+		if (modes.status !== 0 || !["echo", "icanon", "opost", "onlcr"].every((mode) => new RegExp(`(?:^|[\\s;])${mode}(?=$|[\\s;])`).test(modes.stdout))) return;
+		const size = spawnSync("stty", ["size"], options);
+		if (size.status !== 0 || !/^\d+\s+\d+\s*$/.test(size.stdout)) return;
+		const [rows, columns] = size.stdout.trim().split(/\s+/).map(Number);
+		return rows > 0 && columns > 0 ? { rows, columns } : undefined;
+	} catch { return; }
+}
+
 export interface CleanupScope {
 	slug: string;
 	worktreePath: string;
@@ -186,21 +202,7 @@ export class FinishOutput {
 		return this.render(false);
 	}
 
-	/** Observe terminal layout, never change its settings or infer consent. */
-	private terminal(): { columns: number; rows: number } | undefined {
-		if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY || process.env.TERM === "dumb" || this.options.verbose) return;
-		try {
-			const devices = [0, 1, 2].map((fd) => { const stat = fstatSync(fd); return `${stat.dev}:${stat.ino}:${stat.rdev}`; });
-			if (!devices.every((device) => device === devices[0])) return;
-			const options = { stdio: ["inherit", "pipe", "pipe"] as ["inherit", "pipe", "pipe"], encoding: "utf8" as const, timeout: 1000 };
-			const modes = spawnSync("stty", ["-a"], options);
-			if (modes.status !== 0 || !["echo", "icanon", "opost", "onlcr"].every((mode) => new RegExp(`(?:^|[\\s;])${mode}(?=$|[\\s;])`).test(modes.stdout))) return;
-			const size = spawnSync("stty", ["size"], options);
-			if (size.status !== 0 || !/^\d+\s+\d+\s*$/.test(size.stdout)) return;
-			const [rows, columns] = size.stdout.trim().split(/\s+/).map(Number);
-			return rows > 0 && columns > 0 ? { rows, columns } : undefined;
-		} catch { return; }
-	}
+	private terminal() { return cleanupTerminal(this.options); }
 
 	confirm(force = false): boolean {
 		const question = force ? "Discard these assets? [y/N]" : "Remove these assets? [y/N]";

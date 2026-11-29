@@ -199,11 +199,11 @@ export function captureProcesses(): ProcessSnapshot {
 
 // Shared by batch and single-session non-forced cleanup. Every unsettled
 // operation blocks: PID absence means interruption, not successful completion.
-export function inspectWorktreeActivity(metadata: SessionMetadata, snapshot = captureProcesses()) {
+export function inspectWorktreeActivity(metadata: SessionMetadata, snapshot = captureProcesses(), allowInterrupted = false) {
 	const blockers: Candidate["blockers"] = [];
 	const operations = (metadata.activeOperations ?? []).map((operation) => {
 		const observation = inspectActiveOperation(operation);
-		blockers.push({ reason: observation.state === "live" ? "live-operation" : "uncertain-operation",
+		if (!allowInterrupted || observation.state !== "interrupted") blockers.push({ reason: observation.state === "live" ? "live-operation" : "uncertain-operation",
 			problem: `Managed operation ${operation.id} (pid ${operation.pid}, ${operation.hostname}): ${observation.state}${observation.problem ? ` (${observation.problem})` : ""}${observation.state === "interrupted" ? `; review with ${sessionCommand(metadata.slug, "activity reconcile")}` : ""}` });
 		return { ...operation, ...observation };
 	});
@@ -252,7 +252,7 @@ function metadataHash(root: string, slug: string, commonDirectory?: string): str
 }
 
 export function inspectCandidate(root: string, invocationRoot: string, slug: string, options: BatchFinishOptions,
-	now = Date.now(), processes?: ProcessSnapshot, report?: ProgressReporter, sharedContext?: ExactInspectionContext, requireInactivity = true, branchScope: "owned" | "worktree-history" = "owned"): Candidate {
+	now = Date.now(), processes?: ProcessSnapshot, report?: ProgressReporter, sharedContext?: ExactInspectionContext, requireInactivity = true, branchScope: "owned" | "worktree-history" = "owned", reviewDirty = false, allowInterrupted = false): Candidate {
 	const candidate: Candidate = { slug, reason: "eligible", blockers: [], inspectionComplete: true };
 	const block = (reason: string, problem?: string) => candidate.blockers.push({ reason, ...(problem ? { problem } : {}) });
 	const finish = () => {
@@ -312,11 +312,11 @@ export function inspectCandidate(root: string, invocationRoot: string, slug: str
 		} catch (error) { candidate.inspectionComplete = false; block("unresolved-evidence", `Native worktree evidence unavailable: ${String(error)}`); }
 		// Preview shares one observed process catalogue. Apply captures a fresh
 		// one here, after potentially expensive metadata work, for each target.
-		const activity = inspectWorktreeActivity(metadata, processes);
+		const activity = inspectWorktreeActivity(metadata, processes, allowInterrupted);
 		candidate.processEvidence = { observedAt: activity.snapshot.observedAt, source: processes ? "preview-snapshot" : "apply-recheck", pids: activity.pids, operations: activity.operations, ...(activity.snapshot.problem ? { problem: activity.snapshot.problem } : {}) };
 		if (activity.snapshot.problem) candidate.inspectionComplete = false;
 		for (const blocker of activity.blockers) block(blocker.reason, blocker.problem);
-		if (!candidate.blockers.length) {
+		if (candidate.blockers.every(({ reason }) => reviewDirty && reason === "dirty")) {
 			const branches = Object.fromEntries([...new Set([...status.ownedBranches, status.currentBranch!])].sort()
 				.map((branch) => [branch, git(root, ["rev-parse", "--verify", `refs/heads/${branch}`])]));
 			const snapshot = { slug, worktreePath: metadata.worktreePath, metadataHash: metadataHash(root, slug, sharedContext?.commonDirectory), branches };

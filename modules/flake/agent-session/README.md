@@ -247,6 +247,48 @@ stops later deletions. Failure after native removal is reported as partial or
 uncertain; no automatic rollback, force fallback or replay authorization is
 implied. Inspect interrupted cleanup before taking further action.
 
+## Finish one session
+
+Run `as <slug> finish` from another worktree to see the named session’s assets
+and their readiness. When no review is needed, a ready session finishes without
+a prompt, even in a pipe: it removes the worktree, deletes verified session-owned local branches
+that are merged into an eligible local branch, and archives the session record. No remote
+assets are modified. The archive is outside `as list` and does not reserve the
+slug; normal Git branch-name collision checks still apply when creating a
+session.
+
+At a terminal, confirmed direct children appear collapsed and unselected.
+Open **Review child sessions** to select children and check their readiness. If
+one is blocked, recheck it or deselect it to proceed with the rest. The final
+prompt lists which sessions finish and which children stay. Without a terminal,
+children are never selected.
+
+Use **Finish all** in the terminal review to expand confirmed descendants and
+approve the displayed cleanup together, including any listed discards. Blocked
+sessions stay untouched; you can recheck them or proceed with the others. In an
+individual review, dirty-worktree discard and deletion of verified owned,
+unmerged branches are separate, default-No choices. Declining to discard dirty
+work leaves that session alone. The final review lists changed paths and
+unmerged branch tips; changed evidence requires a fresh review.
+
+Plain `finish` notes a verified interrupted operation but does not require
+acknowledgment or assume success. If the session is archived, the original
+operation evidence is saved as interrupted. A live or unverifiable operation
+still blocks cleanup; stop the work and recheck. Without a terminal, unresolved
+decisions are reported without applying cleanup.
+
+In personal `agent-session/config.json` (under `$XDG_CONFIG_HOME`, or
+`~/.config`), set `branches` to `preserve` to keep branches or `records` to
+`delete` to remove finished records instead of archiving them. `mergeBranches`
+sets the list of local branches that count as merge targets for plain `finish`
+(default: `["master", "main"]`). A merge into any one is enough. The table shows
+`merged` or `unmerged` without naming the target. These settings do
+not waive ownership, merge, activity or artifact checks. Plain `finish` lists
+ignored artifacts approved by project policy as ready to remove; they do not
+require separate approval. Ignored files outside that policy still block
+cleanup. Explicit receipt-based and other flagged finish modes retain their
+own contracts below.
+
 ## Session-tree ownership and guarded finish
 
 ```sh

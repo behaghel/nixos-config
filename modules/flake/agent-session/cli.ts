@@ -5,7 +5,7 @@ import { sessionDirectory, resolveSessionTarget } from "./sessions.ts";
 import { create, createBranch, runInSession, launch, resume, start, repair } from "./lifecycle.ts";
 import { showInventory, showStatus, showExactStatus } from "./inspection.ts";
 import { doctor } from "./doctor.ts";
-import { finish, finishBulk, finishSessionTree } from "./finish.ts";
+import { finish, finishBulk, finishScopedSession, finishSessionTree } from "./finish.ts";
 import { finishWorktreeBranches } from "./finish-branches.ts";
 import { batchFinish } from "./batch.ts";
 import { reconcileActivity, touchActivity } from "./activity.ts";
@@ -30,7 +30,7 @@ import {
 } from "./arguments.ts";
 import { completionCandidates, completionScript } from "./completion.ts";
 
-export function main(args: string[]): number {
+export async function main(args: string[]): Promise<number> {
 	let humanError = true;
 	try {
 		const invocation = parseInvocation(args);
@@ -159,7 +159,9 @@ export function main(args: string[]): number {
 			if (invocation.global && options.slug) throw legacySessionSyntax(command);
 			const invocationRoot = repositoryRoot();
 			const root = primaryRoot(invocationRoot);
-			if (options.branches) {
+			if (options.scopedReview) {
+				return await finishScopedSession(root, invocationRoot, resolveSessionTarget(options.slug!, invocationRoot), options);
+			} else if (options.branches) {
 				return finishWorktreeBranches(root, invocationRoot, resolveSessionTarget(options.slug!, invocationRoot), options.keepBranch, options.dryRun, options.json, options);
 			} else if (options.slug && options.all) {
 				return finishSessionTree(root, invocationRoot, resolveSessionTarget(options.slug, invocationRoot),
@@ -213,5 +215,5 @@ export function main(args: string[]): number {
 if (import.meta.main) {
 	// Let pending stdout/stderr writes drain before Node exits, including JSON
 	// responses larger than a pipe buffer. An immediate exit can truncate them.
-	process.exitCode = main(process.argv.slice(2));
+	process.exitCode = await main(process.argv.slice(2));
 }

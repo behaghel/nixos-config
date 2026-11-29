@@ -2080,12 +2080,110 @@ describe("interrupted activity reconciliation", () => {
 		const bin = join(fixture.root, "bin"); mkdirSync(bin);
 		const lsof = join(bin, "lsof");
 		writeFileSync(lsof, "#!/bin/sh\nprintf 'p1\\000fcwd\\000n/\\000\\n'\n", { mode: 0o755 });
-		const environment = { PATH: `${bin}:${process.env.PATH}` };
+		const environment = { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: join(fixture.root, "personal-config") };
 		const args = ["human", "activity", "reconcile"];
 		const preview = () => runCli(fixture.checkout, [...args, "--dry-run", "--json"], environment);
 		const terminal = (answer: string, mutation = "") => runFixtureOnTerminal(fixture, ["node", cliScript, ...args], answer, mutation, environment, metadata.worktreePath);
 		return { ...fixture, metadata, operation, record, lsof, environment, args, preview, terminal };
 	}
+
+	it("plain finish archives verified interruptions without requiring acknowledgment", () => {
+		const fixture = setup();
+		try {
+			const other = JSON.parse(runCli(fixture.checkout, ["unrelated-legacy", "create", "--json"]).stdout).session;
+			const { sessionId, parentSessionId, branches, ...legacy } = other;
+			writeFileSync(sessionMetadataPath(fixture.checkout, legacy.slug), JSON.stringify({ ...legacy, version: 1 }));
+			const args = ["human", "finish"];
+			const recursive = runCli(fixture.checkout, ["human", "finish", "--all", "--dry-run"], fixture.environment);
+			expect(recursive.status).toBe(0);
+			expect(recursive.stdout).not.toContain(legacy.slug);
+			expect(existsSync(fixture.metadata.worktreePath)).toBe(true);
+			const done = runCli(fixture.checkout, args, fixture.environment);
+			if (done.status !== 0) throw new Error(done.stdout + done.stderr);
+			expect(done.stdout).toContain("Previous operation interrupted");
+			expect(done.stdout).not.toContain("Acknowledge");
+			expect(done.stdout).not.toContain(legacy.slug);
+			expect(existsSync(fixture.metadata.worktreePath)).toBe(false);
+			const archived = JSON.parse(readFileSync(join(dirname(dirname(fixture.record)), "archive", `${fixture.metadata.sessionId}.json`), "utf8"));
+			expect(archived.finishedAt).toBeTruthy();
+			expect(archived.interruptedOperations).toEqual([{ ...fixture.operation, outcome: "interrupted" }]);
+			expect(archived.activeOperations).toEqual([]);
+			expect(runCli(fixture.checkout, ["list", "--json"], fixture.environment).stdout).not.toContain('"slug": "human"');
+			expect(git(fixture.checkout, "branch", "--list", fixture.metadata.branch)).toBe("");
+			const replacement = runCli(fixture.checkout, ["human", "create", "--json"], fixture.environment);
+			expect(replacement.status).toBe(0);
+			expect(JSON.parse(replacement.stdout).session.sessionId).not.toBe(fixture.metadata.sessionId);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("plain finish retires a clean worktree without a terminal", () => {
+		const fixture = setup();
+		try {
+			writeFileSync(fixture.record, JSON.stringify({ ...fixture.metadata, activeOperations: [] }));
+			const done = runCli(fixture.checkout, ["human", "finish"], fixture.environment);
+			if (done.status !== 0) throw new Error(done.stdout + done.stderr);
+			expect(done.stdout).toMatch(/ASSET\s+TYPE\s+STATE\s+DETAIL/);
+			expect(done.stdout).toMatch(/^\.worktrees\/human\s+Worktree\s+Ready/m);
+			expect(done.stdout).toMatch(/^agent\/human\s+Local branch\s+Ready\s+Delete · merged$/m);
+			expect(done.stdout).not.toContain("refs/heads/master");
+			expect(done.stdout).toMatch(/^human\s+Session record\s+Ready\s+Archive$/m);
+			expect(done.stdout).not.toContain(fixture.metadata.worktreePath);
+			expect(done.stdout).toContain("Archived");
+			expect(existsSync(fixture.metadata.worktreePath)).toBe(false);
+			expect(existsSync(fixture.record)).toBe(false);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	});
+
+	it("plain finish respects branch and record preferences without a terminal", () => {
+		const fixture = setup();
+		try {
+			writeFileSync(fixture.record, JSON.stringify({ ...fixture.metadata, activeOperations: [] }));
+			const directory = join(fixture.environment.XDG_CONFIG_HOME, "agent-session");
+			mkdirSync(directory, { recursive: true });
+			writeFileSync(join(directory, "config.json"), JSON.stringify({ branches: "preserve", records: "delete" }));
+			const result = runCli(fixture.checkout, ["human", "finish"], fixture.environment);
+			if (result.status !== 0) throw new Error(result.stdout + result.stderr);
+			expect(result.stdout).toContain("Deleted session record");
+			expect(existsSync(join(dirname(dirname(fixture.record)), "archive"))).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", fixture.metadata.branch)).toContain(fixture.metadata.branch);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	});
+
+	it("plain finish recognizes a merge into any configured local branch without naming the base", () => {
+		const fixture = setup();
+		try {
+			writeFileSync(fixture.record, JSON.stringify({ ...fixture.metadata, activeOperations: [] }));
+			git(fixture.metadata.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Release work");
+			git(fixture.checkout, "branch", "release", fixture.metadata.branch);
+			const args = ["human", "finish"];
+			const before = runCli(fixture.checkout, args, fixture.environment);
+			expect(before.status).toBe(1);
+			expect(before.stdout).toMatch(/Review\s+Unmerged · [a-f0-9]{12}$/m);
+			const directory = join(fixture.environment.XDG_CONFIG_HOME, "agent-session");
+			mkdirSync(directory, { recursive: true });
+			writeFileSync(join(directory, "config.json"), JSON.stringify({ mergeBranches: ["master", "main", "release"] }));
+			const after = runCli(fixture.checkout, args, fixture.environment);
+			if (after.status !== 0) throw new Error(after.stdout + after.stderr);
+			expect(after.stdout).toMatch(/Ready\s+Delete · merged$/m);
+			expect(after.stdout).not.toContain("release");
+			expect(git(fixture.checkout, "branch", "--list", fixture.metadata.branch)).toBe("");
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("plain finish never offers to acknowledge a live operation", () => {
+		const fixture = setup();
+		try {
+			const live = JSON.stringify({ ...fixture.metadata, activeOperations: [{ ...fixture.operation, pid: process.pid }] });
+			writeFileSync(fixture.record, live);
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "human", "finish"], "n\n", "", fixture.environment);
+			expect(result.status).toBe(1);
+			expect(result.output).toContain("Operation live");
+			expect(result.output).toContain("Recheck readiness?");
+			expect(result.output).not.toContain("Acknowledge");
+			expect(readFileSync(fixture.record, "utf8")).toBe(live);
+			expect(existsSync(fixture.metadata.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	});
 
 	it("reports interrupted activity in doctor without mutating the session", () => {
 		const fixture = setup();
@@ -3159,7 +3257,7 @@ os.close(slave)
 output, answered, prompt_count = b'', False, 0
 answers = json.loads(sys.argv[2])
 try:
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + int(os.environ.get('TEST_PTY_TIMEOUT', '60'))
     while time.monotonic() < deadline:
         if select.select([master], [], [], 0.05)[0]:
             try:
@@ -3171,12 +3269,16 @@ try:
             if not chunk:
                 break
             output += chunk
-            if output.count(b'[y/N]') > prompt_count and prompt_count < len(answers):
+            marker = os.environ.get('TEST_PTY_PROMPT', '[y/N]').encode()
+            if output.count(marker) > prompt_count and prompt_count < len(answers):
                 worktree = sys.argv[3]
                 mutation = sys.argv[4] if prompt_count == len(answers) - 1 else ''
                 if mutation == 'artifact':
                     with open(os.path.join(worktree, '.cache', 'tasks.sqlite'), 'w') as data:
                         data.write('new data during confirmation')
+                elif mutation == 'dirty-content':
+                    with open(os.path.join(worktree, 'unfinished'), 'w') as data:
+                        data.write('modified')
                 elif mutation == 'unapproved':
                     with open(os.path.join(worktree, '.pre-commit-config.yaml'), 'w') as data:
                         data.write('retain unapproved data')
@@ -3244,6 +3346,176 @@ finally:
 	if (result.status !== 0) throw new Error(result.stderr);
 	return JSON.parse(result.stdout);
 }
+
+describe("plain finish child selection", () => {
+	function setup() {
+		const fixture = createRepositoryFixture("agent-session-finish-children-");
+		writeConfig(fixture.checkout, createFakeAgent(fixture.root, join(fixture.root, "agent-log")));
+		const bin = join(fixture.root, "bin"); mkdirSync(bin);
+		writeFileSync(join(bin, "lsof"), "#!/bin/sh\nprintf 'p1\\000fcwd\\000n/\\000\\n'\n", { mode: 0o755 });
+		const environment = { PATH: `${bin}:${process.env.PATH}`, XDG_CONFIG_HOME: join(fixture.root, "personal-config") };
+		const create = (cwd: string, slug: string) => {
+			const result = runCli(cwd, [slug, "create", "--json"], { ...environment, AGENT_SESSION_CONFIG: runtimeConfigPath(fixture.checkout) });
+			if (result.status !== 0) throw new Error(result.stderr);
+			return JSON.parse(result.stdout).session;
+		};
+		try {
+			const parent = create(fixture.checkout, "parent");
+			const blocked = create(parent.worktreePath, "blocked-child");
+			const ready = create(parent.worktreePath, "ready-child");
+			const unrelated = create(fixture.checkout, "unrelated-root");
+			writeFileSync(join(blocked.worktreePath, "unfinished"), "keep this\n");
+			return { ...fixture, parent, blocked, ready, unrelated, environment, create };
+		} catch (error) { rmSync(fixture.root, { recursive: true, force: true }); throw error; }
+	}
+
+	it("starts collapsed, then lets the operator deselect a blocked child and finish the rest", () => {
+		const fixture = setup();
+		try {
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"],
+				["n\n", "y\n", "y\n", "y\n", "n\n", "y\n"], "", fixture.environment);
+			if (result.status !== 0) throw new Error(result.output);
+			const opening = result.output.split("Review child sessions?")[0].replace(/\x1b\[[0-9;]*m/g, "");
+			expect(opening).toMatch(/ASSET\s+TYPE\s+STATE\s+DETAIL/);
+			expect(opening).toContain("2 unselected");
+			expect(opening).not.toContain("blocked-child");
+			expect(result.output).toContain("Uncommitted changes");
+			expect(result.output).toContain("Keep: blocked-child");
+			expect(result.output).not.toContain("unrelated-root");
+			expect(existsSync(fixture.parent.worktreePath)).toBe(false);
+			expect(existsSync(fixture.ready.worktreePath)).toBe(false);
+			expect(readFileSync(join(fixture.blocked.worktreePath, "unfinished"), "utf8")).toBe("keep this\n");
+			const record = JSON.parse(readFileSync(sessionMetadataPath(fixture.checkout, "blocked-child"), "utf8"));
+			expect(record.parentSessionId).toBe(fixture.parent.sessionId);
+			expect(runCli(fixture.checkout, ["blocked-child", "list", "--inspect", "--json"], fixture.environment).status).toBe(0);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("refuses the whole selection if a child changes during final confirmation", () => {
+		const fixture = setup();
+		try {
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"],
+				["n\n", "y\n", "n\n", "y\n", "y\n"], "head", fixture.environment, fixture.ready.worktreePath);
+			expect(result.status).toBe(1);
+			expect(result.output).toContain("scope changed for ready-child");
+			expect(result.output).toContain("No local assets removed.");
+			for (const session of [fixture.parent, fixture.ready, fixture.blocked]) expect(existsSync(session.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("keeps a dirty session untouched if discard is declined, and preserves an unmerged branch independently", () => {
+		const fixture = setup();
+		try {
+			const session = fixture.ready;
+			git(session.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unmerged work");
+			writeFileSync(join(session.worktreePath, "unfinished"), "keep until approved");
+			const args = [session.slug, "finish"];
+			expect(runCli(fixture.checkout, args, fixture.environment).status).toBe(1);
+			const declined = runFixtureOnTerminal(fixture, ["node", cliScript, ...args], ["n\n", "n\n"], "", fixture.environment);
+			expect(declined.status).toBe(1);
+			expect(declined.output).not.toContain("Delete unmerged branch agent/ready-child at");
+			expect(existsSync(join(session.worktreePath, "unfinished"))).toBe(true);
+			const done = runFixtureOnTerminal(fixture, ["node", cliScript, ...args], ["n\n", "y\n", "n\n", "y\n"], "", fixture.environment);
+			if (done.status !== 0) throw new Error(done.output);
+			expect(done.output.split("\r\nFinish: ")[1].replace(/\x1b\[[0-9;]*m/g, "")).toMatch(/Local branch\s+Keep\s+Unmerged/);
+			expect(existsSync(session.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", session.branch)).toContain(session.branch);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("updates a leaf's plan in place, or appends only changed rows when redraw is unsafe", () => {
+		const fixture = setup();
+		try {
+			const session = fixture.ready;
+			git(session.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unmerged work");
+			for (const rows of ["50", "6"]) {
+				const result = runFixtureOnTerminal(fixture, ["node", cliScript, session.slug, "finish"], ["y\n", "n\n"], "", {
+					...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: rows, TEST_PTY_COLUMNS: "120",
+				});
+				expect(result.status).toBe(1);
+				expect(result.output).toContain("Review all pending changes?");
+				expect(result.output).not.toContain("including descendants");
+				expect(result.output).toContain("Apply this plan? [y/N]");
+				const rewound = /\x1b\[\d+A\x1b\[J/.test(result.output);
+				expect(rewound).toBe(rows === "50");
+				if (!rewound) expect(result.output.match(/\.worktrees\/ready-child/g)).toHaveLength(1);
+				expect(existsSync(session.worktreePath)).toBe(true);
+			}
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	for (const mutation of ["", "head", "dirty-content"]) {
+		it(`finish all previews the cascade and ${mutation ? `rejects changed ${mutation}` : "keeps live descendants"}`, () => {
+			const fixture = setup();
+			try {
+				const grandchild = fixture.create(fixture.ready.worktreePath, "grandchild");
+				git(grandchild.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unmerged work");
+				const tip = git(grandchild.worktreePath, "rev-parse", "HEAD");
+				const recordPath = sessionMetadataPath(fixture.checkout, fixture.blocked.slug);
+				writeFileSync(recordPath, JSON.stringify({ ...fixture.blocked, activeOperations: [{ id: "live-child", pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() }] }));
+				writeFileSync(join(fixture.parent.worktreePath, "unfinished"), "original");
+				const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], ["y\n", "n\n", "y\n"], mutation,
+					fixture.environment, mutation === "head" ? grandchild.worktreePath : fixture.parent.worktreePath);
+				expect(result.output).toContain("Discard");
+				expect(result.output.match(/Finish · parent/g)).toHaveLength(1);
+				expect(result.output).toContain("Apply this plan? [y/N]");
+				if (!mutation) {
+					const applying = result.output.split("Apply this plan? [y/N]")[1];
+					expect(applying).toMatch(/Checking 1\/3 · grandchild[\s\S]*Removing worktree · grandchild[\s\S]*Deleting branch · agent\/grandchild[\s\S]*Archiving record · grandchild[\s\S]*Finished · grandchild/);
+				}
+				expect(result.output).toContain("unfinished");
+				const finalReview = result.output.split("\r\nFinish: ")[1].replace(/\x1b\[[0-9;]*m/g, "");
+				expect(finalReview).toMatch(/ASSET\s+TYPE\s+STATE\s+DETAIL/);
+				expect(finalReview).toContain(tip.slice(0, 12));
+				expect(result.output).not.toContain(tip);
+				expect(finalReview).toContain("parent:unfinished");
+				expect(finalReview).toContain(grandchild.branch);
+				expect(finalReview).not.toContain(`grandchild:${grandchild.branch}`);
+				expect(result.output).toContain("Operation live");
+				expect(result.output).not.toContain("unrelated-root");
+				expect(result.status).toBe(mutation ? 1 : 0);
+				for (const entry of [fixture.parent, fixture.ready, grandchild]) expect(existsSync(entry.worktreePath)).toBe(Boolean(mutation));
+				expect(existsSync(fixture.blocked.worktreePath)).toBe(true);
+				expect(git(fixture.checkout, "branch", "--list", grandchild.branch) !== "").toBe(Boolean(mutation));
+			} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+		}, 90000);
+	}
+
+	it("opens a ready session in an interactive table and lets the operator keep its branch", () => {
+		const fixture = setup();
+		try {
+			const session = fixture.ready;
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "24", TEST_PTY_COLUMNS: "100", TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "10", NO_COLOR: "" };
+			const run = (keys: string) => runFixtureOnTerminal(fixture, ["node", cliScript, session.slug, "finish"], keys, "", env);
+			const quit = run("q");
+			expect(quit.status).toBe(0);
+			expect(quit.output).toMatch(/\x1b\[7mFinish · ready-child/);
+			expect(quit.output).toMatch(/\x1b\[7mUp\/Down: Move.*Enter: Finish/);
+			expect(quit.output).toMatch(/\x1b\[32mReady/);
+			expect(quit.output).toMatch(/\x1b\[36mTYPE/);
+			expect(existsSync(session.worktreePath)).toBe(true);
+			const applied = run("\x1b[B \ry");
+			if (applied.status !== 0) throw new Error(applied.output);
+			expect(applied.output).toContain("Finish selected assets? Y: Yes");
+			expect(applied.output).toContain("Checking 1/1");
+			expect(applied.output).toContain("Removing worktree");
+			expect(applied.output).toContain("\x1b[?1049l");
+			expect(existsSync(session.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", session.branch)).toContain(session.branch);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("leaves children untouched without a terminal", () => {
+		const fixture = setup();
+		try {
+			const result = runCli(fixture.checkout, ["parent", "finish"], fixture.environment);
+			if (result.status !== 0) throw new Error(result.stdout + result.stderr);
+			expect(result.stdout).not.toContain("blocked-child");
+			expect(existsSync(fixture.parent.worktreePath)).toBe(false);
+			for (const child of [fixture.ready, fixture.blocked, fixture.unrelated]) expect(existsSync(child.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+});
 
 function finishOnTerminal(fixture: ReturnType<typeof createRepositoryFixture>, args: string[], answer: string, mutation = "") {
 	return runFixtureOnTerminal(fixture, ["node", cliScript, ...args], answer, mutation);
@@ -3891,11 +4163,36 @@ write(JSON.stringify({ resize, output: chunks.join('') }));`;
 		});
 	}
 
+	it("plain finish removes project-disposable ignored artifacts without a separate prompt", () => {
+		const fixture = createHumanFinishFixture();
+		try {
+			writeFileSync(join(fixture.worktree, ".cache", "tasks.sqlite"), "modified disposable data");
+			const result = runCli(fixture.checkout, ["human", "finish"], { XDG_CONFIG_HOME: join(fixture.root, "personal-config") });
+			if (result.status !== 0) throw new Error(result.stdout + result.stderr);
+			expect(result.stdout).toMatch(/^\.cache\s+Local artifact\s+Ready\s+Remove · project policy$/m);
+			expect(existsSync(fixture.worktree)).toBe(false);
+			for (const link of fixture.links) expect(readFileSync(join(fixture.checkout, link), "utf8")).toBe(`preserve ${link}\n`);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("plain finish preserves ignored files outside the project disposal policy", () => {
+		const fixture = createHumanFinishFixture();
+		try {
+			const path = join(fixture.worktree, ".pre-commit-config.yaml");
+			writeFileSync(path, "retain unapproved data");
+			const result = runCli(fixture.checkout, ["human", "finish"], { XDG_CONFIG_HOME: join(fixture.root, "personal-config") });
+			expect(result.status).toBe(1);
+			expect(result.stdout).toContain("Unapproved ignored local data");
+			expect(readFileSync(path, "utf8")).toBe("retain unapproved data");
+			expect(existsSync(join(fixture.worktree, ".cache", "tasks.sqlite"))).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	for (const mutation of ["artifact", "unapproved", "head", "metadata", "policy"]) {
 		it(`refuses ${mutation} changes made while the confirmation waits`, () => {
 			const fixture = createHumanFinishFixture();
 			try {
-				const result = finishOnTerminal(fixture, ["human", "finish"], "yes\n", mutation);
+				const result = finishOnTerminal(fixture, ["human", "finish", "--keep-branch"], "yes\n", mutation);
 				expect(result.answered).toBe(true);
 				expect(result.status).toBe(1);
 				expect(existsSync(fixture.worktree)).toBe(true);
