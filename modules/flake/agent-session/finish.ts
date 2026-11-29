@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { cleanupTerminal, FinishOutput, type CleanupScope } from "./finish-output.ts";
 import { InteractiveTable } from "./interactive-table.ts";
+import { inspectReconciliation } from "./activity.ts";
 import { scopedFinishDefaults } from "./preferences.ts";
 import { BatchOutput, cleanupDiagnostic, cleanupReason, type CleanupOutcome } from "./batch-output.ts";
 import { CleanupPreview, type CleanupProposal } from "./cleanup-preview.ts";
@@ -212,6 +213,16 @@ function finishApprovalFingerprint(root: string, metadata: SessionMetadata, stat
 	])).digest("hex");
 }
 
+function inspectReleaseInterruption(root: string, metadata: SessionMetadata) {
+	if (!metadata.activeOperations?.length) { assertNoWorktreeActivity(metadata); return; }
+	const plan = inspectReconciliation(root, metadata.slug);
+	if (!plan.executionSupported || JSON.stringify(plan.metadata) !== JSON.stringify(metadata)) {
+		throw new CliError(`Non-forced cleanup blocked.\n${plan.blockers.join("\n") || "Activity evidence or session binding changed."}\nNo local session assets were removed.`);
+	}
+	return { fingerprint: plan.fingerprint, operations: plan.operations.map(({ id, pid, hostname, startedAt }) =>
+		({ id, pid, hostname, startedAt, state: "interrupted", outcome: "unknown" })) };
+}
+
 function finishUnlocked(
 	root: string,
 	invocationRoot: string,
@@ -223,6 +234,7 @@ function finishUnlocked(
 	output?: CleanupOutput,
 	verbose = false,
 	reviewOnly = false,
+	jsonRelease = false,
 ): void {
 	validateSlug(slug);
 	assertPrimaryCheckout(root);
@@ -243,14 +255,14 @@ function finishUnlocked(
 	if (!status.clean) {
 		throw new CliError("Working tree is not clean.");
 	}
-	assertNoWorktreeActivity(metadata);
+	const interruption = jsonRelease ? inspectReleaseInterruption(root, metadata) : (assertNoWorktreeActivity(metadata), undefined);
 	const metadataProgress = (path: string, entries: number) => report(`inspect-metadata-chunk:${slug}`, "completed", `${path}: ${entries} metadata entries scanned so far`);
 	const ignoredData = inspectIgnoredData(root, metadata.worktreePath, config.local_links, config.disposable_paths, metadataProgress, config.generated_links);
 	if (!ignoredData.safe) throw new CliError(`Non-forced cleanup refused: ${ignoredDataProblem(ignoredData)}`);
 	const interactive = !yes && Boolean(process.stdin.isTTY);
 	if (ignoredData.approvedArtifacts.length && !expected && !interactive) throw new CliError("Artifact disposal requires terminal confirmation or a matching preview receipt: use finish --keep-branch --dry-run --json, then --keep-branch --expected <receipt> --yes.");
 	const approval = interactive ? finishApprovalFingerprint(root, metadata, status, ignoredData) : undefined;
-	if (expected && previewFinish(root, invocationRoot, slug, false, keepBranch, () => {}, null, ignoredData).receipt !== expected) throw new CliError("Finish target changed; obtain a fresh preview before cleanup.");
+	if (expected && previewFinish(root, invocationRoot, slug, false, keepBranch, () => {}, null, ignoredData, jsonRelease).receipt !== expected) throw new CliError("Finish target changed; obtain a fresh preview before cleanup.");
 	const diffCheck = run("git", ["diff", "--check"], metadata.worktreePath);
 	if (diffCheck.status !== 0) {
 		throw new CliError(diffCheck.stderr || "Git diff verification failed.");
@@ -296,7 +308,7 @@ function finishUnlocked(
 		.join("\n");
 	report.flush?.();
 	if (output) output.plan({ slug, worktreePath: metadata.worktreePath, metadataPath: metadataPath(root, slug), currentBranch: status.currentBranch, ownedBranches: status.ownedBranches, keepBranch, ignoredData });
-	else process.stderr.write(
+	else if (!jsonRelease) process.stderr.write(
 		`Ready to remove local session assets:\n  worktree: ${metadata.worktreePath}\n${branchList}\n${artifactSummary(ignoredData)}`,
 	);
 	if (reviewOnly) return;
@@ -318,7 +330,7 @@ function finishUnlocked(
 	const currentIgnoredData = inspectIgnoredData(root, metadata.worktreePath, currentConfig.local_links, currentConfig.disposable_paths, metadataProgress, currentConfig.generated_links);
 	if (!currentIgnoredData.safe) throw new CliError(`Non-forced cleanup refused: ${ignoredDataProblem(currentIgnoredData)}`);
 	if (JSON.stringify(currentIgnoredData) !== JSON.stringify(ignoredData) ||
-		(expected && previewFinish(root, invocationRoot, slug, false, keepBranch, () => {}, null, currentIgnoredData).receipt !== expected)) {
+		(expected && previewFinish(root, invocationRoot, slug, false, keepBranch, () => {}, null, currentIgnoredData, jsonRelease).receipt !== expected)) {
 		throw new CliError("Finish target changed; obtain a fresh preview before cleanup.");
 	}
 	const currentMetadata = readMetadata(root, slug);
@@ -329,10 +341,20 @@ function finishUnlocked(
 	}
 	// Managed starts are serialized by the lifecycle lock. Unmanaged writers
 	// are not: take a fresh cwd snapshot after the wait and expensive rechecks.
-	assertNoWorktreeActivity(currentMetadata);
+	if (jsonRelease) {
+		const currentInterruption = inspectReleaseInterruption(root, currentMetadata);
+		if (currentInterruption?.fingerprint !== interruption?.fingerprint) throw new CliError("Finish activity evidence changed; no local assets removed.");
+	} else assertNoWorktreeActivity(currentMetadata);
 	report.flush?.();
 	output?.begin(); output?.starting("worktree", "Removing");
-	cleanupGit(root, ["worktree", "remove", metadata.worktreePath], "Could not remove the local session worktree.", output, verbose);
+	cleanupGit(root, ["worktree", "remove", metadata.worktreePath], "Could not remove the local session worktree.", output, verbose, jsonRelease);
+	if (jsonRelease) {
+		try {
+			try { lstatSync(metadata.worktreePath); throw new CliError("Worktree path still exists."); }
+			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+			if (gitRaw(root, ["worktree", "list", "--porcelain", "-z"]).split("\0").includes(`worktree ${metadata.worktreePath}`)) throw new CliError("Worktree is still registered.");
+		} catch (error) { throw new CliError(`Worktree removal unconfirmed; session record retained. ${String(error)}`); }
+	}
 	output?.removedWorktree();
 	if (!keepBranch) {
 		for (const branch of status.ownedBranches) {
@@ -357,7 +379,9 @@ function finishUnlocked(
 				? `Merged into: ${mergedDefault}`
 				: `Remote branch preserved: ${onlyCheck?.upstream.stdout ?? "none"}`;
 	const summary = `Session finished locally. ${disposition}`;
-	if (output) output.finish(summary); else process.stdout.write(`${summary}\nProject root: ${root}\n`);
+	if (jsonRelease) writeCommandResult({ version: 1, command: "finish", dryRun: false, outcome: "finished", slug,
+		worktreePath: metadata.worktreePath, keepBranch: true, remoteAssetsModified: false, interruptedOperations: interruption?.operations ?? [] }, true, "");
+	else if (output) output.finish(summary); else process.stdout.write(`${summary}\nProject root: ${root}\n`);
 }
 
 function previewFinish(
@@ -369,6 +393,7 @@ function previewFinish(
 	report: ProgressReporter,
 	phase: string | null = "inspect-finish",
 	observedIgnoredData?: IgnoredDataInspection,
+	reviewInterruption = false,
 ): Record<string, unknown> {
 	const inspect = () => {
 		validateSlug(slug);
@@ -378,7 +403,11 @@ function previewFinish(
 		assertConfiguredWorktreePath(root, config, metadata);
 		assertNotInvokingWorktree(metadata, invocationRoot);
 		const status = inspectSession(metadata);
-		if (!force && !statusCannotOperate(status)) assertNoWorktreeActivity(metadata);
+		let interruption: ReturnType<typeof inspectReleaseInterruption> = undefined;
+		if (!force && !statusCannotOperate(status)) {
+			if (reviewInterruption && metadata.activeOperations?.length) interruption = inspectReleaseInterruption(root, metadata);
+			else assertNoWorktreeActivity(metadata);
+		}
 		const ignoredData = force ? undefined : observedIgnoredData ?? inspectIgnoredData(root, metadata.worktreePath, config.local_links, config.disposable_paths,
 			(path, entries) => report(`inspect-metadata-chunk:${slug}`, "completed", `${path}: ${entries} metadata entries scanned so far`), config.generated_links);
 		const plan = {
@@ -395,8 +424,9 @@ function previewFinish(
 			clean: status.clean,
 			remoteAssetsModified: false,
 			...(ignoredData ? { ignoredData, artifactDisposalRequiresReceipt: ignoredData.approvedArtifacts.length > 0 } : {}),
+			...(interruption ? { interruptedOperations: interruption.operations } : {}),
 		};
-		if (force || !keepBranch) return plan;
+		if (force || !keepBranch || (interruption && (!status.clean || !ignoredData?.safe))) return plan;
 		const head = existsSync(metadata.worktreePath)
 			? run("git", ["rev-parse", "HEAD"], metadata.worktreePath)
 			: null;
@@ -408,6 +438,7 @@ function previewFinish(
 						plan,
 						metadata.createdAt,
 						head?.status === 0 ? head.stdout : null,
+						...(interruption ? [interruption.fingerprint, rootKey(root)] : []),
 					]),
 				)
 				.digest("hex"),
@@ -442,7 +473,7 @@ export function finish(
 				if (force && !sessionRecordExists(root, slug)) assertUnrecordedChoice();
 				const plan = force && !sessionRecordExists(root, slug)
 					? runPhase(report, "inspect-finish", () => previewUnrecordedFinish(root, invocationRoot, slug))
-					: previewFinish(root, invocationRoot, slug, force, keepBranch, report);
+					: previewFinish(root, invocationRoot, slug, force, keepBranch, report, undefined, undefined, json && keepBranch && !force);
 				progress.flush();
 				writeCommandResult({ version: 1, command: "finish", dryRun: true, plan }, json, output?.preview(plan) ?? "");
 				return;
@@ -459,7 +490,7 @@ export function finish(
 					if (expected && previewFinish(root, invocationRoot, slug, force, keepBranch, report, null).receipt !== expected) throw new CliError("Finish target changed; obtain a fresh preview before cleanup.");
 					return forceFinishUnlocked(root, invocationRoot, slug, yes, keepBranch, output, options.verbose);
 				}
-				return finishUnlocked(root, invocationRoot, slug, yes, keepBranch, expected, report, output, options.verbose);
+				return finishUnlocked(root, invocationRoot, slug, yes, keepBranch, expected, report, output, options.verbose, false, json);
 			}));
 		} catch (error) { progress.flush(); output?.abort(); throw error; }
 	});

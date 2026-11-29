@@ -349,8 +349,8 @@ export function parseFinishArguments(input: string[]): PresentationOptions & {
 	}
 	if (slug && all && json && !dryRun && !expected) throw argumentError("Interactive recursive finish does not accept --json; use a receipt for automation.");
 	if (expected && (all ? !expected.startsWith("tree-v1.") : expected.startsWith("tree-v1."))) throw argumentError("Receipt does not match the finish selector.");
-	if (json && !dryRun && !(slug && all)) {
-		throw new CliError("finish --json requires --dry-run.", 64);
+	if (json && !dryRun && !(slug && (all || (expected && yes && explicitKeep && !force)))) {
+		throw new CliError("finish --json requires --dry-run or a supported receipt-based apply.", 64);
 	}
 	if (expected && (!slug || force || !explicitKeep))
 		throw argumentError(
@@ -483,6 +483,7 @@ function usage(): string {
 		"  agent-session <task-slug> activity reconcile [--dry-run [--json]] [--color=auto|always|never] [--verbose] (review and acknowledge interrupted operations, never mark completion)",
 		"  agent-session <task-slug> repair [--color=auto|always|never] [--verbose]",
 		"  agent-session <task-slug> finish [--keep-branch|--delete-branches] [--expected <receipt>] [--force] [--yes] [--dry-run [--json]] [--color=auto|always|never] [--verbose]",
+		"  agent-session <task-slug> finish --keep-branch --expected <receipt> --yes --json (exact release with interruption evidence)",
 		"  agent-session <task-slug> finish --branches [--keep-branch|--delete-branches] [--color=auto|always|never] [--verbose] (review branches used in this worktree and reuse the asset plan; no descendants)",
 		"  agent-session <task-slug> finish --branches --dry-run [--keep-branch|--delete-branches] [--json] [--color=auto|always|never] [--verbose] (read-only reviewed-asset proposal table)",
 		"  agent-session <task-slug> finish --all [--keep-branch|--delete-branches] [--color=auto|always|never] [--verbose] (review recorded descendants, confirm once and reuse the asset plan; branches preserved by default)",

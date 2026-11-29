@@ -138,7 +138,8 @@ migration error, while inspection JSON payload shapes remain unchanged.
   explicitly escaped session named `status` remains usable. Live and exact
   inspection retain their previous JSON payload schemas at the new entrypoint.
 
-- AC-17: Flagged non-forced single-session cleanup refuses live, interrupted, foreign-host
+- AC-17: Except for the exact JSON release described below, flagged non-forced
+  single-session cleanup refuses live, interrupted, foreign-host
   and unknown managed operations, incomplete same-user cwd observations, and
   processes inside the selected worktree or its descendants. Preview emits no
   approval receipt while activity is blocked. Apply checks before approval and
@@ -146,6 +147,19 @@ migration error, while inspection JSON payload shapes remain unchanged.
   `--yes` and an earlier receipt do not waive this check. Refusal preserves
   resources and recorded operations without acknowledging or killing anything.
   The probe does not claim to detect remote work or editors whose cwd is elsewhere.
+
+### Exact JSON release
+
+- A branch-preserving JSON preview may bind verified interrupted operations to
+  its exact release receipt. The preview does not write records or grant release
+  authority. Matching receipt apply requires `--keep-branch --expected <receipt>
+  --yes --json` and freshly revalidates the binding, operation records and process
+  evidence under the lifecycle lock. Eligibility still requires clean state and
+  permitted local data. No force or branch deletion is permitted.
+- A successful release result confirms native worktree absence and retains the
+  original interruption records as `state: interrupted, outcome: unknown`.
+  Unconfirmed removal never emits a success result or discards the session
+  record. Standalone reconciliation and bulk cleanup are unaffected.
 
 ### Plain named finish
 

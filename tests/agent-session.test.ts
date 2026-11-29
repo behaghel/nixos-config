@@ -2087,6 +2087,67 @@ describe("interrupted activity reconciliation", () => {
 		return { ...fixture, metadata, operation, record, lsof, environment, args, preview, terminal };
 	}
 
+	it("releases a verified interruption through a non-terminal exact JSON receipt", () => {
+		const fixture = setup();
+		try {
+			const args = ["human", "finish", "--keep-branch"];
+			const before = readFileSync(fixture.record, "utf8");
+			const preview = runCli(fixture.checkout, [...args, "--dry-run", "--json"], fixture.environment);
+			if (preview.status !== 0) throw new Error(preview.stderr);
+			const { plan } = JSON.parse(preview.stdout);
+			const evidence = [{ ...fixture.operation, state: "interrupted", outcome: "unknown" }];
+			expect(plan.interruptedOperations).toEqual(evidence);
+			expect(readFileSync(fixture.record, "utf8")).toBe(before);
+			const apply = [...args, "--expected", plan.receipt, "--yes", "--json"];
+			writeFileSync(fixture.record, JSON.stringify({ ...fixture.metadata, activeOperations: [{ ...fixture.operation, id: "changed" }] }));
+			expect(runCli(fixture.checkout, apply, fixture.environment).status).toBe(1);
+			writeFileSync(fixture.record, before);
+			const probe = readFileSync(fixture.lsof, "utf8");
+			for (const script of ["#!/bin/sh\nexit 1\n", `#!/bin/sh\nprintf 'p1\\000fcwd\\000n%s\\000\\n' '${fixture.metadata.worktreePath}'\n`]) {
+				writeFileSync(fixture.lsof, script);
+				expect(runCli(fixture.checkout, apply, fixture.environment).status).toBe(1);
+				expect(readFileSync(fixture.record, "utf8")).toBe(before);
+				expect(existsSync(fixture.metadata.worktreePath)).toBe(true);
+			}
+			writeFileSync(fixture.lsof, probe);
+			const dirty = join(fixture.metadata.worktreePath, "new-untracked-file");
+			writeFileSync(dirty, "preserve this\n");
+			const rejected = runCli(fixture.checkout, apply, fixture.environment);
+			expect(rejected.status).toBe(1);
+			expect(rejected.stdout).toBe("");
+			expect(readFileSync(fixture.record, "utf8")).toBe(before);
+			expect(readFileSync(dirty, "utf8")).toBe("preserve this\n");
+			rmSync(dirty);
+			const protectedPath = join(fixture.metadata.worktreePath, ".gitignored-local");
+			const exclude = join(fixture.checkout, ".git", "info", "exclude");
+			writeFileSync(exclude, "\n.gitignored-local\n", { flag: "a" });
+			writeFileSync(protectedPath, "protected\n");
+			const protectedResult = runCli(fixture.checkout, apply, fixture.environment);
+			expect(protectedResult.status).toBe(1);
+			expect(protectedResult.stderr).toContain("Unapproved ignored local data");
+			expect(readFileSync(protectedPath, "utf8")).toBe("protected\n");
+			expect(readFileSync(fixture.record, "utf8")).toBe(before);
+			rmSync(protectedPath);
+			const fresh = runCli(fixture.checkout, [...args, "--dry-run", "--json"], fixture.environment);
+			if (fresh.status !== 0) throw new Error(fresh.stderr);
+			const approved = [...args, "--expected", JSON.parse(fresh.stdout).plan.receipt, "--yes", "--json"];
+			const shim = join(dirname(fixture.lsof), "git");
+			writeFileSync(shim, '#!/bin/sh\nif [ "$1 $2" = "worktree remove" ]; then exit 0; fi\nexec git "$@"\n'.replace('exec git', `PATH=${JSON.stringify(process.env.PATH)} exec git`), { mode: 0o755 });
+			const unconfirmed = runCli(fixture.checkout, approved, fixture.environment);
+			expect(unconfirmed.status).toBe(1);
+			expect(unconfirmed.stdout).toBe("");
+			expect(unconfirmed.stderr).toContain("Worktree removal unconfirmed");
+			expect(readFileSync(fixture.record, "utf8")).toBe(before);
+			rmSync(shim);
+			const done = runCli(fixture.checkout, approved, fixture.environment);
+			if (done.status !== 0) throw new Error(done.stderr);
+			expect(JSON.parse(done.stdout)).toMatchObject({ outcome: "finished", keepBranch: true, interruptedOperations: evidence });
+			expect(existsSync(fixture.metadata.worktreePath)).toBe(false);
+			expect(existsSync(fixture.record)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", fixture.metadata.branch)).toContain(fixture.metadata.branch);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("plain finish archives verified interruptions without requiring acknowledgment", () => {
 		const fixture = setup();
 		try {
@@ -3559,10 +3620,10 @@ describe("single-session finish activity safeguards", () => {
 					Object.assign(env, { NODE_OPTIONS: `--import=${preload}` });
 				}
 				const before = readFileSync(fixture.record, "utf8");
-				for (const flags of [["--dry-run", "--json"], ["--yes"]]) {
+				for (const flags of [state === "interrupted" ? ["--dry-run"] : ["--dry-run", "--json"], ["--yes"]]) {
 					const result = runCli(fixture.checkout, ["human", "finish", "--keep-branch", ...flags], env);
 					expect(result.status).toBe(1);
-					expect(result.stderr).toContain("Managed operation unsettled-work");
+					expect(result.stderr).toMatch(/operation unsettled-work/i);
 					expect(result.stderr).toContain(state);
 					expect(existsSync(fixture.metadata.worktreePath)).toBe(true);
 					expect(readFileSync(fixture.record, "utf8")).toBe(before);
@@ -6603,6 +6664,48 @@ describe("agent-session create and start", () => {
 			rmSync(fixture.root, { recursive: true, force: true });
 		}
 	});
+
+	it("releases a hard-killed managed run through the installed package", async () => {
+		const fixture = createRepositoryFixture();
+		let managed: ReturnType<typeof spawn> | undefined, worker: number | undefined;
+		try {
+			const bin = join(fixture.root, "test-bin"); mkdirSync(bin);
+			// Keep the real packaged run/lease path, but avoid evaluating a second devenv shell in the fixture.
+			writeFileSync(join(bin, "devenv"), '#!/bin/sh\nshift 3\nexec "$@"\n', { mode: 0o755 });
+			const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+			const installed = (...args: string[]) => spawnSync("agent-session", args, { cwd: fixture.checkout, env, encoding: "utf8" });
+			const created = installed("abrupt", "create", "--json");
+			if (created.status !== 0) throw new Error(created.stderr);
+			const { session } = JSON.parse(created.stdout);
+			const marker = join(fixture.root, "worker-pid");
+			managed = spawn("agent-session", ["abrupt", "run", "node", "-e", "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", marker],
+				{ cwd: fixture.checkout, env, stdio: "ignore" });
+			for (let i = 0; i < 200 && !existsSync(marker); i++) await new Promise((resolve) => setTimeout(resolve, 25));
+			worker = Number(readFileSync(marker, "utf8"));
+			const exited = new Promise((resolve) => managed!.once("exit", resolve));
+			managed.kill("SIGKILL");
+			await exited;
+			const args = ["abrupt", "finish", "--keep-branch"];
+			const held = installed(...args, "--dry-run", "--json");
+			expect(held.status).toBe(1);
+			expect(held.stderr).toContain("Processes still have cwd");
+			process.kill(worker, "SIGKILL"); worker = undefined;
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			const preview = installed(...args, "--dry-run", "--json");
+			if (preview.status !== 0) throw new Error(preview.stderr);
+			const { plan } = JSON.parse(preview.stdout);
+			expect(plan.interruptedOperations).toMatchObject([{ pid: managed.pid, state: "interrupted", outcome: "unknown" }]);
+			const apply = installed(...args, "--expected", plan.receipt, "--yes", "--json");
+			if (apply.status !== 0) throw new Error(apply.stderr);
+			expect(JSON.parse(apply.stdout)).toMatchObject({ outcome: "finished", interruptedOperations: plan.interruptedOperations });
+			expect(existsSync(session.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", session.branch)).toBe(session.branch);
+		} finally {
+			if (managed?.exitCode === null && managed.signalCode === null) managed.kill("SIGKILL");
+			if (worker) try { process.kill(worker, "SIGKILL"); } catch { /* already stopped */ }
+			rmSync(fixture.root, { recursive: true, force: true });
+		}
+	}, 90000);
 
 	it("adopts the local module with explicit Pi and ignored local configuration links", () => {
 		const devenv = readFileSync("devenv.nix", "utf8");
