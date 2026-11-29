@@ -3485,6 +3485,36 @@ describe("plain finish child selection", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("opts into worktree discard and an unmerged branch independently in the table", () => {
+		const fixture = setup();
+		try {
+			const session = fixture.ready;
+			git(session.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unmerged work");
+			const branch = runCli(fixture.checkout, [session.slug, "branch", "create", "feat/discard-test", "--json"], fixture.environment);
+			if (branch.status !== 0) throw new Error(branch.stderr);
+			const dirty = join(session.worktreePath, "unfinished");
+			writeFileSync(dirty, "keep until approved");
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "28", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "12", NO_COLOR: "1" };
+			const run = (keys: string) => runFixtureOnTerminal(fixture, ["node", cliScript, session.slug, "finish"], keys, "", env);
+			const quit = run("\ryq");
+			expect(quit.output).not.toContain("Finish selected assets?");
+			expect(readFileSync(dirty, "utf8")).toBe("keep until approved");
+			const changed = runFixtureOnTerminal(fixture, ["node", cliScript, session.slug, "finish"], [" \r", "y"], "dirty-content", {
+				...env, TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Finish selected assets?"]),
+			}, session.worktreePath);
+			expect(changed.status).toBe(1);
+			expect(changed.output).toContain("No local assets removed.");
+			expect(readFileSync(dirty, "utf8")).toBe("modified");
+			const done = run(" " + "\x1b[B".repeat(3) + " \ry");
+			if (done.status !== 0) throw new Error(done.output);
+			expect(done.output).toContain("Discard 1 local change");
+			expect(done.output).toMatch(/feat\/discard-test\s+Local branch\s+Ready\s+Delete · unmerged/);
+			expect(existsSync(session.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", session.branch)).toBe(session.branch);
+			expect(git(fixture.checkout, "branch", "--list", "feat/discard-test")).toBe("");
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("updates a leaf's plan in place, or appends only changed rows when redraw is unsafe", () => {
 		const fixture = setup();
 		try {
@@ -3492,7 +3522,7 @@ describe("plain finish child selection", () => {
 			git(session.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unmerged work");
 			for (const rows of ["50", "6"]) {
 				const result = runFixtureOnTerminal(fixture, ["node", cliScript, session.slug, "finish"], ["y\n", "n\n"], "", {
-					...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: rows, TEST_PTY_COLUMNS: "120",
+					...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: rows, TEST_PTY_COLUMNS: "60",
 				});
 				expect(result.status).toBe(1);
 				expect(result.output).toContain("Review all pending changes?");
@@ -3500,7 +3530,7 @@ describe("plain finish child selection", () => {
 				expect(result.output).toContain("Apply this plan? [y/N]");
 				const rewound = /\x1b\[\d+A\x1b\[J/.test(result.output);
 				expect(rewound).toBe(rows === "50");
-				if (!rewound) expect(result.output.match(/\.worktrees\/ready-child/g)).toHaveLength(1);
+				if (!rewound) expect(result.output.match(/Finish · ready-child/g)).toHaveLength(1);
 				expect(existsSync(session.worktreePath)).toBe(true);
 			}
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
