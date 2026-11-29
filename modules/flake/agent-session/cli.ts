@@ -30,7 +30,7 @@ import {
 } from "./arguments.ts";
 import { completionCandidates, completionScript } from "./completion.ts";
 
-export function main(args: string[]): number {
+export async function main(args: string[]): Promise<number> {
 	let humanError = true;
 	try {
 		const invocation = parseInvocation(args);
@@ -160,7 +160,7 @@ export function main(args: string[]): number {
 			const invocationRoot = repositoryRoot();
 			const root = primaryRoot(invocationRoot);
 			if (options.scopedReview) {
-				return finishScopedSession(root, invocationRoot, resolveSessionTarget(options.slug!, invocationRoot), options);
+				return await finishScopedSession(root, invocationRoot, resolveSessionTarget(options.slug!, invocationRoot), options);
 			} else if (options.branches) {
 				return finishWorktreeBranches(root, invocationRoot, resolveSessionTarget(options.slug!, invocationRoot), options.keepBranch, options.dryRun, options.json, options);
 			} else if (options.slug && options.all) {
@@ -215,5 +215,5 @@ export function main(args: string[]): number {
 if (import.meta.main) {
 	// Let pending stdout/stderr writes drain before Node exits, including JSON
 	// responses larger than a pipe buffer. An immediate exit can truncate them.
-	process.exitCode = main(process.argv.slice(2));
+	process.exitCode = await main(process.argv.slice(2));
 }

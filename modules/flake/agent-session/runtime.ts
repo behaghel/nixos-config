@@ -188,7 +188,7 @@ export function formatLines(lines: string[], width = process.stdout.isTTY ? Math
 
 export function formatStateTable(headers: string[], rows: string[][], options: PresentationOptions = {},
 	cellColor?: (row: number, column: number) => number | undefined,
-	layout: { table?: boolean; shortenColumns?: number[] } = {}): string {
+	layout: { table?: boolean; shortenColumns?: number[]; wrapFirst?: number[] } = {}): string {
 	const data = rows.map((row) => row.map(displayText));
 	const widths = headers.map((header, column) => Math.max(header.length, ...data.map((row) => [...row[column]].length)));
 	const width = process.stdout.isTTY ? Math.max(1, (process.stdout.columns || 80) - 1) : Infinity;
@@ -204,6 +204,7 @@ export function formatStateTable(headers: string[], rows: string[][], options: P
 		// Sacrifice secondary width first; identity and state cells wrap only
 		// when even those columns cannot otherwise fit. No card fallback.
 		for (const column of layout.shortenColumns ?? []) widths[column] = Math.max(headers[column].length, widths[column] - Math.max(0, needed() - width));
+		for (const column of layout.wrapFirst ?? []) widths[column] = Math.max(Math.min(widths[column], 20), widths[column] - Math.max(0, needed() - width));
 		while (needed() > width) {
 			const room = widths.map((value, column) => value - headers[column].length);
 			const maximum = Math.max(...room);

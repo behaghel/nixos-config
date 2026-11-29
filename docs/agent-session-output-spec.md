@@ -138,7 +138,7 @@ migration error, while inspection JSON payload shapes remain unchanged.
   explicitly escaped session named `status` remains usable. Live and exact
   inspection retain their previous JSON payload schemas at the new entrypoint.
 
-- AC-17: Non-forced single-session cleanup refuses live, interrupted, foreign-host
+- AC-17: Flagged non-forced single-session cleanup refuses live, interrupted, foreign-host
   and unknown managed operations, incomplete same-user cwd observations, and
   processes inside the selected worktree or its descendants. Preview emits no
   approval receipt while activity is blocked. Apply checks before approval and
@@ -150,7 +150,13 @@ migration error, while inspection JSON payload shapes remain unchanged.
 ### Plain named finish
 
 - `as <slug> finish` shows a readiness table for the named session, not a
-  repository-wide ancestry inventory. Human recursive output also omits
+  repository-wide ancestry inventory. Asset review puts the identifier first,
+  followed by type, state and detail. Worktrees use repo-relative paths, files
+  use worktree-relative paths, branches use exact names, and session records use
+  slugs. State is `Ready`, `Review`, `Blocked` or `Keep`; actions and reasons
+  belong in detail. Combined confirmations qualify file paths with their session
+  slug.
+  Human recursive output also omits
   unrelated unknown ancestry; structured diagnostics remain available in JSON.
 - At a terminal, confirmed direct children start collapsed and unselected. The
   operator can select children, review their assets and blockers, and recheck or
@@ -159,14 +165,22 @@ migration error, while inspection JSON payload shapes remain unchanged.
   removal, then finishes selected children before the parent. Unselected children
   retain their records and recorded parent identity. A non-interactive run never
   selects children.
+- For a ready session with no children or pending discard decisions, a capable
+  terminal opens a keyboard-operated table. Worktree selection anchors its
+  dependent actions; individual branches can be kept. Review and Apply are
+  separate actions, Quit makes no changes, and apply shows progress in the
+  table before returning to a permanent result. Other scopes still use the
+  line-based review.
 - In terminal review, discarding listed uncommitted changes and deleting each
   verified, exclusively owned unmerged branch are separate, default-No decisions.
   Declining to discard dirty changes leaves that session untouched. Declining
   branch deletion preserves that branch. Final confirmation lists approved
   losses, including changed paths and unmerged branch tips.
 - **Finish all** expands the confirmed descendant tree, including grandchildren,
-  and previews its proposed discards and deletions. One final confirmation
-  approves the displayed selection. Blocked sessions stay untouched and can
+  and updates the review table with its proposed discards and deletions. If
+  terminal redraw is unsafe, the command appends only new or changed rows. With
+  no descendants, the action is **Review all pending changes**. One final
+  confirmation approves the displayed selection. Blocked sessions stay untouched and can
   be rechecked before confirmation; they do not prevent ready sessions from
   finishing. Changes to any selected scope, dirty content or approved branch tip
   before apply invalidate the plan. Unrelated sessions, unknown ancestry and
@@ -174,16 +188,20 @@ migration error, while inspection JSON payload shapes remain unchanged.
 - The plain command retires the worktree with or without a terminal when the
   default selection is ready. It deletes verified, exclusively owned and merged
   local branches, preserves borrowed or unverified branches, and leaves remote
-  assets alone. Personal `branches: preserve` keeps local branches.
+  assets alone. Personal `branches: preserve` keeps local branches. A merge into
+  any local branch in `mergeBranches` counts (default: `master` and `main`);
+  the review reports status without naming the merge target.
 - Finished records are archived by session identity, marked with a finish time,
   and omitted from active inventory and ownership claims. Personal `records:
   delete` opts out of archiving. An archive does not reserve the slug or grant
   any authority over later sessions or refs.
-- The terminal review can acknowledge a verified interruption, using the same
-  evidence, consent and rechecks as standalone reconciliation. Acknowledgment
-  does not authorize cleanup; `finish` rechecks readiness and asks separately.
-  Live or uncertain activity can be rechecked, not overridden. Local artifact
-  disposal and ambiguous branch decisions do not run automatically.
+- Plain `finish` treats verified interrupted operations as history, not blockers.
+  It notes the interruption without asking for acknowledgment and, when archiving
+  the session, preserves the original operation evidence with outcome `interrupted`.
+  Live or uncertain activity can be rechecked, not overridden. Plain `finish`
+  lists project-disposable ignored artifacts and removes them with the worktree
+  without extra approval. Unapproved ignored data still blocks removal. Explicit
+  receipt-based and other flagged cleanup paths retain their approval rules.
 
 ## Invariants
 

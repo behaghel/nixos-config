@@ -252,7 +252,7 @@ implied. Inspect interrupted cleanup before taking further action.
 Run `as <slug> finish` from another worktree to see the named session’s assets
 and their readiness. When no review is needed, a ready session finishes without
 a prompt, even in a pipe: it removes the worktree, deletes verified session-owned local branches
-that are merged into their base, and archives the session record. No remote
+that are merged into an eligible local branch, and archives the session record. No remote
 assets are modified. The archive is outside `as list` and does not reserve the
 slug; normal Git branch-name collision checks still apply when creating a
 session.
@@ -271,16 +271,23 @@ unmerged branches are separate, default-No choices. Declining to discard dirty
 work leaves that session alone. The final review lists changed paths and
 unmerged branch tips; changed evidence requires a fresh review.
 
-If `finish` detects an interrupted operation, a terminal lets you acknowledge
-it in place, review the refreshed plan and separately confirm cleanup. A live
-or unverifiable operation blocks cleanup; stop the work and recheck. Without a
-terminal, unresolved decisions are reported without applying cleanup.
+Plain `finish` notes a verified interrupted operation but does not require
+acknowledgment or assume success. If the session is archived, the original
+operation evidence is saved as interrupted. A live or unverifiable operation
+still blocks cleanup; stop the work and recheck. Without a terminal, unresolved
+decisions are reported without applying cleanup.
 
 In personal `agent-session/config.json` (under `$XDG_CONFIG_HOME`, or
 `~/.config`), set `branches` to `preserve` to keep branches or `records` to
-`delete` to remove finished records instead of archiving them. These settings do
-not waive ownership, merge, activity or artifact checks. Explicit receipt-based
-and other flagged finish modes retain their own contracts below.
+`delete` to remove finished records instead of archiving them. `mergeBranches`
+sets the list of local branches that count as merge targets for plain `finish`
+(default: `["master", "main"]`). A merge into any one is enough. The table shows
+`merged` or `unmerged` without naming the target. These settings do
+not waive ownership, merge, activity or artifact checks. Plain `finish` lists
+ignored artifacts approved by project policy as ready to remove; they do not
+require separate approval. Ignored files outside that policy still block
+cleanup. Explicit receipt-based and other flagged finish modes retain their
+own contracts below.
 
 ## Session-tree ownership and guarded finish
 

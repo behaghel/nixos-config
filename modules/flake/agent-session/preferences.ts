@@ -8,6 +8,7 @@ export interface PersonalPreferences {
 	color?: ColorMode;
 	branches?: "preserve" | "delete";
 	records?: "archive" | "delete";
+	mergeBranches?: string[];
 }
 
 /** Personal defaults only; never consult project policy or supply consent. */
@@ -27,11 +28,13 @@ function readPreferences(scope: "all" | "branches" = "all"): PersonalPreferences
 	try { value = JSON.parse(contents); }
 	catch { throw new CliError(`Invalid JSON in personal preferences ${JSON.stringify(path)}.`, 64); }
 	if (value === null || typeof value !== "object" || Array.isArray(value) ||
-		Object.keys(value).some((key) => !["color", "branches", "records"].includes(key)) ||
+		Object.keys(value).some((key) => !["color", "branches", "records", "mergeBranches"].includes(key)) ||
 		(scope !== "branches" && "color" in value && (typeof value.color !== "string" || !["auto", "always", "never"].includes(value.color))) ||
 		("branches" in value && (typeof value.branches !== "string" || !["preserve", "delete"].includes(value.branches))) ||
-		("records" in value && (typeof value.records !== "string" || !["archive", "delete"].includes(value.records)))) {
-		throw new CliError(`Invalid personal preferences ${JSON.stringify(path)}: expected optional color auto|always|never, branches preserve|delete, and records archive|delete; other settings are unsupported.`, 64);
+		("records" in value && (typeof value.records !== "string" || !["archive", "delete"].includes(value.records))) ||
+		("mergeBranches" in value && (!Array.isArray(value.mergeBranches) || !value.mergeBranches.length ||
+			value.mergeBranches.some((name) => typeof name !== "string" || !name || name.startsWith("-") || name.startsWith("refs/"))))) {
+		throw new CliError(`Invalid personal preferences ${JSON.stringify(path)}: expected optional color auto|always|never, branches preserve|delete, records archive|delete, and mergeBranches (nonempty array of local branch names); other settings are unsupported.`, 64);
 	}
 	return value as PersonalPreferences;
 }
@@ -47,7 +50,7 @@ export function personalColor(explicit: ColorMode | undefined, json: boolean): C
 
 export function scopedFinishDefaults() {
 	const preferences = readPreferences("branches");
-	return { keepBranches: preferences.branches === "preserve", archiveRecord: preferences.records !== "delete" };
+	return { keepBranches: preferences.branches === "preserve", archiveRecord: preferences.records !== "delete", mergeBranches: preferences.mergeBranches ?? ["master", "main"] };
 }
 
 export function personalBranches(): "preserve" | "delete" {
