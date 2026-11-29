@@ -3330,8 +3330,9 @@ try:
             if not chunk:
                 break
             output += chunk
-            marker = os.environ.get('TEST_PTY_PROMPT', '[y/N]').encode()
-            if output.count(marker) > prompt_count and prompt_count < len(answers):
+            markers = json.loads(os.environ.get('TEST_PTY_PROMPTS', 'null'))
+            marker = (markers[min(prompt_count, len(markers) - 1)] if markers else os.environ.get('TEST_PTY_PROMPT', '[y/N]')).encode()
+            if output.count(marker) > (0 if markers else prompt_count) and prompt_count < len(answers):
                 worktree = sys.argv[3]
                 mutation = sys.argv[4] if prompt_count == len(answers) - 1 else ''
                 if mutation == 'artifact':
@@ -3541,6 +3542,43 @@ describe("plain finish child selection", () => {
 			} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 		}, 90000);
 	}
+
+	it("expands confirmed children in the table and finishes only the selected ready child and parent", () => {
+		const fixture = setup();
+		try {
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "9", NO_COLOR: "1" };
+			const down = "\x1b[B", right = "\x1b[C";
+			const keys = down.repeat(3) + right + down + " " + down + " \ry";
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], keys, "", env);
+			if (result.status !== 0) throw new Error(result.output);
+			const opening = result.output.split("Enter: Finish")[0];
+			expect(opening).toContain("2 unselected");
+			expect(opening).not.toContain("blocked-child");
+			expect(result.output).toContain("Uncommitted changes");
+			expect(result.output).not.toContain("unrelated-root");
+			expect(result.output).toContain("Finish selected assets?");
+			expect(result.output).toMatch(/Finished · ready-child[\s\S]*Finished · parent/);
+			expect(existsSync(fixture.parent.worktreePath)).toBe(false);
+			expect(existsSync(fixture.ready.worktreePath)).toBe(false);
+			expect(readFileSync(join(fixture.blocked.worktreePath, "unfinished"), "utf8")).toBe("keep this\n");
+			expect(existsSync(fixture.unrelated.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("leaves the parent and child untouched if the selected child changes before table confirmation", () => {
+		const fixture = setup();
+		try {
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_TIMEOUT: "12",
+				TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Finish selected assets?"]) };
+			const down = "\x1b[B";
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], [down.repeat(3) + "\x1b[C" + down.repeat(2) + " \r", "y"],
+				"head", env, fixture.ready.worktreePath);
+			expect(result.status).toBe(1);
+			expect(result.output).toContain("No local assets removed.");
+			expect(existsSync(fixture.parent.worktreePath)).toBe(true);
+			expect(existsSync(fixture.ready.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
 
 	it("opens a ready session in an interactive table and lets the operator keep its branch", () => {
 		const fixture = setup();

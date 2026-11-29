@@ -42,7 +42,12 @@ export class InteractiveTable {
 
 	draw = (): void => {
 		if (!this.active) return;
-		const { title, headers, rows, footer, detail, cellColor } = this.view(this.cursor);
+		let view = this.view(this.cursor);
+		if (this.cursor >= view.rows.length) {
+			this.cursor = Math.max(0, view.rows.length - 1);
+			view = this.view(this.cursor);
+		}
+		const { title, headers, rows, footer, detail, cellColor } = view;
 		const columns = Math.max(1, (process.stdout.columns || 80) - 1);
 		const height = Math.max(1, (process.stdout.rows || 24) - 6);
 		const safe = (value: string) => displayText(value).replace(/[\r\n]/g, " ");

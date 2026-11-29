@@ -284,11 +284,13 @@ assets are modified. The archive is outside `as list` and does not reserve the
 slug; normal Git branch-name collision checks still apply when creating a
 session.
 
-At a terminal, confirmed direct children appear collapsed and unselected.
-Open **Review child sessions** to select children and check their readiness. If
-one is blocked, recheck it or deselect it to proceed with the rest. The final
-prompt lists which sessions finish and which children stay. Without a terminal,
-children are never selected.
+At a capable terminal, a ready parent opens the interactive table with confirmed
+direct children collapsed and unselected. Press Right on **Child sessions** to
+expand the group; Space selects an eligible child independently of its parent,
+and Right on a child shows its assets. Enter opens confirmation, Y applies the
+selected plan, and Q quits. Blocked children stay untouched. Use `--verbose`
+for the line-based review when needed, including discard decisions that aren’t
+available in the table. Without a terminal, children are never selected.
 
 Use **Finish all** in the terminal review to expand confirmed descendants and
 approve the displayed cleanup together, including any listed discards. Blocked

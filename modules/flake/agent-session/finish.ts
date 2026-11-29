@@ -895,7 +895,7 @@ function assertScopedFinishUnchanged(root: string, invocationRoot: string, selec
 	}
 }
 
-type ScopedApplyProgress = InspectionProgress & { asset?(type: string, state: string, id?: string): void };
+type ScopedApplyProgress = InspectionProgress & { asset?(slug: string, type: string, state: string, id?: string): void; finished?(slug: string): void };
 
 function applyScopedFinish(root: string, selection: ScopedSelection, defaults: ScopedFinishDefaults, progress: ScopedApplyProgress): void {
 	const { plan, discard } = selection;
@@ -903,21 +903,21 @@ function applyScopedFinish(root: string, selection: ScopedSelection, defaults: S
 	const slug = plan.candidate.slug;
 	progress.update(`Removing worktree · ${slug}`);
 	const interrupted = assertNoWorktreeActivity(metadata!, true).map(({ id, pid, hostname, startedAt }) => ({ id, pid, hostname, startedAt }));
-	progress.asset?.("Worktree", "Removing");
+	progress.asset?.(slug, "Worktree", "Removing");
 	cleanupGit(root, ["worktree", "remove", ...(discard ? ["--force"] : []), target!.worktreePath], `Could not remove the local worktree for ${slug}.`, undefined, false, Boolean(progress.asset));
-	progress.asset?.("Worktree", "Removed");
-	progress.asset?.("Local artifact", "Removed");
+	progress.asset?.(slug, "Worktree", "Removed");
+	progress.asset?.(slug, "Local artifact", "Removed");
 	try {
 		for (const branch of scopedBranchDeletes(selection)) {
-			progress.asset?.("Local branch", "Deleting", branch.name);
+			progress.asset?.(slug, "Local branch", "Deleting", branch.name);
 			progress.update(`Deleting branch · ${branch.name}`);
 			deleteTreeBranch(root, branch, selection.deleteUnmerged.has(branch.name));
-			progress.asset?.("Local branch", "Deleted", branch.name);
+			progress.asset?.(slug, "Local branch", "Deleted", branch.name);
 		}
 		progress.update(`${defaults.archiveRecord ? "Archiving" : "Deleting"} record · ${slug}`);
 		if (defaults.archiveRecord) archiveMetadata(root, metadata!, interrupted);
 		else unlinkSync(metadataPath(root, slug));
-		progress.asset?.("Session record", defaults.archiveRecord ? "Archived" : "Deleted");
+		progress.asset?.(slug, "Session record", defaults.archiveRecord ? "Archived" : "Deleted");
 	} catch (error) {
 		throw new CliError(`Worktree for ${slug} removed, but finish did not complete: ${error instanceof Error ? error.message : String(error)}\nInspect the remaining local assets before retrying.`);
 	}
@@ -943,11 +943,16 @@ function applyScopedSelection(root: string, invocationRoot: string, selected: Sc
 				try {
 					if (selected.length > 1) check(entry, index, "Rechecking");
 					applyScopedFinish(root, entry, defaults, progress);
-					if (!tableProgress) writeScopedFinished(entry.plan.candidate.slug, defaults);
+					if (tableProgress) tableProgress.finished?.(entry.plan.candidate.slug);
+					else writeScopedFinished(entry.plan.candidate.slug, defaults);
 				} catch (error) {
 					progress.flush();
 					const remaining = selected.slice(index + 1).map(({ plan }) => plan.candidate.slug);
-					if (remaining.length) process.stderr.write(`Not attempted: ${remaining.join(", ")}\n`);
+					if (remaining.length) {
+						const note = `Not attempted: ${remaining.join(", ")}`;
+						if (tableProgress) throw new CliError(`${error instanceof Error ? error.message : String(error)}\n${note}`);
+						process.stderr.write(`${note}\n`);
+					}
 					throw error;
 				}
 			}
@@ -1017,30 +1022,60 @@ function finishCascade(root: string, invocationRoot: string, parent: ScopedFinis
 
 async function finishReadyInTable(root: string, invocationRoot: string, plan: ScopedFinishPlan, defaults: ScopedFinishDefaults, options: PresentationOptions): Promise<number> {
 	const slug = plan.candidate.slug;
-	const initialRows = scopedFinishRows(root, plan, defaults);
-	const keepBranches = new Set<string>();
-	const outcomes = new Map<number, string>();
-	let keepWorktree = false, reviewing = false, apply = false, progress = "";
-	const table = new InteractiveTable((index) => ({
-		title: `${reviewing ? "Confirm finish" : "Finish"} · ${slug}`,
-		headers: scopedAssetHeaders,
-		rows: initialRows.map((row, index) => {
-			const [id, type, state, detail] = row as [string, string, string, string];
-			return keepWorktree || (type === "Local branch" && keepBranches.has(id))
-				? [id, type, "Keep", "Not selected"] : [id, type, outcomes.get(index) ?? state, detail];
-		}),
-		footer: progress ? "Applying finish plan…" : reviewing ? "Finish selected assets? Y: Yes   Esc: Back   Q: Quit" : "Up/Down: Move   Space: Toggle   Enter: Finish   Q: Quit",
-		detail: progress || (index === 0 ? "Keeping the worktree also keeps its branches, artifacts and record." : initialRows[index]?.[0]),
-		cellColor(row, column) {
-			if (column === 1) return 36;
-			if (column !== 2) return;
-			const [id, type, state] = initialRows[row]!;
-			if (keepWorktree || (type === "Local branch" && keepBranches.has(id!))) return 2;
-			const outcome = outcomes.get(row);
-			if (outcome) return ["Removing", "Deleting"].includes(outcome) ? 33 : 32;
-			return ({ Ready: 32, Review: 33, Blocked: 31, Keep: 2 } as Record<string, number>)[state!];
-		},
-	}), options.color);
+	const session = (scope: ScopedFinishPlan, selected: boolean) => ({
+		scope, selected, expanded: false, keepBranches: new Set<string>(),
+		rows: scopedFinishRows(root, scope, defaults),
+		eligible: scope.ready && !scope.dirtyEvidence && !scope.unmerged.length,
+	});
+	type Entry = ReturnType<typeof session>;
+	type Row = { cells: string[]; entry?: Entry; group?: boolean; summary?: boolean };
+	const parent = session(plan, true);
+	let children: Entry[] | undefined;
+	let expanded = false, reviewing = false, apply = false, progress = "";
+	const finished: string[] = [];
+	const outcomes = new Map<string, string>();
+	const outcomeKey = (...parts: string[]) => JSON.stringify(parts);
+	const selected = () => [...(children ?? []), parent].filter((entry) => entry.selected);
+	const assetRows = (entry: Entry): Row[] => entry.rows.map(([id, type, state, detail]) => {
+		const name = entry.scope.candidate.slug;
+		const outcome = outcomes.get(outcomeKey(name, type!, id!)) ?? outcomes.get(outcomeKey(name, type!));
+		const keep = !entry.selected || (type === "Local branch" && entry.keepBranches.has(id!));
+		const asset = entry !== parent && (type === "Local artifact" || type === "Local change") ? `${name}:${id}` : id!;
+		return { entry, cells: [asset, type!, keep && state === "Ready" ? "Keep" : outcome ?? state!, keep && state === "Ready" ? "Not selected" : detail!] };
+	});
+	const rows = (): Row[] => {
+		const result = assetRows(parent);
+		if (plan.children.length && !reviewing) result.push({ group: true, cells: [slug, "Child sessions", "", expanded ? "Left: Collapse" : `${plan.children.length - (children?.filter((child) => child.selected).length ?? 0)} unselected · Right: Expand`] });
+		if (expanded || reviewing) for (const child of children ?? []) {
+			const name = child.scope.candidate.slug;
+			const reason = child.scope.dirtyEvidence ? "Uncommitted changes" : "Unmerged branches";
+			const detail = !child.scope.ready ? child.rows[0]?.[3] || "Worktree not ready"
+				: !child.eligible ? `${reason} · use --verbose to review`
+					: finished.includes(name) ? "Cleanup completed" : reviewing ? child.selected ? "Selected" : "Not selected"
+						: `${child.selected ? "Selected" : "Not selected"} · Right: Show assets`;
+			result.push({ entry: child, summary: true, cells: [name, "Child session",
+				finished.includes(name) ? "Finished" : child.eligible ? child.selected ? "Ready" : "Keep" : child.scope.ready ? "Review" : "Blocked", detail] });
+			if (child.expanded || (reviewing && child.selected)) result.push(...assetRows(child));
+		}
+		return result;
+	};
+	const table = new InteractiveTable((index) => {
+		const visible = rows();
+		const focused = visible[index]?.cells;
+		return {
+			title: `${reviewing ? "Confirm finish" : "Finish"} · ${slug}`,
+			headers: scopedAssetHeaders,
+			rows: visible.map(({ cells }) => cells),
+			footer: progress ? "Applying finish plan…" : reviewing ? "Finish selected assets? Y: Yes   Esc: Back   Q: Quit"
+				: `Up/Down: Move   Space: Toggle   Enter: Finish   Q: Quit${plan.children.length ? "   Left/Right: Fold" : ""}`,
+			detail: progress || focused?.[3] || focused?.[0],
+			cellColor(row, column) {
+				if (column === 1) return 36;
+				if (column !== 2) return;
+				return ({ Ready: 32, Review: 33, Blocked: 31, Keep: 2, Removing: 33, Deleting: 33, Removed: 32, Deleted: 32, Archived: 32, Finished: 32 } as Record<string, number>)[visible[row]?.cells[2] ?? ""];
+			},
+		};
+	}, options.color);
 	try {
 		table.open();
 		await table.choose((key, index) => {
@@ -1048,28 +1083,47 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 			if (key === "escape") { reviewing = false; return false; }
 			if (key === "y" && reviewing) { apply = true; return true; }
 			if (key === "return" || key === "enter") {
-				if (!keepWorktree) reviewing = true;
-			} else if (key === "space" && !reviewing) {
-				const [id, type, state] = initialRows[index]!;
-				if (type === "Worktree") keepWorktree = !keepWorktree;
-				else if (!keepWorktree && type === "Local branch" && state === "Ready") {
-					if (!keepBranches.delete(id!)) keepBranches.add(id!);
+				if (selected().length) reviewing = true;
+				return false;
+			}
+			if (reviewing) return false;
+			const row = rows()[index];
+			if (!row) return false;
+			if (row.group && (key === "right" || key === "left" || key === "space")) {
+				expanded = key === "space" ? !expanded : key === "right";
+				if (expanded && !children) children = plan.children.map((child) => {
+					const scope = inspectScopedFinish(root, invocationRoot, child.slug, defaults, true);
+					if (scope.metadata?.sessionId !== child.sessionId || scope.metadata?.parentSessionId !== plan.metadata?.sessionId) {
+						throw new CliError(`Child ${child.slug} changed during review. No local assets removed.`);
+					}
+					return session(scope, false);
+				});
+			}
+			const entry = row.entry;
+			if (!entry) return false;
+			if (row.summary && (key === "right" || key === "left")) entry.expanded = key === "right";
+			if (key === "space" && entry.eligible) {
+				const [id, type] = row.cells;
+				if (row.summary || type === "Worktree") entry.selected = !entry.selected;
+				else if (entry.selected && type === "Local branch" && entry.scope.branches.some((branch) => branch.name === id && !branch.reason)) {
+					if (!entry.keepBranches.delete(id!)) entry.keepBranches.add(id!);
 				}
 			}
 			return false;
 		});
 		if (!apply) return 0;
-		applyScopedSelection(root, invocationRoot, [{ plan, discard: false, deleteUnmerged: new Set(), keepBranches }], defaults, options, {
+		applyScopedSelection(root, invocationRoot, selected().map((entry) => ({ plan: entry.scope, discard: false, deleteUnmerged: new Set(), keepBranches: entry.keepBranches })), defaults, options, {
 			update(label) { progress = label; table.draw(); }, flush() {},
-			asset(type, state, id) {
-				initialRows.forEach(([asset, kind], index) => {
-					if (kind === type && (id === undefined || asset === id)) outcomes.set(index, state);
-				});
+			asset(name, type, state, id) {
+				outcomes.set(outcomeKey(name, type, ...(id === undefined ? [] : [id])), state);
 				table.draw();
 			},
+			finished(name) { finished.push(name); table.draw(); },
 		});
-	} finally { table.close(); }
-	writeScopedFinished(slug, defaults);
+	} finally {
+		table.close();
+		for (const name of finished) writeScopedFinished(name, defaults);
+	}
 	return 0;
 }
 
@@ -1078,7 +1132,7 @@ export async function finishScopedSession(root: string, invocationRoot: string, 
 	const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 	for (;;) {
 		const plan = inspectScopedFinish(root, invocationRoot, slug, defaults, interactive);
-		if (interactive && plan.ready && !plan.dirtyEvidence && !plan.unmerged.length && !plan.children.length) {
+		if (interactive && plan.ready && !plan.dirtyEvidence && !plan.unmerged.length) {
 			const size = cleanupTerminal(options);
 			if (size && size.columns >= 64 && size.rows >= 10 && typeof process.stdin.setRawMode === "function") {
 				return await finishReadyInTable(root, invocationRoot, plan, defaults, options);

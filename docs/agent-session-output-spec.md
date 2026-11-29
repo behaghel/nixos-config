@@ -179,12 +179,14 @@ migration error, while inspection JSON payload shapes remain unchanged.
   removal, then finishes selected children before the parent. Unselected children
   retain their records and recorded parent identity. A non-interactive run never
   selects children.
-- For a ready session with no children or pending discard decisions, a capable
-  terminal opens a keyboard-operated table. Worktree selection anchors its
-  dependent actions; individual branches can be kept. Review and Apply are
-  separate actions, Quit makes no changes, and apply shows progress in the
-  table before returning to a permanent result. Other scopes still use the
-  line-based review.
+- For a ready session with no pending discard decisions of its own, a capable
+  terminal opens a keyboard-operated table. Confirmed direct children start
+  collapsed and unselected. The operator can expand the group and select ready
+  children independently of the parent; blocked children show why they cannot
+  be selected. Pending discards still use the line-based review. Worktree
+  selection anchors its dependent actions; individual branches can be kept.
+  Finish and confirmation are separate actions, Quit makes no changes, and
+  apply shows progress in the table before returning to a permanent result.
 - In terminal review, discarding listed uncommitted changes and deleting each
   verified, exclusively owned unmerged branch are separate, default-No decisions.
   Declining to discard dirty changes leaves that session untouched. Declining
