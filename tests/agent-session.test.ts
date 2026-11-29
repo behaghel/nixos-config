@@ -6665,6 +6665,47 @@ describe("agent-session create and start", () => {
 		}
 	});
 
+	for (const scenario of ["wrapper SIGTERM", "group SIGINT", "surviving worker"]) it(`handles cancellation with ${scenario} without losing activity evidence`, async () => {
+		const group = scenario === "group SIGINT", surviving = scenario === "surviving worker";
+		const fixture = createRepositoryFixture();
+		let managed: ReturnType<typeof spawn> | undefined;
+		try {
+			const bin = join(fixture.root, "bin"); mkdirSync(bin);
+			writeFileSync(join(bin, "devenv"), '#!/bin/sh\nshift 3\nexec "$@"\n', { mode: 0o755 });
+			const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+			const created = spawnSync("as", ["cancelled", "create", "--json"], { cwd: fixture.checkout, env, encoding: "utf8" });
+			if (created.status !== 0) throw new Error(created.stderr);
+			const marker = join(fixture.root, "running");
+			const workerCode = surviving ? "require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {stdio: 'ignore'});" : "";
+			managed = spawn("as", ["cancelled", "run", "node", "-e", `${workerCode}require('node:fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1000)`, marker],
+				{ cwd: fixture.checkout, env, stdio: "ignore", detached: true });
+			const exited = new Promise((resolve) => managed!.once("exit", (code, signal) => resolve({ code, signal })));
+			for (let i = 0; i < 200 && !existsSync(marker); i++) await new Promise((resolve) => setTimeout(resolve, 25));
+			expect(existsSync(marker)).toBe(true);
+			process.kill(group ? -managed.pid! : managed.pid!, group ? "SIGINT" : "SIGTERM");
+			expect(await exited).toEqual({ code: group ? 130 : 143, signal: null });
+			const record = JSON.parse(readFileSync(sessionMetadataPath(fixture.checkout, "cancelled"), "utf8"));
+			if (surviving) {
+				expect(record.activeOperations).toMatchObject([{ pid: managed.pid }]);
+				expect(record.interruptedOperations).toBeUndefined();
+			} else {
+				expect(record.activeOperations).toEqual([]);
+				expect(record.interruptedOperations).toMatchObject([{ pid: managed.pid, signal: group ? "SIGINT" : "SIGTERM", outcome: "interrupted" }]);
+				const finish = (...flags: string[]) => spawnSync("as", ["cancelled", "finish", "--keep-branch", ...flags], { cwd: fixture.checkout, env, encoding: "utf8" });
+				const preview = finish("--dry-run", "--json");
+				if (preview.status !== 0) throw new Error(preview.stderr);
+				const { plan } = JSON.parse(preview.stdout);
+				expect(plan.interruptedOperations).toMatchObject([{ pid: managed.pid, state: "interrupted", outcome: "unknown" }]);
+				const done = finish("--expected", plan.receipt, "--yes", "--json");
+				if (done.status !== 0) throw new Error(done.stderr);
+				expect(JSON.parse(done.stdout).interruptedOperations).toEqual(plan.interruptedOperations);
+			}
+		} finally {
+			if (managed?.pid) try { process.kill(-managed.pid, "SIGKILL"); } catch { /* group already stopped */ }
+			rmSync(fixture.root, { recursive: true, force: true });
+		}
+	}, 90000);
+
 	it("releases a hard-killed managed run through the installed package", async () => {
 		const fixture = createRepositoryFixture();
 		let managed: ReturnType<typeof spawn> | undefined, worker: number | undefined;

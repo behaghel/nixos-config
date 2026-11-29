@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { captureProcesses } from "./batch.ts";
 import { randomUUID } from "node:crypto";
 import { captureCreatorConversation, creatorConversationMatches } from "./creator.ts";
 import { resolvePullRequest, fetchPullRequestHead, assertPullRequestTarget, prepareReviewSource, borrowedReviewSource, pullRequestSummary } from "./github.ts";
@@ -30,6 +31,7 @@ import {
 	discoverManagedWorktrees,
 	writeMetadata,
 	withSessionActivity,
+	beginSessionActivity,
 	resolveWorktreeRoot,
 	creationParentSessionId,
 	branchCreationMessage,
@@ -185,16 +187,56 @@ export function resume(root: string, slug: string, options: PresentationOptions 
 	return launchAgent(root, prepared.config, prepared.metadata, prepared.args, options, prepared.warnings);
 }
 
-export function runInSession(root: string, slug: string, command: string[]): number {
+export async function runInSession(root: string, slug: string, command: string[]): Promise<number> {
 	const cwd = sessionDirectory(root, slug);
-	const result = withSessionActivity(root, slug, () => spawnSync("devenv", ["-q", "shell", "--", ...command], {
-		cwd,
-		stdio: "inherit",
-	}));
-	if (result.error) {
-		throw new CliError(`Cannot run devenv: ${result.error.message}`);
+	const settle = beginSessionActivity(root, slug);
+	let cancelled: NodeJS.Signals | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let child: ReturnType<typeof spawn> | undefined;
+	type RunResult = { code?: number | null; signal?: NodeJS.Signals | null; error?: Error; unconfirmed?: boolean };
+	const { promise: result, resolve: resolveResult } = Promise.withResolvers<RunResult>();
+	const cancel = (signal: NodeJS.Signals) => {
+		if (cancelled) return;
+		cancelled = signal;
+		// Stay in the caller's foreground process group, preserving terminal I/O.
+		// A signal to this PID alone still needs forwarding to the direct child.
+		child?.kill(signal);
+		timer = setTimeout(() => { child?.unref(); resolveResult({ unconfirmed: true }); }, 5000);
+	};
+	const onInt = () => cancel("SIGINT"), onTerm = () => cancel("SIGTERM");
+	process.on("SIGINT", onInt);
+	process.on("SIGTERM", onTerm);
+	try {
+		try {
+			child = spawn("devenv", ["-q", "shell", "--", ...command], { cwd, stdio: "inherit" });
+			child.once("error", (error) => resolveResult({ error }));
+			child.once("close", (code, signal) => resolveResult({ code, signal }));
+		} catch (error) { resolveResult({ error: error instanceof Error ? error : new Error(String(error)) }); }
+		const exited = await result;
+		const signal = cancelled ?? exited.signal;
+		if (signal) {
+			try {
+				if (exited.unconfirmed || exited.error) throw new CliError("Child shutdown was not confirmed.");
+				settle({ signal, verify(worktreePath) {
+					const evidence = captureProcesses();
+					if (evidence.problem) throw new CliError(evidence.problem);
+					const remaining = evidence.entries.filter(({ pid, path }) => pid !== process.pid &&
+						(path === worktreePath || path.startsWith(`${worktreePath}/`)));
+					if (remaining.length) throw new CliError(`Processes still have cwd in the worktree: ${remaining.map(({ pid }) => pid).join(", ")}.`);
+				} });
+			} catch (error) {
+				process.stderr.write(`Interrupted run left active for later verification: ${cleanupDiagnostic(error instanceof Error ? error.message : String(error))}\n`);
+			}
+			return 128 + constants.signals[signal];
+		}
+		settle();
+		if (exited.error) throw new CliError(`Cannot run devenv: ${exited.error.message}`);
+		return exited.code ?? 1;
+	} finally {
+		clearTimeout(timer);
+		process.off("SIGINT", onInt);
+		process.off("SIGTERM", onTerm);
 	}
-	return result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1);
 }
 
 export function createBranch(root: string, slug: string, name: string, json: boolean, options: PresentationOptions = {}, progress?: InspectionProgress): void {

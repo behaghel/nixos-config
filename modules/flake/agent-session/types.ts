@@ -39,6 +39,12 @@ export interface ActiveOperation {
 	startedAt: string;
 }
 
+export interface RunInterruption extends ActiveOperation {
+	outcome: "interrupted";
+	signal: string;
+	observedAt: string;
+}
+
 export interface AcknowledgedInterruption extends ActiveOperation {
 	outcome: "interrupted";
 	acknowledgedAt: string;
@@ -70,6 +76,7 @@ export interface SessionMetadata {
 	branches?: BranchOwnership[];
 	lastWorkAt?: string;
 	activeOperations?: ActiveOperation[];
+	interruptedOperations?: RunInterruption[];
 	acknowledgedInterruptions?: AcknowledgedInterruption[];
 	conversation: null;
 	// Pi navigation provenance only; never substitutes for resource ancestry.
