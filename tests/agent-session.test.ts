@@ -3565,6 +3565,29 @@ describe("plain finish child selection", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("Finish all in the table selects descendants and proposed discards without applying until confirmed", () => {
+		const fixture = setup();
+		try {
+			const grandchild = fixture.create(fixture.ready.worktreePath, "grandchild");
+			writeFileSync(join(grandchild.worktreePath, "discard-me"), "disposable work\n");
+			writeFileSync(sessionMetadataPath(fixture.checkout, fixture.blocked.slug), JSON.stringify({ ...fixture.blocked,
+				activeOperations: [{ id: "table-live-child", pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() }] }));
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "35", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "12" };
+			const run = (keys: string) => runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], keys, "", env);
+			const quit = run("a\rq");
+			expect(quit.output).toContain("grandchild:discard-me");
+			expect(quit.output).toContain("Finish selected assets?");
+			expect(existsSync(grandchild.worktreePath)).toBe(true);
+			const applied = run("a\ry");
+			if (applied.status !== 0) throw new Error(applied.output);
+			expect(applied.output).toMatch(/Finished · grandchild[\s\S]*Finished · ready-child[\s\S]*Finished · parent/);
+			expect(existsSync(grandchild.worktreePath)).toBe(false);
+			expect(existsSync(fixture.blocked.worktreePath)).toBe(true);
+			expect(applied.output).toContain("Operation live");
+			expect(existsSync(fixture.unrelated.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("leaves the parent and child untouched if the selected child changes before table confirmation", () => {
 		const fixture = setup();
 		try {

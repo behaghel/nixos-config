@@ -183,7 +183,9 @@ migration error, while inspection JSON payload shapes remain unchanged.
   terminal opens a keyboard-operated table. Confirmed direct children start
   collapsed and unselected. The operator can expand the group and select ready
   children independently of the parent; blocked children show why they cannot
-  be selected. Pending discards still use the line-based review. Worktree
+  be selected. In this table, **Finish all** expands confirmed descendants and
+  selects eligible removals and discards without applying them. Individual
+  discard decisions still use the line-based review. Worktree
   selection anchors its dependent actions; individual branches can be kept.
   Finish and confirmation are separate actions, Quit makes no changes, and
   apply shows progress in the table before returning to a permanent result.

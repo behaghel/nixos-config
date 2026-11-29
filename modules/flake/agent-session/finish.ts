@@ -1023,7 +1023,7 @@ function finishCascade(root: string, invocationRoot: string, parent: ScopedFinis
 async function finishReadyInTable(root: string, invocationRoot: string, plan: ScopedFinishPlan, defaults: ScopedFinishDefaults, options: PresentationOptions): Promise<number> {
 	const slug = plan.candidate.slug;
 	const session = (scope: ScopedFinishPlan, selected: boolean) => ({
-		scope, selected, expanded: false, keepBranches: new Set<string>(),
+		scope, selected, expanded: false, keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(),
 		rows: scopedFinishRows(root, scope, defaults),
 		eligible: scope.ready && !scope.dirtyEvidence && !scope.unmerged.length,
 	});
@@ -1035,26 +1035,58 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 	const finished: string[] = [];
 	const outcomes = new Map<string, string>();
 	const outcomeKey = (...parts: string[]) => JSON.stringify(parts);
-	const selected = () => [...(children ?? []), parent].filter((entry) => entry.selected);
+	const selected = () => [...(children ?? [])].reverse().concat(parent).filter((entry) => entry.selected);
+	const inspectChild = (child: SessionMetadata, owner: Entry): Entry => {
+		const scope = inspectScopedFinish(root, invocationRoot, child.slug, defaults, true);
+		if (scope.metadata?.sessionId !== child.sessionId || scope.metadata?.parentSessionId !== owner.scope.metadata?.sessionId) {
+			throw new CliError(`Child ${child.slug} changed during review. No local assets removed.`);
+		}
+		return session(scope, false);
+	};
+	const selectAll = () => {
+		const seen = new Set([plan.metadata?.sessionId]);
+		const descendants: Entry[] = [];
+		const visit = (owner: Entry) => {
+			for (const child of owner.scope.children) {
+				if (seen.has(child.sessionId)) throw new CliError(`Unresolved ancestry for ${child.slug}. No local assets removed.`);
+				seen.add(child.sessionId);
+				const entry = inspectChild(child, owner);
+				descendants.push(entry);
+				visit(entry);
+			}
+		};
+		visit(parent);
+		children = descendants;
+		expanded = true;
+		for (const entry of [parent, ...descendants]) {
+			entry.selected = entry.scope.ready;
+			entry.discard = Boolean(entry.selected && entry.scope.dirtyEvidence);
+			entry.deleteUnmerged = new Set(entry.selected ? entry.scope.unmerged.map(({ name }) => name) : []);
+			entry.keepBranches.clear();
+		}
+	};
 	const assetRows = (entry: Entry): Row[] => entry.rows.map(([id, type, state, detail]) => {
 		const name = entry.scope.candidate.slug;
 		const outcome = outcomes.get(outcomeKey(name, type!, id!)) ?? outcomes.get(outcomeKey(name, type!));
 		const keep = !entry.selected || (type === "Local branch" && entry.keepBranches.has(id!));
 		const asset = entry !== parent && (type === "Local artifact" || type === "Local change") ? `${name}:${id}` : id!;
-		return { entry, cells: [asset, type!, keep && state === "Ready" ? "Keep" : outcome ?? state!, keep && state === "Ready" ? "Not selected" : detail!] };
+		const approved = state === "Review" && !keep && (type === "Local branch" ? entry.deleteUnmerged.has(id!) : entry.discard);
+		const shownState = keep && (state === "Ready" || state === "Review") ? "Keep" : outcome ?? (approved ? "Ready" : state!);
+		const shownDetail = keep && state === "Ready" ? "Not selected" : approved && type === "Local branch" ? `Delete · ${detail!.replace(/^Unmerged/, "unmerged")}` : detail!;
+		return { entry, cells: [asset, type!, shownState, shownDetail] };
 	});
 	const rows = (): Row[] => {
 		const result = assetRows(parent);
-		if (plan.children.length && !reviewing) result.push({ group: true, cells: [slug, "Child sessions", "", expanded ? "Left: Collapse" : `${plan.children.length - (children?.filter((child) => child.selected).length ?? 0)} unselected · Right: Expand`] });
+		if (plan.children.length && !reviewing) result.push({ group: true, cells: [slug, "Child sessions", "", expanded ? "Left: Collapse" : `${(children?.length ?? plan.children.length) - (children?.filter((child) => child.selected).length ?? 0)} unselected · Right: Expand`] });
 		if (expanded || reviewing) for (const child of children ?? []) {
 			const name = child.scope.candidate.slug;
 			const reason = child.scope.dirtyEvidence ? "Uncommitted changes" : "Unmerged branches";
 			const detail = !child.scope.ready ? child.rows[0]?.[3] || "Worktree not ready"
-				: !child.eligible ? `${reason} · use --verbose to review`
+				: !child.eligible && !child.selected ? `${reason} · A: Finish all`
 					: finished.includes(name) ? "Cleanup completed" : reviewing ? child.selected ? "Selected" : "Not selected"
 						: `${child.selected ? "Selected" : "Not selected"} · Right: Show assets`;
 			result.push({ entry: child, summary: true, cells: [name, "Child session",
-				finished.includes(name) ? "Finished" : child.eligible ? child.selected ? "Ready" : "Keep" : child.scope.ready ? "Review" : "Blocked", detail] });
+				finished.includes(name) ? "Finished" : child.selected ? "Ready" : child.eligible ? "Keep" : child.scope.ready ? "Review" : "Blocked", detail] });
 			if (child.expanded || (reviewing && child.selected)) result.push(...assetRows(child));
 		}
 		return result;
@@ -1067,7 +1099,7 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 			headers: scopedAssetHeaders,
 			rows: visible.map(({ cells }) => cells),
 			footer: progress ? "Applying finish plan…" : reviewing ? "Finish selected assets? Y: Yes   Esc: Back   Q: Quit"
-				: `Up/Down: Move   Space: Toggle   Enter: Finish   Q: Quit${plan.children.length ? "   Left/Right: Fold" : ""}`,
+				: `Up/Down: Move   Space: Toggle   Enter: Finish   Q: Quit${plan.children.length ? "   A: Finish all   ←/→: Fold" : ""}`,
 			detail: progress || focused?.[3] || focused?.[0],
 			cellColor(row, column) {
 				if (column === 1) return 36;
@@ -1087,32 +1119,27 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 				return false;
 			}
 			if (reviewing) return false;
+			if (key === "a" && plan.children.length) { selectAll(); return false; }
 			const row = rows()[index];
 			if (!row) return false;
 			if (row.group && (key === "right" || key === "left" || key === "space")) {
 				expanded = key === "space" ? !expanded : key === "right";
-				if (expanded && !children) children = plan.children.map((child) => {
-					const scope = inspectScopedFinish(root, invocationRoot, child.slug, defaults, true);
-					if (scope.metadata?.sessionId !== child.sessionId || scope.metadata?.parentSessionId !== plan.metadata?.sessionId) {
-						throw new CliError(`Child ${child.slug} changed during review. No local assets removed.`);
-					}
-					return session(scope, false);
-				});
+				if (expanded && !children) children = plan.children.map((child) => inspectChild(child, parent));
 			}
 			const entry = row.entry;
 			if (!entry) return false;
 			if (row.summary && (key === "right" || key === "left")) entry.expanded = key === "right";
-			if (key === "space" && entry.eligible) {
+			if (key === "space" && (entry.eligible || entry.selected)) {
 				const [id, type] = row.cells;
 				if (row.summary || type === "Worktree") entry.selected = !entry.selected;
-				else if (entry.selected && type === "Local branch" && entry.scope.branches.some((branch) => branch.name === id && !branch.reason)) {
+				else if (entry.selected && type === "Local branch" && entry.scope.branches.some((branch) => branch.name === id && (!branch.reason || entry.deleteUnmerged.has(branch.name)))) {
 					if (!entry.keepBranches.delete(id!)) entry.keepBranches.add(id!);
 				}
 			}
 			return false;
 		});
 		if (!apply) return 0;
-		applyScopedSelection(root, invocationRoot, selected().map((entry) => ({ plan: entry.scope, discard: false, deleteUnmerged: new Set(), keepBranches: entry.keepBranches })), defaults, options, {
+		applyScopedSelection(root, invocationRoot, selected().map((entry) => ({ plan: entry.scope, discard: entry.discard, deleteUnmerged: entry.deleteUnmerged, keepBranches: entry.keepBranches })), defaults, options, {
 			update(label) { progress = label; table.draw(); }, flush() {},
 			asset(name, type, state, id) {
 				outcomes.set(outcomeKey(name, type, ...(id === undefined ? [] : [id])), state);

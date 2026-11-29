@@ -288,9 +288,10 @@ At a capable terminal, a ready parent opens the interactive table with confirmed
 direct children collapsed and unselected. Press Right on **Child sessions** to
 expand the group; Space selects an eligible child independently of its parent,
 and Right on a child shows its assets. Enter opens confirmation, Y applies the
-selected plan, and Q quits. Blocked children stay untouched. Use `--verbose`
-for the line-based review when needed, including discard decisions that aren’t
-available in the table. Without a terminal, children are never selected.
+selected plan, and Q quits. **A: Finish all** expands all confirmed descendants
+and selects eligible removals and discards for review, without applying them.
+Blocked children stay untouched. Use `--verbose` for the line-based review when
+needed, including individual discard decisions that aren’t available in the table. Without a terminal, children are never selected.
 
 Use **Finish all** in the terminal review to expand confirmed descendants and
 approve the displayed cleanup together, including any listed discards. Blocked
