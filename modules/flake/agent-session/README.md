@@ -1678,6 +1678,14 @@ shell for pipelines or shell operators:
 as my-task run sh -c 'bun test && bun run lint'
 ```
 
+On `SIGINT` or `SIGTERM`, `run` forwards the signal to its direct child and
+waits up to five seconds for exit. It records an interruption, not successful
+completion, only after exit and a complete same-user process scan finds no
+other process with a cwd in the worktree. Otherwise it leaves the active record
+for later verification. A hard kill also leaves the record. An exact JSON
+release carries recorded interruptions forward, including the signal and
+observation time when known.
+
 Both commands work from any checkout in the same repository, including a dirty
 primary checkout or worktree, without fetching or launching an agent. They reject
 unknown sessions, missing worktrees, invalid metadata, and unregistered paths

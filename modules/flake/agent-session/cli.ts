@@ -47,7 +47,7 @@ export async function main(args: string[]): Promise<number> {
 			const slug = parseRequiredSlug(command, rest.slice(0, 1));
 			const target = rest.slice(1);
 			if (!target[0]) throw argumentError("Missing <command> for 'run'.");
-			return runInSession(primaryRoot(repositoryRoot()), resolveSessionTarget(slug), target);
+			return await runInSession(primaryRoot(repositoryRoot()), resolveSessionTarget(slug), target);
 		}
 		if (command === "activity") {
 			const options = parseActivityArguments(rest);

@@ -213,6 +213,10 @@ function finishApprovalFingerprint(root: string, metadata: SessionMetadata, stat
 	])).digest("hex");
 }
 
+function releaseInterruptionHistory(metadata: SessionMetadata) {
+	return (metadata.interruptedOperations ?? []).map((operation) => ({ ...operation, state: "interrupted", outcome: "unknown" }));
+}
+
 function inspectReleaseInterruption(root: string, metadata: SessionMetadata) {
 	if (!metadata.activeOperations?.length) { assertNoWorktreeActivity(metadata); return; }
 	const plan = inspectReconciliation(root, metadata.slug);
@@ -380,7 +384,7 @@ function finishUnlocked(
 				: `Remote branch preserved: ${onlyCheck?.upstream.stdout ?? "none"}`;
 	const summary = `Session finished locally. ${disposition}`;
 	if (jsonRelease) writeCommandResult({ version: 1, command: "finish", dryRun: false, outcome: "finished", slug,
-		worktreePath: metadata.worktreePath, keepBranch: true, remoteAssetsModified: false, interruptedOperations: interruption?.operations ?? [] }, true, "");
+		worktreePath: metadata.worktreePath, keepBranch: true, remoteAssetsModified: false, interruptedOperations: [...releaseInterruptionHistory(metadata), ...(interruption?.operations ?? [])] }, true, "");
 	else if (output) output.finish(summary); else process.stdout.write(`${summary}\nProject root: ${root}\n`);
 }
 
@@ -410,6 +414,7 @@ function previewFinish(
 		}
 		const ignoredData = force ? undefined : observedIgnoredData ?? inspectIgnoredData(root, metadata.worktreePath, config.local_links, config.disposable_paths,
 			(path, entries) => report(`inspect-metadata-chunk:${slug}`, "completed", `${path}: ${entries} metadata entries scanned so far`), config.generated_links);
+		const interruptedOperations = reviewInterruption ? [...releaseInterruptionHistory(metadata), ...(interruption?.operations ?? [])] : [];
 		const plan = {
 			slug,
 			branch: status.currentBranch ?? metadata.branch,
@@ -424,7 +429,7 @@ function previewFinish(
 			clean: status.clean,
 			remoteAssetsModified: false,
 			...(ignoredData ? { ignoredData, artifactDisposalRequiresReceipt: ignoredData.approvedArtifacts.length > 0 } : {}),
-			...(interruption ? { interruptedOperations: interruption.operations } : {}),
+			...(interruptedOperations.length ? { interruptedOperations } : {}),
 		};
 		if (force || !keepBranch || (interruption && (!status.clean || !ignoredData?.safe))) return plan;
 		const head = existsSync(metadata.worktreePath)

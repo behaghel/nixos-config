@@ -199,7 +199,7 @@ export function archiveMetadata(root: string, metadata: SessionMetadata, interru
 	const destination = join(directory, `${metadata.sessionId ?? randomUUID()}.json`);
 	const temporary = join(directory, `.archive-${randomUUID()}.tmp`);
 	writeFileSync(temporary, `${JSON.stringify({ ...metadata, ...(interruptedOperations.length ? {
-		activeOperations: [], interruptedOperations: interruptedOperations.map((operation) => ({ ...operation, outcome: "interrupted" })),
+		activeOperations: [], interruptedOperations: [...(metadata.interruptedOperations ?? []), ...interruptedOperations.map((operation) => ({ ...operation, outcome: "interrupted" }))],
 	} : {}), finishedAt: new Date().toISOString() }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
 	try {
 		linkSync(temporary, destination); // Never replace an earlier archive.
@@ -280,6 +280,9 @@ function readSessionMetadata(root: string, slug: string, primary: string, path =
 		(metadata.lastWorkAt !== undefined && (typeof metadata.lastWorkAt !== "string" || !Number.isFinite(Date.parse(metadata.lastWorkAt)))) ||
 		(metadata.activeOperations !== undefined &&
 			(!Array.isArray(metadata.activeOperations) || metadata.activeOperations.some((operation) => !validActiveOperation(operation)))) ||
+		(metadata.interruptedOperations !== undefined && (!Array.isArray(metadata.interruptedOperations) || metadata.interruptedOperations.some((operation) =>
+			!validActiveOperation(operation) || operation.outcome !== "interrupted" ||
+			typeof operation.signal !== "string" || !Number.isFinite(Date.parse(operation.observedAt))))) ||
 		(metadata.acknowledgedInterruptions !== undefined &&
 			(!Array.isArray(metadata.acknowledgedInterruptions) || metadata.acknowledgedInterruptions.some((operation) =>
 				!validActiveOperation(operation) || operation.outcome !== "interrupted" || typeof operation.acknowledgedAt !== "string" || !Number.isFinite(Date.parse(operation.acknowledgedAt))))) ||
@@ -334,27 +337,38 @@ export function creationParentSessionId(root: string): string | null {
 // Hold the global lock only while updating evidence, never while work runs.
 // A crashed or interrupted owner leaves a lease: polling must not erase it or
 // invent a completion time. Preview refuses such uncertain activity evidence.
-export function withSessionActivity<T>(root: string, slug: string, work: () => T): T {
+export function beginSessionActivity(root: string, slug: string) {
 	const operation = { id: randomUUID(), pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() };
-	withOperationLock(root, "activity-start", () => {
+	const binding = withOperationLock(root, "activity-start", () => {
 		const metadata = readMetadata(root, slug);
 		writeMetadata(root, {
 			...metadata,
 			lastWorkAt: operation.startedAt,
 			activeOperations: [...(metadata.activeOperations ?? []), operation],
 		});
+		return metadata;
 	});
-	try { return work(); }
-	finally {
-		withOperationLock(root, "activity-end", () => {
-			const metadata = readMetadata(root, slug);
-			writeMetadata(root, {
-				...metadata,
-				lastWorkAt: new Date().toISOString(),
-				activeOperations: (metadata.activeOperations ?? []).filter((entry) => entry.id !== operation.id),
-			});
+	return (interruption?: { signal: string; verify: (worktreePath: string) => void }) => withOperationLock(root, "activity-end", () => {
+		const metadata = readMetadata(root, slug);
+		if (metadata.sessionId !== binding.sessionId || metadata.createdAt !== binding.createdAt || metadata.worktreePath !== binding.worktreePath ||
+			!(metadata.activeOperations ?? []).some((entry) => JSON.stringify(entry) === JSON.stringify(operation))) {
+			throw new CliError("Managed activity binding changed before settlement.");
+		}
+		if (interruption) interruption.verify(sessionDirectory(root, slug));
+		const observedAt = new Date().toISOString();
+		writeMetadata(root, {
+			...metadata,
+			lastWorkAt: observedAt,
+			activeOperations: (metadata.activeOperations ?? []).filter((entry) => entry.id !== operation.id),
+			...(interruption ? { interruptedOperations: [...(metadata.interruptedOperations ?? []), { ...operation, outcome: "interrupted", signal: interruption.signal, observedAt }] } : {}),
 		});
-	}
+	});
+}
+
+export function withSessionActivity<T>(root: string, slug: string, work: () => T): T {
+	const settle = beginSessionActivity(root, slug);
+	try { return work(); }
+	finally { settle(); }
 }
 
 export function metadataSlugs(root: string): string[] {
