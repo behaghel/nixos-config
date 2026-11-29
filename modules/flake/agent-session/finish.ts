@@ -1020,16 +1020,16 @@ function finishCascade(root: string, invocationRoot: string, parent: ScopedFinis
 	}
 }
 
-async function finishReadyInTable(root: string, invocationRoot: string, plan: ScopedFinishPlan, defaults: ScopedFinishDefaults, options: PresentationOptions): Promise<number> {
+async function finishInTable(root: string, invocationRoot: string, plan: ScopedFinishPlan, defaults: ScopedFinishDefaults, options: PresentationOptions): Promise<number> {
 	const slug = plan.candidate.slug;
 	const session = (scope: ScopedFinishPlan, selected: boolean) => ({
-		scope, selected, expanded: false, keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(),
+		scope, selected: selected && !scope.dirtyEvidence, expanded: false, keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(),
 		rows: scopedFinishRows(root, scope, defaults),
-		eligible: scope.ready && !scope.dirtyEvidence && !scope.unmerged.length,
 	});
 	type Entry = ReturnType<typeof session>;
 	type Row = { cells: string[]; entry?: Entry; group?: boolean; summary?: boolean };
 	const parent = session(plan, true);
+	const canSelectAll = Boolean(plan.children.length || plan.dirtyEvidence || plan.unmerged.length);
 	let children: Entry[] | undefined;
 	let expanded = false, reviewing = false, apply = false, progress = "";
 	const finished: string[] = [];
@@ -1071,8 +1071,16 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 		const keep = !entry.selected || (type === "Local branch" && entry.keepBranches.has(id!));
 		const asset = entry !== parent && (type === "Local artifact" || type === "Local change") ? `${name}:${id}` : id!;
 		const approved = state === "Review" && !keep && (type === "Local branch" ? entry.deleteUnmerged.has(id!) : entry.discard);
-		const shownState = keep && (state === "Ready" || state === "Review") ? "Keep" : outcome ?? (approved ? "Ready" : state!);
-		const shownDetail = keep && state === "Ready" ? "Not selected" : approved && type === "Local branch" ? `Delete · ${detail!.replace(/^Unmerged/, "unmerged")}` : detail!;
+		const shownState = outcome ?? (approved ? "Ready" : state === "Ready" && keep ? "Keep"
+			: state === "Review" && reviewing ? "Keep" : state!);
+		let shownDetail = keep && state === "Ready" ? "Not selected" : detail!;
+		if (state === "Review" && type === "Worktree") {
+			const count = entry.scope.changes.length;
+			const discard = `Discard ${count} local change${count === 1 ? "" : "s"} and remove`;
+			shownDetail = approved ? discard : reviewing ? "Discard not selected" : `Space: ${discard}`;
+		} else if (state === "Review" && type === "Local branch") {
+			shownDetail = approved ? `Delete · ${detail!.replace(/^Unmerged/, "unmerged")}` : reviewing || !entry.selected ? detail! : `${detail} · Space: Delete`;
+		}
 		return { entry, cells: [asset, type!, shownState, shownDetail] };
 	});
 	const rows = (): Row[] => {
@@ -1080,13 +1088,12 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 		if (plan.children.length && !reviewing) result.push({ group: true, cells: [slug, "Child sessions", "", expanded ? "Left: Collapse" : `${(children?.length ?? plan.children.length) - (children?.filter((child) => child.selected).length ?? 0)} unselected · Right: Expand`] });
 		if (expanded || reviewing) for (const child of children ?? []) {
 			const name = child.scope.candidate.slug;
-			const reason = child.scope.dirtyEvidence ? "Uncommitted changes" : "Unmerged branches";
+			const needsDiscard = Boolean(child.scope.dirtyEvidence && !child.selected);
 			const detail = !child.scope.ready ? child.rows[0]?.[3] || "Worktree not ready"
-				: !child.eligible && !child.selected ? `${reason} · A: Finish all`
-					: finished.includes(name) ? "Cleanup completed" : reviewing ? child.selected ? "Selected" : "Not selected"
-						: `${child.selected ? "Selected" : "Not selected"} · Right: Show assets`;
+				: finished.includes(name) ? "Cleanup completed" : reviewing ? child.selected ? "Selected" : "Not selected"
+					: needsDiscard ? "Uncommitted changes · Right: Show assets" : `${child.selected ? "Selected" : "Not selected"} · Right: Show assets`;
 			result.push({ entry: child, summary: true, cells: [name, "Child session",
-				finished.includes(name) ? "Finished" : child.selected ? "Ready" : child.eligible ? "Keep" : child.scope.ready ? "Review" : "Blocked", detail] });
+				finished.includes(name) ? "Finished" : child.selected ? "Ready" : !child.scope.ready ? "Blocked" : needsDiscard && !reviewing ? "Review" : "Keep", detail] });
 			if (child.expanded || (reviewing && child.selected)) result.push(...assetRows(child));
 		}
 		return result;
@@ -1099,7 +1106,7 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 			headers: scopedAssetHeaders,
 			rows: visible.map(({ cells }) => cells),
 			footer: progress ? "Applying finish plan…" : reviewing ? "Finish selected assets? Y: Yes   Esc: Back   Q: Quit"
-				: `Up/Down: Move   Space: Toggle   Enter: Finish   Q: Quit${plan.children.length ? "   A: Finish all   ←/→: Fold" : ""}`,
+				: `Up/Down: Move   Space: Toggle   Enter: Finish   Q: Quit${canSelectAll ? "   A: Finish all" : ""}${plan.children.length ? "   ←/→: Fold" : ""}`,
 			detail: progress || focused?.[3] || focused?.[0],
 			cellColor(row, column) {
 				if (column === 1) return 36;
@@ -1119,7 +1126,7 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 				return false;
 			}
 			if (reviewing) return false;
-			if (key === "a" && plan.children.length) { selectAll(); return false; }
+			if (key === "a" && canSelectAll) { selectAll(); return false; }
 			const row = rows()[index];
 			if (!row) return false;
 			if (row.group && (key === "right" || key === "left" || key === "space")) {
@@ -1129,11 +1136,18 @@ async function finishReadyInTable(root: string, invocationRoot: string, plan: Sc
 			const entry = row.entry;
 			if (!entry) return false;
 			if (row.summary && (key === "right" || key === "left")) entry.expanded = key === "right";
-			if (key === "space" && (entry.eligible || entry.selected)) {
+			if (key === "space" && entry.scope.ready) {
 				const [id, type] = row.cells;
-				if (row.summary || type === "Worktree") entry.selected = !entry.selected;
-				else if (entry.selected && type === "Local branch" && entry.scope.branches.some((branch) => branch.name === id && (!branch.reason || entry.deleteUnmerged.has(branch.name)))) {
-					if (!entry.keepBranches.delete(id!)) entry.keepBranches.add(id!);
+				if (row.summary && entry.scope.dirtyEvidence && !entry.selected) return false;
+				if (row.summary || type === "Worktree") {
+					entry.selected = !entry.selected;
+					entry.discard = Boolean(entry.selected && entry.scope.dirtyEvidence);
+				} else if (entry.selected && type === "Local branch") {
+					if (entry.scope.unmerged.some((branch) => branch.name === id)) {
+						if (!entry.deleteUnmerged.delete(id!)) entry.deleteUnmerged.add(id!);
+					} else if (entry.scope.branches.some((branch) => branch.name === id && !branch.reason)) {
+						if (!entry.keepBranches.delete(id!)) entry.keepBranches.add(id!);
+					}
 				}
 			}
 			return false;
@@ -1159,10 +1173,10 @@ export async function finishScopedSession(root: string, invocationRoot: string, 
 	const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 	for (;;) {
 		const plan = inspectScopedFinish(root, invocationRoot, slug, defaults, interactive);
-		if (interactive && plan.ready && !plan.dirtyEvidence && !plan.unmerged.length) {
+		if (interactive && plan.ready) {
 			const size = cleanupTerminal(options);
 			if (size && size.columns >= 64 && size.rows >= 10 && typeof process.stdin.setRawMode === "function") {
-				return await finishReadyInTable(root, invocationRoot, plan, defaults, options);
+				return await finishInTable(root, invocationRoot, plan, defaults, options);
 			}
 		}
 		const canReviewCascade = plan.children.length > 0 || (plan.ready && Boolean(plan.dirtyEvidence || plan.unmerged.length));
