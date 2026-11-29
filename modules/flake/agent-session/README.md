@@ -247,6 +247,33 @@ stops later deletions. Failure after native removal is reported as partial or
 uncertain; no automatic rollback, force fallback or replay authorization is
 implied. Inspect interrupted cleanup before taking further action.
 
+## Exact JSON release after an interruption
+
+An already-authorized caller can release one managed worktree without a terminal
+or a separate activity acknowledgment:
+
+```sh
+as <slug> finish --keep-branch --dry-run --json
+as <slug> finish --keep-branch --expected <plan.receipt> --yes --json
+```
+
+Preview is read-only. `plan.interruptedOperations`, when present, contains the
+exact recorded `id`, `pid`, `hostname` and `startedAt`, plus `state: "interrupted"`
+and `outcome: "unknown"`. The receipt binds those records and the verified
+binding to the existing cleanup scope. It is not authorization to release it.
+No receipt is issued for an interrupted target with dirty state or unsafe
+ignored data. Live, foreign-host, and incomplete process evidence block release.
+
+Successful apply emits one JSON object on stdout: `version: 1`,
+`command: "finish"`, `dryRun: false`, `outcome: "finished"`, `slug`,
+`worktreePath`, `keepBranch: true`, `remoteAssetsModified: false`, and
+`interruptedOperations` (possibly empty). `finished` means local release, not
+successful execution of any interrupted command. Treat only exit zero plus
+that result as confirmation. On error, there is no success result; retain the
+preview evidence and inspect before retrying. An unconfirmed native removal
+retains the session record. Progress and errors are on stderr. The existing
+standalone reconciliation and bulk cleanup contracts do not change.
+
 ## Finish one session
 
 Run `as <slug> finish` from another worktree to see the named session’s assets
