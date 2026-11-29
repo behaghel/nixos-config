@@ -284,7 +284,7 @@ assets are modified. The archive is outside `as list` and does not reserve the
 slug; normal Git branch-name collision checks still apply when creating a
 session.
 
-At a capable terminal, a parent that can be finished opens the interactive table with confirmed
+At a capable terminal, a recorded session opens the interactive table with confirmed
 direct children collapsed and unselected. Press Right on **Child sessions** to
 expand the group; Space selects an eligible child independently of its parent,
 and Right on a child shows its assets. Enter opens confirmation, Y applies the
@@ -293,7 +293,9 @@ and selects eligible removals and discards for review, without applying them.
 Blocked children stay untouched. For individual choices, press Space on a dirty
 worktree to opt into discarding its listed changes, then toggle any owned,
 unmerged branch you intend to delete. Both kinds of discard are off by default.
-Use `--verbose` for the line-based review. Without a terminal, children are never selected.
+Press **R: Recheck** to refresh the parent and inspected children after resolving
+blockers. Newly eligible sessions stay unselected, and changed destructive
+choices need review again. Use `--verbose` for the line-based review. Without a terminal, children are never selected.
 
 Use **Finish all** in the terminal review to expand confirmed descendants and
 approve the displayed cleanup together, including any listed discards. Blocked

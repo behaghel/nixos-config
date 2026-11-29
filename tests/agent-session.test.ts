@@ -3376,6 +3376,10 @@ try:
                     record.setdefault('activeOperations', []).append({'id': 'late-operation', 'pid': os.getpid(), 'hostname': os.uname().nodename, 'startedAt': '2026-01-01T00:00:00Z'})
                     with open(sys.argv[5], 'w') as data:
                         json.dump(record, data)
+                elif mutation == 'clear-cwd-probe':
+                    probe = os.path.join(os.environ['PATH'].split(os.pathsep)[0], 'lsof')
+                    with open(probe, 'w') as data:
+                        data.write('#!/bin/sh\\nprintf "p1\\\\000fcwd\\\\000n/\\\\000\\\\n"\\n')
                 elif mutation == 'cwd-probe':
                     probe = os.path.join(os.environ['PATH'].split(os.pathsep)[0], 'lsof')
                     with open(probe, 'w') as data:
@@ -3615,6 +3619,42 @@ describe("plain finish child selection", () => {
 			expect(existsSync(fixture.blocked.worktreePath)).toBe(true);
 			expect(applied.output).toContain("Operation live");
 			expect(existsSync(fixture.unrelated.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("rechecks a blocked child without selecting it or forgetting the selected sibling", () => {
+		const fixture = setup();
+		try {
+			rmSync(join(fixture.blocked.worktreePath, "unfinished"));
+			writeFileSync(join(fixture.environment.PATH.split(":")[0]!, "lsof"), `#!/bin/sh\nprintf 'p1\\000fcwd\\000n%s\\000\\n' '${fixture.blocked.worktreePath}'\n`, { mode: 0o755 });
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_TIMEOUT: "12", NO_COLOR: "1",
+				TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Selected · Right: Show assets"]) };
+			const down = "\x1b[B";
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], [down.repeat(3) + "\x1b[C" + down.repeat(2) + " ", "r\ry"],
+				"clear-cwd-probe", env);
+			if (result.status !== 0) throw new Error(result.output);
+			expect(result.output).toMatch(/blocked-child\s+Child session\s+Blocked/);
+			expect(result.output).toMatch(/blocked-child\s+Child session\s+Keep\s+Not selected/);
+			expect(existsSync(fixture.blocked.worktreePath)).toBe(true);
+			expect(existsSync(fixture.ready.worktreePath)).toBe(false);
+			expect(existsSync(fixture.parent.worktreePath)).toBe(false);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("deselects a dirty worktree on recheck when the approved contents changed", () => {
+		const fixture = setup();
+		try {
+			const session = fixture.ready;
+			git(session.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unmerged work");
+			const dirty = join(session.worktreePath, "unfinished");
+			writeFileSync(dirty, "before review");
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_TIMEOUT: "12", NO_COLOR: "1",
+				TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Space: Delete"]) };
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, session.slug, "finish"], [" ", "r\ryq"], "dirty-content", env, session.worktreePath);
+			expect(result.status).toBe(0);
+			expect(result.output).toContain("Changed actions were deselected");
+			expect(result.output).not.toContain("Finish selected assets?");
+			expect(readFileSync(dirty, "utf8")).toBe("modified");
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 

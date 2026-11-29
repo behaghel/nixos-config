@@ -179,8 +179,10 @@ migration error, while inspection JSON payload shapes remain unchanged.
   removal, then finishes selected children before the parent. Unselected children
   retain their records and recorded parent identity. A non-interactive run never
   selects children.
-- For a session whose worktree can be removed or has reviewable local changes,
-  a capable terminal opens a keyboard-operated table. Confirmed direct children start
+- For a recorded session, a capable terminal opens a keyboard-operated table
+  even if the session is blocked. Recheck refreshes the parent and inspected
+  children without selecting newly eligible sessions. It keeps unchanged choices
+  and deselects destructive actions when their evidence no longer matches. Confirmed direct children start
   collapsed and unselected. The operator can expand the group and select ready
   children independently of the parent; blocked children show why they cannot
   be selected. In this table, **Finish all** expands confirmed descendants and

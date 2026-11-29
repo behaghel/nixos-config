@@ -1023,15 +1023,15 @@ function finishCascade(root: string, invocationRoot: string, parent: ScopedFinis
 async function finishInTable(root: string, invocationRoot: string, plan: ScopedFinishPlan, defaults: ScopedFinishDefaults, options: PresentationOptions): Promise<number> {
 	const slug = plan.candidate.slug;
 	const session = (scope: ScopedFinishPlan, selected: boolean) => ({
-		scope, selected: selected && !scope.dirtyEvidence, expanded: false, keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(),
+		scope, selected: selected && scope.ready && !scope.dirtyEvidence, expanded: false, keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(),
 		rows: scopedFinishRows(root, scope, defaults),
 	});
 	type Entry = ReturnType<typeof session>;
 	type Row = { cells: string[]; entry?: Entry; group?: boolean; summary?: boolean };
 	const parent = session(plan, true);
-	const canSelectAll = Boolean(plan.children.length || plan.dirtyEvidence || plan.unmerged.length);
+	const canSelectAll = () => Boolean(parent.scope.children.length || parent.scope.dirtyEvidence || parent.scope.unmerged.length);
 	let children: Entry[] | undefined;
-	let expanded = false, reviewing = false, apply = false, progress = "";
+	let expanded = false, reviewing = false, apply = false, progress = "", notice = "";
 	const finished: string[] = [];
 	const outcomes = new Map<string, string>();
 	const outcomeKey = (...parts: string[]) => JSON.stringify(parts);
@@ -1044,7 +1044,7 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 		return session(scope, false);
 	};
 	const selectAll = () => {
-		const seen = new Set([plan.metadata?.sessionId]);
+		const seen = new Set([parent.scope.metadata?.sessionId]);
 		const descendants: Entry[] = [];
 		const visit = (owner: Entry) => {
 			for (const child of owner.scope.children) {
@@ -1064,6 +1064,39 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 			entry.deleteUnmerged = new Set(entry.selected ? entry.scope.unmerged.map(({ name }) => name) : []);
 			entry.keepBranches.clear();
 		}
+	};
+	const recheck = () => {
+		notice = "Rechecking worktrees…";
+		table.draw();
+		let cleared = false;
+		for (const entry of [parent, ...(children ?? [])]) {
+			const before = entry.scope;
+			const after = inspectScopedFinish(root, invocationRoot, before.candidate.slug, defaults, true);
+			if (!after.metadata || after.metadata.sessionId !== before.metadata?.sessionId ||
+				after.metadata.parentSessionId !== before.metadata?.parentSessionId || after.metadata.createdAt !== before.metadata?.createdAt ||
+				after.metadata.worktreePath !== before.metadata?.worktreePath) {
+				throw new CliError(`Session ${before.candidate.slug} changed during review. No local assets removed.`);
+			}
+			const oldIdentity = before.candidate.ignoredData?.worktreeIdentity;
+			const newIdentity = after.candidate.ignoredData?.worktreeIdentity;
+			const sameWorktree = oldIdentity && newIdentity && oldIdentity.device === newIdentity.device && oldIdentity.inode === newIdentity.inode;
+			const sameDiscard = entry.discard && before.dirtyEvidence === after.dirtyEvidence && before.target?.fingerprint === after.target?.fingerprint;
+			const staysSelected = entry.selected && after.ready && sameWorktree && (!after.dirtyEvidence || sameDiscard);
+			const sameBranch = (branch: typeof after.branches[number]) => before.branches.some((old) => old.name === branch.name && old.revision === branch.revision &&
+				old.baseRef === branch.baseRef && old.baseRevision === branch.baseRevision && old.reason === branch.reason);
+			const approvedBranches = new Set(after.unmerged.filter((branch) => staysSelected && entry.deleteUnmerged.has(branch.name) && sameBranch(branch)).map(({ name }) => name));
+			for (const branch of after.branches) if (!branch.reason && staysSelected && !sameBranch(branch)) {
+				entry.keepBranches.add(branch.name);
+				cleared = true;
+			}
+			cleared ||= (entry.selected && !staysSelected) || (entry.discard && !sameDiscard) || approvedBranches.size !== entry.deleteUnmerged.size;
+			entry.selected = Boolean(staysSelected);
+			entry.discard = Boolean(staysSelected && after.dirtyEvidence && sameDiscard);
+			entry.deleteUnmerged = approvedBranches;
+			entry.scope = after;
+			entry.rows = scopedFinishRows(root, after, defaults);
+		}
+		notice = cleared ? "Rechecked. Changed actions were deselected." : "Rechecked. Selection unchanged.";
 	};
 	const assetRows = (entry: Entry): Row[] => entry.rows.map(([id, type, state, detail]) => {
 		const name = entry.scope.candidate.slug;
@@ -1085,7 +1118,7 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 	});
 	const rows = (): Row[] => {
 		const result = assetRows(parent);
-		if (plan.children.length && !reviewing) result.push({ group: true, cells: [slug, "Child sessions", "", expanded ? "Left: Collapse" : `${(children?.length ?? plan.children.length) - (children?.filter((child) => child.selected).length ?? 0)} unselected · Right: Expand`] });
+		if ((parent.scope.children.length || children?.length) && !reviewing) result.push({ group: true, cells: [slug, "Child sessions", "", expanded ? "Left: Collapse" : `${(children?.length ?? parent.scope.children.length) - (children?.filter((child) => child.selected).length ?? 0)} unselected · Right: Expand`] });
 		if (expanded || reviewing) for (const child of children ?? []) {
 			const name = child.scope.candidate.slug;
 			const needsDiscard = Boolean(child.scope.dirtyEvidence && !child.selected);
@@ -1106,8 +1139,8 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 			headers: scopedAssetHeaders,
 			rows: visible.map(({ cells }) => cells),
 			footer: progress ? "Applying finish plan…" : reviewing ? "Finish selected assets? Y: Yes   Esc: Back   Q: Quit"
-				: `Up/Down: Move   Space: Toggle   Enter: Finish   Q: Quit${canSelectAll ? "   A: Finish all" : ""}${plan.children.length ? "   ←/→: Fold" : ""}`,
-			detail: progress || focused?.[3] || focused?.[0],
+				: `Up/Down: Move  Space: Toggle  Enter: Finish  R: Recheck  Q: Quit${canSelectAll() ? "  A: Finish all" : ""}${parent.scope.children.length ? "  ←/→: Fold" : ""}`,
+			detail: progress || notice || focused?.[3] || focused?.[0],
 			cellColor(row, column) {
 				if (column === 1) return 36;
 				if (column !== 2) return;
@@ -1126,12 +1159,14 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 				return false;
 			}
 			if (reviewing) return false;
-			if (key === "a" && canSelectAll) { selectAll(); return false; }
+			notice = "";
+			if (key === "r") { recheck(); return false; }
+			if (key === "a" && canSelectAll()) { selectAll(); return false; }
 			const row = rows()[index];
 			if (!row) return false;
 			if (row.group && (key === "right" || key === "left" || key === "space")) {
 				expanded = key === "space" ? !expanded : key === "right";
-				if (expanded && !children) children = plan.children.map((child) => inspectChild(child, parent));
+				if (expanded && !children) children = parent.scope.children.map((child) => inspectChild(child, parent));
 			}
 			const entry = row.entry;
 			if (!entry) return false;
@@ -1173,7 +1208,7 @@ export async function finishScopedSession(root: string, invocationRoot: string, 
 	const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 	for (;;) {
 		const plan = inspectScopedFinish(root, invocationRoot, slug, defaults, interactive);
-		if (interactive && plan.ready) {
+		if (interactive && plan.metadata) {
 			const size = cleanupTerminal(options);
 			if (size && size.columns >= 64 && size.rows >= 10 && typeof process.stdin.setRawMode === "function") {
 				return await finishInTable(root, invocationRoot, plan, defaults, options);
