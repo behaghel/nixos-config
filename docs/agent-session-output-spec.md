@@ -145,7 +145,9 @@ migration error, while inspection JSON payload shapes remain unchanged.
   requires Space on the corresponding asset. An unmerged branch stays when
   its worktree is selected but its deletion is not. Enter opens confirmation;
   Y applies the exact reviewed plan using the same guarded cleanup checks as
-  named finish. Quit makes no changes.
+  named finish. Recheck refreshes the exact marks without changing them. It
+  keeps unchanged choices, leaves newly eligible sessions unselected, and clears
+  prior discard approvals when their evidence changes. Quit makes no changes.
   `list --inspect` shows live Git/binding state as a table for one or many sessions;
   scoped calls use `as <slug> list --inspect`, including `.`. Explicit remote
   refresh and exact-path inspection remain available under `--inspect`.

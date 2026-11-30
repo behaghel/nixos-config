@@ -256,7 +256,9 @@ reviews the marked sessions only; it doesn’t select unmarked descendants or
 approve discards. In review, Space on a dirty worktree opts into discarding its
 listed changes. Space on an owned unmerged branch opts into deleting that branch
 when the worktree is selected. Enter and then Y apply the exact plan. Blocked
-marks stay untouched, and Q exits without changes.
+marks stay untouched. Press R to recheck the same marks without selecting
+newly eligible sessions or carrying over stale discard choices. Q exits
+without changes.
 
 ## Exact JSON release after an interruption
 

@@ -336,6 +336,7 @@ export interface MarkedFinishReview {
 	rows(confirming: boolean): string[][];
 	finishCount: number;
 	toggle(row: number): void;
+	recheck(progress: (message: string) => void): boolean;
 	apply(): number;
 }
 
@@ -366,8 +367,9 @@ export async function browseInventory(root: string, options: PresentationOptions
 			return {
 				title: `Finish ${count} · Keep ${marked.size - count} · ${marked.size} marked`,
 				headers: ["ASSET", "TYPE", "STATE", "DETAIL"], rows,
-				footer: confirm ? "Y: Apply   Esc: Back   Q: Quit" : "Space: Toggle   Enter: Confirm   Esc: Back   Q: Quit",
-				detail: rows[index]?.[3],
+				footer: checking ? "Rechecking marked sessions · no changes applied" : confirm ? "Y: Apply   Esc: Back   Q: Quit"
+					: "Space: Toggle  R: Recheck  Enter: Confirm  Esc: Back  Q: Quit",
+				detail: notice || rows[index]?.[3],
 				cellColor: (row, column) => column === 2 ? ({ Ready: 32, Review: 33, Blocked: 31, Keep: 2 } as Record<string, number>)[rows[row]?.[2] ?? ""] : undefined,
 			};
 		}
@@ -406,8 +408,15 @@ export async function browseInventory(root: string, options: PresentationOptions
 			}
 			if (key === "q") return true;
 			if (review) {
-				if (key === "escape") { if (confirm) confirm = false; else review = undefined; }
-				if (key === "space" && !confirm) review?.toggle(index);
+				if (key === "escape") { notice = ""; if (confirm) confirm = false; else review = undefined; }
+				if (key === "space" && !confirm) { notice = ""; review?.toggle(index); }
+				if (key === "r" && !confirm) {
+					checking = true;
+					try {
+						const cleared = review.recheck((message) => { notice = message; table.draw(); });
+						notice = cleared ? "Rechecked. Changed actions were deselected." : "Rechecked. Selection unchanged.";
+					} finally { checking = false; }
+				}
 				if ((key === "return" || key === "enter") && review?.finishCount) confirm = true;
 				if (key === "y" && confirm) { apply = true; return true; }
 				return false;
