@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { cleanupTerminal, FinishOutput, type CleanupScope } from "./finish-output.ts";
-import { InteractiveTable } from "./interactive-table.ts";
+import { FinishOutput, type CleanupScope } from "./finish-output.ts";
+import { InteractiveTable, interactiveTableAvailable, observableTerminal } from "./interactive-table.ts";
 import { inspectReconciliation } from "./activity.ts";
 import { scopedFinishDefaults } from "./preferences.ts";
 import { BatchOutput, cleanupDiagnostic, cleanupReason, type CleanupOutcome } from "./batch-output.ts";
@@ -1208,14 +1208,11 @@ export async function finishScopedSession(root: string, invocationRoot: string, 
 	const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 	for (;;) {
 		const plan = inspectScopedFinish(root, invocationRoot, slug, defaults, interactive);
-		if (interactive && plan.metadata) {
-			const size = cleanupTerminal(options);
-			if (size && size.columns >= 64 && size.rows >= 10 && typeof process.stdin.setRawMode === "function") {
-				return await finishInTable(root, invocationRoot, plan, defaults, options);
-			}
+		if (interactive && plan.metadata && !options.verbose && interactiveTableAvailable()) {
+			return await finishInTable(root, invocationRoot, plan, defaults, options);
 		}
 		const canReviewCascade = plan.children.length > 0 || (plan.ready && Boolean(plan.dirtyEvidence || plan.unmerged.length));
-		const terminal = interactive && canReviewCascade ? cleanupTerminal(options) : undefined;
+		const terminal = interactive && canReviewCascade && !options.verbose ? observableTerminal() : undefined;
 		const height = showScopedFinish(root, plan, defaults, options, interactive);
 		const question = plan.children.length ? "Review Finish all (including descendants)? [y/N]" : "Review all pending changes? [y/N]";
 		let simpleEcho = false;
@@ -1223,7 +1220,7 @@ export async function finishScopedSession(root: string, invocationRoot: string, 
 			return finishCascade(root, invocationRoot, plan, defaults, options, () => {
 				if (!simpleEcho || !terminal) return false;
 				simpleEcho = false;
-				const after = cleanupTerminal(options);
+				const after = observableTerminal();
 				if (!after || after.columns !== terminal.columns || after.rows !== terminal.rows || height + 2 >= after.rows ||
 					question.length + 4 >= after.columns || (process.stdout.columns || 80) !== after.columns) return false;
 				process.stdout.write(`\r\x1b[${height + 1}A\x1b[J`);

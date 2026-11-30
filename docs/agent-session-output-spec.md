@@ -129,6 +129,11 @@ migration error, while inspection JSON payload shapes remain unchanged.
   command arguments.
 
 - AC-16: `list` remains a cheap recorded-binding inventory by default.
+  `list --interactive` opens the read-only inventory in the shared terminal
+  table. Up and Down move focus, Left and Right collapse and expand the creator
+  tree, and Q or Escape exits. The focused row shows its recorded worktree path.
+  When terminal interaction is unavailable, it prints the ordinary inventory.
+  This mode cannot be combined with JSON or inspection options.
   `list --inspect` shows live Git/binding state as a table for one or many sessions;
   scoped calls use `as <slug> list --inspect`, including `.`. Explicit remote
   refresh and exact-path inspection remain available under `--inspect`.

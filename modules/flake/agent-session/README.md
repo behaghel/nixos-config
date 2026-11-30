@@ -32,6 +32,7 @@ as my-task create                   # prepare without launching a nested agent
 as my-task start                    # prepare and launch Pi
 as list                             # recent-first creator-session tree
 as list --json                      # cheap recorded-binding inventory
+as list --interactive               # read-only table; arrows to browse, Q to quit
 as list --inspect                   # live Git/binding table for all sessions
 as my-task list --inspect           # the same table for one session
 as my-task launch                   # launch in an existing worktree

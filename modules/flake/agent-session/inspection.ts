@@ -2,6 +2,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { assertReviewSource, pullRequestSummary } from "./github.ts";
 import { sessionCommand } from "./arguments.ts";
+import { InteractiveTable, interactiveTableAvailable } from "./interactive-table.ts";
 import {
 	countRevisionRange,
 	commonGitDirectory,
@@ -329,6 +330,50 @@ export function sessionActivityTree(metadata: SessionMetadata[]) {
 	}
 	for (const root of roots.sort(compare)) append(root);
 	return ordered;
+}
+
+export async function browseInventory(root: string, options: PresentationOptions): Promise<number> {
+	if (!interactiveTableAvailable()) { showInventory(root, false, options); return 0; }
+	const records = sessionActivityTree(readMetadataInventory(root));
+	const children = new Set(records.flatMap((node) => node.children));
+	const roots = records.filter((node) => !children.has(node));
+	const collapsed = new Set<(typeof records)[number]>();
+	const now = Date.now();
+	const visible = () => {
+		const result: typeof records = [];
+		const visit = (node: (typeof records)[number]) => {
+			result.push(node);
+			if (!collapsed.has(node)) node.children.forEach(visit);
+		};
+		roots.forEach(visit);
+		return result;
+	};
+	const table = new InteractiveTable((index) => {
+		const rows = visible();
+		return {
+			title: "Sessions · recorded inventory",
+			headers: ["SESSION", "BRANCH", "LAST ACTIVE", ...(options.verbose ? ["WORKTREE"] : [])],
+			rows: rows.map((node) => {
+				const { metadata, activity, prefix } = node;
+				return [prefix + metadata.slug + (collapsed.has(node) ? " [+]" : ""), metadata.branch, formatActivityTime(activity, now),
+					...(options.verbose ? [metadata.worktreePath] : [])];
+			}),
+			detail: rows[index]?.metadata.worktreePath ?? "No recorded agent sessions.",
+			footer: "Up/Down: Move  Left/Right: Fold/Expand  Q: Quit",
+			cellColor: (_row, column) => column === 2 ? 36 : undefined,
+		};
+	}, options.color);
+	try {
+		table.open();
+		await table.choose((key, index) => {
+			if (key === "q" || key === "escape") return true;
+			const node = visible()[index];
+			if (key === "left" && node?.children.length) collapsed.add(node);
+			if (key === "right" && node) collapsed.delete(node);
+			return false;
+		});
+	} finally { table.close(); }
+	return 0;
 }
 
 // Binding inventory, not a claim about live Git state or cleanup eligibility.

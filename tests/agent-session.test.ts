@@ -231,6 +231,30 @@ describe("creator conversation trees", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
+	it("opens the recorded inventory as a read-only table only on request", () => {
+		const fixture = setup();
+		try {
+			expect(fixture.createChild().status).toBe(0);
+			const before = [fixture.record("parent"), fixture.record("child")].map((path) => readFileSync(path, "utf8"));
+			const env = { TERM: "xterm-256color", TEST_PTY_ROWS: "24", TEST_PTY_COLUMNS: "100", TEST_PTY_PROMPT: "Q: Quit", TEST_PTY_TIMEOUT: "10", NO_COLOR: "1" };
+			const plain = runFixtureOnTerminal(fixture, ["node", cliScript, "list"], [], "", env);
+			expect(plain.output).not.toContain("\x1b[?1049h");
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "list", "--interactive"], "\x1b[D\x1b[C\x1b[Bq", "", env);
+			if (result.status !== 0) throw new Error(result.output);
+			const frames = result.output.split("\x1b[H\x1b[2J").slice(1);
+			expect(frames[0]).toContain("agent/child");
+			expect(frames[1]).not.toContain("agent/child");
+			expect(frames[2]).toContain("agent/child");
+			expect(frames[3]).toContain(fixture.metadata("child").worktreePath);
+			expect(result.output).toContain("\x1b[?1049l");
+			expect(runCli(fixture.checkout, ["list", "--interactive"]).stdout).toBe(runCli(fixture.checkout, ["list"]).stdout);
+			for (const flags of [["--json"], ["--inspect"]]) expect(runCli(fixture.checkout, ["list", "--interactive", ...flags]).status).toBe(64);
+			expect(runCli(fixture.checkout, ["__complete", "options:global-list"]).stdout.split("\n")).toContain("--interactive");
+			expect(runCli(fixture.checkout, ["__complete", "options:list"]).stdout.split("\n")).not.toContain("--interactive");
+			expect([fixture.record("parent"), fixture.record("child")].map((path) => readFileSync(path, "utf8"))).toEqual(before);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("resumes the exact creator in its parent worktree rather than the newer conversation, and keeps child launch local", () => {
 		const fixture = setup();
 		try {

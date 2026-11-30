@@ -1,7 +1,29 @@
-import { writeSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fstatSync, writeSync } from "node:fs";
 import { emitKeypressEvents } from "node:readline";
 import { displayText, styleText } from "./runtime.ts";
 import type { ColorMode } from "./types.ts";
+
+/** Observe terminal layout without changing settings. */
+export function observableTerminal(): { columns: number; rows: number } | undefined {
+	if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY || process.env.TERM === "dumb") return;
+	try {
+		const devices = [0, 1, 2].map((fd) => { const stat = fstatSync(fd); return `${stat.dev}:${stat.ino}:${stat.rdev}`; });
+		if (!devices.every((device) => device === devices[0])) return;
+		const options = { stdio: ["inherit", "pipe", "pipe"] as ["inherit", "pipe", "pipe"], encoding: "utf8" as const, timeout: 1000 };
+		const modes = spawnSync("stty", ["-a"], options);
+		if (modes.status !== 0 || !["echo", "icanon", "opost", "onlcr"].every((mode) => new RegExp(`(?:^|[\\s;])${mode}(?=$|[\\s;])`).test(modes.stdout))) return;
+		const size = spawnSync("stty", ["size"], options);
+		if (size.status !== 0 || !/^\d+\s+\d+\s*$/.test(size.stdout)) return;
+		const [rows, columns] = size.stdout.trim().split(/\s+/).map(Number);
+		return rows > 0 && columns > 0 ? { rows, columns } : undefined;
+	} catch { return; }
+}
+
+export function interactiveTableAvailable(): boolean {
+	const size = observableTerminal();
+	return Boolean(size && size.columns >= 64 && size.rows >= 10 && typeof process.stdin.setRawMode === "function");
+}
 
 export interface TableView {
 	title: string;
@@ -30,7 +52,6 @@ export class InteractiveTable {
 		this.active = true;
 		writeSync(1, "\x1b[?1049h\x1b[?25l");
 		process.stdout.on("resize", this.draw);
-		this.draw();
 	}
 
 	close(): void {
@@ -104,7 +125,10 @@ export class InteractiveTable {
 			input.on("keypress", keypress);
 			input.once("end", end);
 			input.once("error", stop);
-			input.resume();
+			try {
+				this.draw();
+				input.resume();
+			} catch (error) { stop(error); }
 		});
 	}
 }

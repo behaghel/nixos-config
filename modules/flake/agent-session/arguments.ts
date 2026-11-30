@@ -407,6 +407,7 @@ export function parseBatchArguments(args: string[]): BatchFinishOptions {
 
 export function parseListArguments(input: string[], scoped = false): PresentationOptions & {
 	inspect: boolean;
+	interactive: boolean;
 	slug?: string;
 	worktree?: string;
 	json: boolean;
@@ -418,9 +419,11 @@ export function parseListArguments(input: string[], scoped = false): Presentatio
 	let json = false;
 	let refresh = false;
 	let inspect = false;
+	let interactive = false;
 	for (let index = 0; index < args.length; index++) {
 		const argument = args[index] ?? "";
 		if (argument === "--inspect") inspect = true;
+		else if (argument === "--interactive") interactive = true;
 		else if (argument === "--worktree") {
 			const value = args[++index];
 			if (worktree || !value || value.startsWith("-")) throw argumentError("--worktree requires exactly one path.");
@@ -429,12 +432,13 @@ export function parseListArguments(input: string[], scoped = false): Presentatio
 		else if (argument === "--refresh") refresh = true;
 		else if (!argument.startsWith("-") && scoped && !slug) slug = argument;
 		else if (argument.startsWith("-")) {
-			throw unknownOption("list", argument, ["--inspect", "--json", "--refresh", "--worktree", "--verbose", "--color=auto", "--color=always", "--color=never"]);
+			throw unknownOption("list", argument, ["--inspect", "--interactive", "--json", "--refresh", "--worktree", "--verbose", "--color=auto", "--color=always", "--color=never"]);
 		} else throw argumentError("Use: agent-session <task-slug> list --inspect, not agent-session list <task-slug>.");
 	}
+	if (interactive && (scoped || inspect || json || refresh || worktree)) throw argumentError("list --interactive is only for the recorded inventory and cannot be combined with --json or inspection options.");
 	if (!inspect && (refresh || worktree || slug)) throw argumentError("Live inspection and session selectors require list --inspect.");
 	if (worktree && (slug || refresh)) throw argumentError("--worktree cannot be combined with a session slug or --refresh.");
-	return { slug, worktree, json, refresh, inspect, color, verbose };
+	return { slug, worktree, json, refresh, inspect, interactive, color, verbose };
 }
 
 export function parseDoctorArguments(input: string[]): PresentationOptions & { slug?: string; json: boolean } {
@@ -492,7 +496,7 @@ function usage(): string {
 		"  agent-session . <cd|run|branch|ownership|activity|launch|resume|list|doctor|finish> (current managed worktree)",
 		"  agent-session [<task-slug>] doctor [--json] [--color=auto|always|never] [--verbose] (read-only diagnostics)",
 		"  agent-session -- <task-slug> <command> (escape a command-word slug)",
-		"  agent-session list [--json] [--color=auto|always|never] [--verbose] (recorded bindings only; no checkout inspection)",
+		"  agent-session list [--interactive|--json] [--color=auto|always|never] [--verbose] (recorded bindings only; no checkout inspection)",
 		"  agent-session batch finish --inactive-for <duration> [--exclude <slug>] [--keep-branch] (--dry-run | --expected <receipt> --yes) [--json] [--color=auto|always|never] [--verbose] (preview/apply state output; branches preserved)",
 		"  agent-session list --inspect [--json] [--refresh] [--color=auto|always|never] [--verbose] (live Git/binding table)",
 		"  agent-session list --inspect --worktree <path> [--json] [--color=auto|always|never] [--verbose] (read-only exact inspection)",
