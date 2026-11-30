@@ -338,7 +338,7 @@ export interface MarkedFinishReview {
 	apply(): number;
 }
 
-export async function browseInventory(root: string, options: PresentationOptions, prepareFinish: (marked: SessionMetadata[]) => MarkedFinishReview): Promise<number> {
+export async function browseInventory(root: string, options: PresentationOptions, prepareFinish: (marked: SessionMetadata[], progress: (message: string) => void) => MarkedFinishReview): Promise<number> {
 	if (!interactiveTableAvailable()) { showInventory(root, false, options); return 0; }
 	const records = sessionActivityTree(readMetadataInventory(root));
 	const children = new Set(records.flatMap((node) => node.children));
@@ -347,7 +347,7 @@ export async function browseInventory(root: string, options: PresentationOptions
 	const marked = new Set<(typeof records)[number]>();
 	let pattern: { text: string; inverse: boolean } | undefined;
 	let review: MarkedFinishReview | undefined;
-	let confirm = false, apply = false, notice = "";
+	let confirm = false, apply = false, checking = false, notice = "";
 	const now = Date.now();
 	const visible = () => {
 		const result: typeof records = [];
@@ -378,7 +378,7 @@ export async function browseInventory(root: string, options: PresentationOptions
 			}),
 			detail: notice || (rows[index]?.metadata.worktreePath ?? "No recorded agent sessions."),
 			footer: pattern ? `${pattern.inverse ? "Mark non-matching" : "Mark matching"}: ${pattern.text}`
-				: "Space: Mark M: Match I: Nonmatch C: Clear F: Finish marked Q: Quit",
+				: checking ? "Building finish review · no changes applied" : "Space: Mark M: Match I: Nonmatch C: Clear F: Finish marked Q: Quit",
 			cellColor: (_row, column) => column === 2 ? 36 : undefined,
 		};
 	}, options.color);
@@ -416,9 +416,12 @@ export async function browseInventory(root: string, options: PresentationOptions
 			if (key === "c") marked.clear();
 			if (key === "f") {
 				if (marked.size) {
-					notice = "Checking marked sessions…";
-					table.draw();
-					review = prepareFinish(records.filter((entry) => marked.has(entry)).map(({ metadata }) => metadata));
+					checking = true;
+					const update = (message: string) => { notice = message; table.draw(); };
+					update("Checking marked sessions…");
+					try {
+						review = prepareFinish(records.filter((entry) => marked.has(entry)).map(({ metadata }) => metadata), update);
+					} finally { checking = false; notice = ""; }
 				} else notice = "Mark at least one session first.";
 			}
 			return false;

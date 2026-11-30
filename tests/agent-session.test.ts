@@ -283,7 +283,7 @@ describe("creator conversation trees", () => {
 			const quit = run("q");
 			expect(quit.status).toBe(0);
 			expect(quit.output).toContain("2 marked · 1 folded");
-			expect(quit.output).toContain("Finish 1 · Keep 1");
+			expect(quit.output).toMatch(/Checking 1\/2 · parent[\s\S]*Checking 2\/2 · child[\s\S]*Finish 1 · Keep 1/);
 			expect(quit.output).toContain("Uncommitted changes");
 			expect(existsSync(child.worktreePath)).toBe(true);
 			const applied = run("y");

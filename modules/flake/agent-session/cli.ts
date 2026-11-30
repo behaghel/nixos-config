@@ -130,7 +130,7 @@ export async function main(args: string[]): Promise<number> {
 			if (!options.inspect && !options.json && options.interactive !== false) {
 				const invocationRoot = repositoryRoot();
 				const root = primaryRoot(invocationRoot);
-				return await browseInventory(root, options, (marked) => prepareMarkedFinish(root, invocationRoot, marked, options));
+				return await browseInventory(root, options, (marked, progress) => prepareMarkedFinish(root, invocationRoot, marked, options, progress));
 			}
 			return withInspection(options.inspect ? "Inspecting sessions" : "Reading session inventory", options.json, options, (progress) => {
 				if (!options.inspect) {
