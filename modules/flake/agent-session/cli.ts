@@ -3,7 +3,7 @@ import { CliError, styleText, withInspection, cleanupDiagnostic } from "./runtim
 import { primaryRoot, repositoryRoot } from "./git.ts";
 import { sessionDirectory, resolveSessionTarget } from "./sessions.ts";
 import { create, createBranch, runInSession, launch, resume, start, repair } from "./lifecycle.ts";
-import { showInventory, showStatus, showExactStatus } from "./inspection.ts";
+import { browseInventory, showInventory, showStatus, showExactStatus } from "./inspection.ts";
 import { doctor } from "./doctor.ts";
 import { finish, finishBulk, finishScopedSession, finishSessionTree } from "./finish.ts";
 import { finishWorktreeBranches } from "./finish-branches.ts";
@@ -127,6 +127,9 @@ export async function main(args: string[]): Promise<number> {
 		}
 		if (command === "list") {
 			const options = parseListArguments(rest, !invocation.global);
+			if (!options.inspect && !options.json && options.interactive !== false) {
+				return await browseInventory(primaryRoot(repositoryRoot()), options);
+			}
 			return withInspection(options.inspect ? "Inspecting sessions" : "Reading session inventory", options.json, options, (progress) => {
 				if (!options.inspect) {
 					showInventory(primaryRoot(repositoryRoot()), options.json, options, progress);
