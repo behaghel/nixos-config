@@ -140,10 +140,12 @@ migration error, while inspection JSON payload shapes remain unchanged.
   slugs in the full recorded inventory, including folded rows. Clear removes
   all marks. The table shows total marks and how many are folded.
   **Finish marked** reviews every mark and proposes only currently eligible,
-  non-forced finishes. Unmarked sessions and blocked marks stay untouched;
-  dirty worktrees and proposed unmerged branch deletions require named review.
-  Enter opens confirmation; Y applies the exact reviewed plan using the same
-  guarded cleanup checks as named finish. Quit makes no changes.
+  finishes. Unmarked sessions and blocked marks stay untouched. Discarding a
+  dirty worktree or deleting an owned unmerged branch is off by default and
+  requires Space on the corresponding asset. An unmerged branch stays when
+  its worktree is selected but its deletion is not. Enter opens confirmation;
+  Y applies the exact reviewed plan using the same guarded cleanup checks as
+  named finish. Quit makes no changes.
   `list --inspect` shows live Git/binding state as a table for one or many sessions;
   scoped calls use `as <slug> list --inspect`, including `.`. Explicit remote
   refresh and exact-path inspection remain available under `--inspect`.

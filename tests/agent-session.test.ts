@@ -296,6 +296,38 @@ describe("creator conversation trees", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("opts into a marked session's dirty worktree and unmerged branch separately", () => {
+		const fixture = setup();
+		try {
+			expect(fixture.createChild().status).toBe(0);
+			const child = fixture.metadata("child");
+			git(child.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unmerged work");
+			const branch = runCli(fixture.checkout, ["child", "branch", "create", "feat/keep-marked", "--json"]);
+			if (branch.status !== 0) throw new Error(branch.stderr);
+			const dirty = join(child.worktreePath, "unfinished");
+			writeFileSync(dirty, "keep until approved\n");
+			const env = { TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "F: Finish marked", TEST_PTY_TIMEOUT: "12", NO_COLOR: "1" };
+			const run = (keys: string) => runFixtureOnTerminal(fixture, ["node", cliScript, "list"], `mchild\rf${keys}`, "", env);
+			const declined = run("\ryq");
+			expect(declined.output).toContain("Finish 0 · Keep 1");
+			expect(readFileSync(dirty, "utf8")).toBe("keep until approved\n");
+			const changed = runFixtureOnTerminal(fixture, ["node", cliScript, "list"], ["mchild\rf \r", "y"], "dirty-content", {
+				...env, TEST_PTY_PROMPTS: JSON.stringify(["F: Finish marked", "Y: Apply"]),
+			}, child.worktreePath);
+			expect(changed.status).toBe(1);
+			expect(changed.output).toContain("No local assets removed.");
+			expect(readFileSync(dirty, "utf8")).toBe("modified");
+			const done = run(" " + "\x1b[B".repeat(2) + " \ry");
+			if (done.status !== 0) throw new Error(done.output);
+			expect(done.output).toContain("Discard 1 local change");
+			expect(done.output).toMatch(/agent\/child\s+Local branch\s+Ready\s+Delete · unmerged/);
+			expect(existsSync(child.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", child.branch)).toBe("");
+			expect(git(fixture.checkout, "branch", "--list", "feat/keep-marked")).toBe("feat/keep-marked");
+			expect(existsSync(fixture.parent.worktree)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("resumes the exact creator in its parent worktree rather than the newer conversation, and keeps child launch local", () => {
 		const fixture = setup();
 		try {

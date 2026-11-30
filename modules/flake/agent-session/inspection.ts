@@ -333,8 +333,9 @@ export function sessionActivityTree(metadata: SessionMetadata[]) {
 }
 
 export interface MarkedFinishReview {
-	rows: string[][];
+	rows(confirming: boolean): string[][];
 	finishCount: number;
+	toggle(row: number): void;
 	apply(): number;
 }
 
@@ -359,13 +360,17 @@ export async function browseInventory(root: string, options: PresentationOptions
 		return result;
 	};
 	const table = new InteractiveTable((index) => {
-		if (review) return {
-			title: `Finish ${review.finishCount} · Keep ${marked.size - review.finishCount} · ${marked.size} marked`,
-			headers: ["ASSET", "TYPE", "STATE", "DETAIL"], rows: review.rows,
-			footer: confirm ? "Y: Apply   Esc: Back   Q: Quit" : review.finishCount ? "Enter: Confirm   Esc: Back   Q: Quit" : "Nothing eligible   Esc: Back   Q: Quit",
-			detail: review.rows[index]?.[3],
-			cellColor: (row, column) => column === 2 ? review!.rows[row]?.[2] === "Ready" ? 32 : 33 : undefined,
-		};
+		if (review) {
+			const rows = review.rows(confirm);
+			const count = review.finishCount;
+			return {
+				title: `Finish ${count} · Keep ${marked.size - count} · ${marked.size} marked`,
+				headers: ["ASSET", "TYPE", "STATE", "DETAIL"], rows,
+				footer: confirm ? "Y: Apply   Esc: Back   Q: Quit" : "Space: Toggle   Enter: Confirm   Esc: Back   Q: Quit",
+				detail: rows[index]?.[3],
+				cellColor: (row, column) => column === 2 ? ({ Ready: 32, Review: 33, Blocked: 31, Keep: 2 } as Record<string, number>)[rows[row]?.[2] ?? ""] : undefined,
+			};
+		}
 		const rows = visible();
 		const folded = marked.size - rows.filter((node) => marked.has(node)).length;
 		return {
@@ -402,6 +407,7 @@ export async function browseInventory(root: string, options: PresentationOptions
 			if (key === "q") return true;
 			if (review) {
 				if (key === "escape") { if (confirm) confirm = false; else review = undefined; }
+				if (key === "space" && !confirm) review?.toggle(index);
 				if ((key === "return" || key === "enter") && review?.finishCount) confirm = true;
 				if (key === "y" && confirm) { apply = true; return true; }
 				return false;
