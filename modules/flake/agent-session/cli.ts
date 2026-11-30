@@ -5,7 +5,7 @@ import { sessionDirectory, resolveSessionTarget } from "./sessions.ts";
 import { create, createBranch, runInSession, launch, resume, start, repair } from "./lifecycle.ts";
 import { browseInventory, showInventory, showStatus, showExactStatus } from "./inspection.ts";
 import { doctor } from "./doctor.ts";
-import { finish, finishBulk, finishScopedSession, finishSessionTree } from "./finish.ts";
+import { finish, finishBulk, finishScopedSession, finishSessionTree, prepareMarkedFinish } from "./finish.ts";
 import { finishWorktreeBranches } from "./finish-branches.ts";
 import { batchFinish } from "./batch.ts";
 import { reconcileActivity, touchActivity } from "./activity.ts";
@@ -128,7 +128,9 @@ export async function main(args: string[]): Promise<number> {
 		if (command === "list") {
 			const options = parseListArguments(rest, !invocation.global);
 			if (!options.inspect && !options.json && options.interactive !== false) {
-				return await browseInventory(primaryRoot(repositoryRoot()), options);
+				const invocationRoot = repositoryRoot();
+				const root = primaryRoot(invocationRoot);
+				return await browseInventory(root, options, (marked) => prepareMarkedFinish(root, invocationRoot, marked, options));
 			}
 			return withInspection(options.inspect ? "Inspecting sessions" : "Reading session inventory", options.json, options, (progress) => {
 				if (!options.inspect) {

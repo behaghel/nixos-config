@@ -43,6 +43,7 @@ import {
 	snapshotExactResources,
 	inspectExactResource,
 	sharedBranchClaims,
+	type MarkedFinishReview,
 } from "./inspection.ts";
 import {
 	CliError,
@@ -959,6 +960,25 @@ function applyScopedSelection(root: string, invocationRoot: string, selected: Sc
 			return 0;
 		});
 	});
+}
+
+export function prepareMarkedFinish(root: string, invocationRoot: string, marked: SessionMetadata[], options: PresentationOptions): MarkedFinishReview {
+	const defaults = scopedFinishDefaults();
+	const selected: ScopedSelection[] = [];
+	const rows = marked.flatMap((record) => {
+		const keep = (detail: string) => [[record.slug, "Session", "Keep", cleanupDiagnostic(detail)]];
+		try {
+			const plan = inspectScopedFinish(root, invocationRoot, record.slug, defaults);
+			if (!plan.metadata || plan.metadata.sessionId !== record.sessionId || plan.metadata.createdAt !== record.createdAt ||
+				plan.metadata.worktreePath !== record.worktreePath) return keep("Recorded session changed since marking; reopen the inventory.");
+			const assets = scopedFinishRows(root, plan, defaults);
+			if (!plan.ready) return keep(assets[0]?.[3] || "Worktree is not ready");
+			if (plan.unmerged.length) return keep("Unmerged branches need review in named finish.");
+			selected.push({ plan, discard: false, deleteUnmerged: new Set() });
+			return assets.map(([id, type, state, detail]) => [type === "Local artifact" ? `${record.slug}:${id}` : id!, type!, state!, detail!].map(cleanupDiagnostic));
+		} catch (error) { return keep(error instanceof Error ? error.message : String(error)); }
+	});
+	return { rows, finishCount: selected.length, apply: () => applyScopedSelection(root, invocationRoot, selected, defaults, options) };
 }
 
 function showScopedSelection(selected: ScopedSelection[], keep: string[], options: PresentationOptions): void {

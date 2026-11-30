@@ -100,7 +100,7 @@ export class InteractiveTable {
 		writeSync(1, "\x1b[H\x1b[2J" + screen.join("\r\n"));
 	};
 
-	choose(onKey: (key: string, row: number) => boolean): Promise<void> {
+	choose(onKey: (key: string, row: number, text?: string) => boolean, textEntry: () => boolean = () => false): Promise<void> {
 		const input = process.stdin;
 		emitKeypressEvents(input);
 		return new Promise((resolve, reject) => {
@@ -112,10 +112,12 @@ export class InteractiveTable {
 				if (error) reject(error); else resolve();
 			};
 			const end = () => stop();
-			const keypress = (text: string | undefined, key: { name?: string; ctrl?: boolean }) => {
+			const keypress = (text: string | undefined, key: { name?: string; ctrl?: boolean; meta?: boolean }) => {
 				try {
 					if (key.ctrl && key.name === "c") return stop();
-					if (key.name === "up") this.cursor = Math.max(0, this.cursor - 1);
+					if (textEntry()) {
+						if (onKey(key.name ?? "", this.cursor, key.ctrl || key.meta ? undefined : text)) return stop();
+					} else if (key.name === "up") this.cursor = Math.max(0, this.cursor - 1);
 					else if (key.name === "down") this.cursor = Math.min(Math.max(0, this.view(this.cursor).rows.length - 1), this.cursor + 1);
 					else if (onKey(key.name ?? text ?? "", this.cursor)) return stop();
 					this.draw();
