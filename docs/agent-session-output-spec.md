@@ -129,12 +129,21 @@ migration error, while inspection JSON payload shapes remain unchanged.
   command arguments.
 
 - AC-16: `list` remains a cheap recorded-binding inventory. In a capable terminal
-  it opens the shared read-only table by default. The top bar shows the total
+  it opens the shared table by default. Browsing and marking are read-only.
+  The top bar shows the total
   session count, including folded descendants. Up and Down move focus, Left and
   Right collapse and expand the creator tree, and Q or Escape exits. The focused
   row shows its recorded worktree path. `--no-interactive` or an unsuitable
   terminal prints the ordinary inventory. `--interactive` explicitly requests
   the table and cannot be combined with JSON or inspection options.
+  Space toggles the focused mark. Glob and inverse glob add marks against exact
+  slugs in the full recorded inventory, including folded rows. Clear removes
+  all marks. The table shows total marks and how many are folded.
+  **Finish marked** reviews every mark and proposes only currently eligible,
+  non-forced finishes. Unmarked sessions and blocked marks stay untouched;
+  dirty worktrees and proposed unmerged branch deletions require named review.
+  Enter opens confirmation; Y applies the exact reviewed plan using the same
+  guarded cleanup checks as named finish. Quit makes no changes.
   `list --inspect` shows live Git/binding state as a table for one or many sessions;
   scoped calls use `as <slug> list --inspect`, including `.`. Explicit remote
   refresh and exact-path inspection remain available under `--inspect`.

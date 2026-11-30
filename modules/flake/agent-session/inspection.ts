@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, matchesGlob, resolve } from "node:path";
 import { assertReviewSource, pullRequestSummary } from "./github.ts";
 import { sessionCommand } from "./arguments.ts";
 import { InteractiveTable, interactiveTableAvailable } from "./interactive-table.ts";
@@ -332,12 +332,22 @@ export function sessionActivityTree(metadata: SessionMetadata[]) {
 	return ordered;
 }
 
-export async function browseInventory(root: string, options: PresentationOptions): Promise<number> {
+export interface MarkedFinishReview {
+	rows: string[][];
+	finishCount: number;
+	apply(): number;
+}
+
+export async function browseInventory(root: string, options: PresentationOptions, prepareFinish: (marked: SessionMetadata[], progress: (message: string) => void) => MarkedFinishReview): Promise<number> {
 	if (!interactiveTableAvailable()) { showInventory(root, false, options); return 0; }
 	const records = sessionActivityTree(readMetadataInventory(root));
 	const children = new Set(records.flatMap((node) => node.children));
 	const roots = records.filter((node) => !children.has(node));
 	const collapsed = new Set<(typeof records)[number]>();
+	const marked = new Set<(typeof records)[number]>();
+	let pattern: { text: string; inverse: boolean } | undefined;
+	let review: MarkedFinishReview | undefined;
+	let confirm = false, apply = false, checking = false, notice = "";
 	const now = Date.now();
 	const visible = () => {
 		const result: typeof records = [];
@@ -349,31 +359,75 @@ export async function browseInventory(root: string, options: PresentationOptions
 		return result;
 	};
 	const table = new InteractiveTable((index) => {
+		if (review) return {
+			title: `Finish ${review.finishCount} · Keep ${marked.size - review.finishCount} · ${marked.size} marked`,
+			headers: ["ASSET", "TYPE", "STATE", "DETAIL"], rows: review.rows,
+			footer: confirm ? "Y: Apply   Esc: Back   Q: Quit" : review.finishCount ? "Enter: Confirm   Esc: Back   Q: Quit" : "Nothing eligible   Esc: Back   Q: Quit",
+			detail: review.rows[index]?.[3],
+			cellColor: (row, column) => column === 2 ? review!.rows[row]?.[2] === "Ready" ? 32 : 33 : undefined,
+		};
 		const rows = visible();
+		const folded = marked.size - rows.filter((node) => marked.has(node)).length;
 		return {
-			title: `${records.length} ${records.length === 1 ? "Session" : "Sessions"} · recorded inventory`,
+			title: `${records.length} ${records.length === 1 ? "Session" : "Sessions"} · recorded inventory · ${marked.size} marked${folded ? ` · ${folded} folded` : ""}`,
 			headers: ["SESSION", "BRANCH", "LAST ACTIVE", ...(options.verbose ? ["WORKTREE"] : [])],
 			rows: rows.map((node) => {
 				const { metadata, activity, prefix } = node;
-				return [prefix + metadata.slug + (collapsed.has(node) ? " [+]" : ""), metadata.branch, formatActivityTime(activity, now),
+				return [`${marked.has(node) ? "* " : ""}${prefix}${metadata.slug}${collapsed.has(node) ? " [+]" : ""}`, metadata.branch, formatActivityTime(activity, now),
 					...(options.verbose ? [metadata.worktreePath] : [])];
 			}),
-			detail: rows[index]?.metadata.worktreePath ?? "No recorded agent sessions.",
-			footer: "Up/Down: Move  Left/Right: Fold/Expand  Q: Quit",
+			detail: notice || (rows[index]?.metadata.worktreePath ?? "No recorded agent sessions."),
+			footer: pattern ? `${pattern.inverse ? "Mark non-matching" : "Mark matching"}: ${pattern.text}`
+				: checking ? "Building finish review · no changes applied" : "Space: Mark M: Match I: Nonmatch C: Clear F: Finish marked Q: Quit",
 			cellColor: (_row, column) => column === 2 ? 36 : undefined,
 		};
 	}, options.color);
 	try {
 		table.open();
-		await table.choose((key, index) => {
-			if (key === "q" || key === "escape") return true;
+		await table.choose((key, index, text) => {
+			if (pattern) {
+				if (key === "escape") { pattern = undefined; notice = ""; }
+				else if (key === "backspace") pattern.text = pattern.text.slice(0, -1);
+				else if (key === "return" || key === "enter") {
+					const { text: glob, inverse } = pattern;
+					pattern = undefined;
+					if (!glob) { notice = "No pattern entered; marks unchanged."; return false; }
+					const matches = records.filter(({ metadata }) => matchesGlob(metadata.slug, glob) !== inverse);
+					const count = marked.size;
+					matches.forEach((node) => marked.add(node));
+					notice = `${marked.size - count} marks added.`;
+				} else if (text && /^[ -~]+$/.test(text)) pattern.text = (pattern.text + text).slice(0, 256);
+				return false;
+			}
+			if (key === "q") return true;
+			if (review) {
+				if (key === "escape") { if (confirm) confirm = false; else review = undefined; }
+				if ((key === "return" || key === "enter") && review?.finishCount) confirm = true;
+				if (key === "y" && confirm) { apply = true; return true; }
+				return false;
+			}
+			if (key === "escape") return true;
+			notice = "";
 			const node = visible()[index];
 			if (key === "left" && node?.children.length) collapsed.add(node);
 			if (key === "right" && node) collapsed.delete(node);
+			if (key === "space" && node && !marked.delete(node)) marked.add(node);
+			if (key === "m" || key === "i") { pattern = { text: "", inverse: key === "i" }; notice = "Glob against session slugs · Enter: Mark · Esc: Cancel"; }
+			if (key === "c") marked.clear();
+			if (key === "f") {
+				if (marked.size) {
+					checking = true;
+					const update = (message: string) => { notice = message; table.draw(); };
+					update("Checking marked sessions…");
+					try {
+						review = prepareFinish(records.filter((entry) => marked.has(entry)).map(({ metadata }) => metadata), update);
+					} finally { checking = false; notice = ""; }
+				} else notice = "Mark at least one session first.";
+			}
 			return false;
-		});
+		}, () => Boolean(pattern));
 	} finally { table.close(); }
-	return 0;
+	return apply ? review!.apply() : 0;
 }
 
 // Binding inventory, not a claim about live Git state or cleanup eligibility.

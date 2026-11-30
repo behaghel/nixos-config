@@ -43,6 +43,7 @@ import {
 	snapshotExactResources,
 	inspectExactResource,
 	sharedBranchClaims,
+	type MarkedFinishReview,
 } from "./inspection.ts";
 import {
 	CliError,
@@ -753,12 +754,12 @@ function dirtyFinishEvidence(worktree: string, changes: NonNullable<NonNullable<
 	return createHash("sha256").update(JSON.stringify([changes, files, gitRaw(worktree, ["ls-files", "--stage", "-z"])])).digest("hex");
 }
 
-function inspectScopedFinish(root: string, invocationRoot: string, slug: string, defaults: ReturnType<typeof scopedFinishDefaults>, reviewDirty = false) {
+function inspectScopedFinish(root: string, invocationRoot: string, slug: string, defaults: ReturnType<typeof scopedFinishDefaults>, reviewDirty = false, report?: ProgressReporter) {
 	assertPrimaryCheckout(root);
 	ensureClean(root);
 	const context = snapshotExactResources(root);
 	const candidate = inspectCandidate(root, invocationRoot, slug, treeInspectionOptions,
-		Date.now(), undefined, undefined, context, false, "worktree-history", reviewDirty, true);
+		Date.now(), undefined, report, context, false, "worktree-history", reviewDirty, true);
 	const target = candidate.snapshot;
 	const changes = candidate.git?.changes ?? [];
 	let dirtyEvidence: string | undefined, dirtyProblem: string | undefined;
@@ -959,6 +960,34 @@ function applyScopedSelection(root: string, invocationRoot: string, selected: Sc
 			return 0;
 		});
 	});
+}
+
+export function prepareMarkedFinish(root: string, invocationRoot: string, marked: SessionMetadata[], options: PresentationOptions,
+	progress: (message: string) => void): MarkedFinishReview {
+	const defaults = scopedFinishDefaults();
+	const selected: ScopedSelection[] = [];
+	const rows = marked.flatMap((record, index) => {
+		const label = `Checking ${index + 1}/${marked.length} · ${record.slug}`;
+		progress(label);
+		const keep = (detail: string) => [[record.slug, "Session", "Keep", cleanupDiagnostic(detail)]];
+		try {
+			let updatedAt = Date.now();
+			const plan = inspectScopedFinish(root, invocationRoot, record.slug, defaults, false, (phase, status, detail) => {
+				if (phase.startsWith("inspect-metadata-chunk:") && status === "completed" && detail && Date.now() - updatedAt >= 200) {
+					updatedAt = Date.now();
+					progress(`${label} · ${cleanupDiagnostic(detail)}`);
+				}
+			});
+			if (!plan.metadata || plan.metadata.sessionId !== record.sessionId || plan.metadata.createdAt !== record.createdAt ||
+				plan.metadata.worktreePath !== record.worktreePath) return keep("Recorded session changed since marking; reopen the inventory.");
+			const assets = scopedFinishRows(root, plan, defaults);
+			if (!plan.ready) return keep(assets[0]?.[3] || "Worktree is not ready");
+			if (plan.unmerged.length) return keep("Unmerged branches need review in named finish.");
+			selected.push({ plan, discard: false, deleteUnmerged: new Set() });
+			return assets.map(([id, type, state, detail]) => [type === "Local artifact" ? `${record.slug}:${id}` : id!, type!, state!, detail!].map(cleanupDiagnostic));
+		} catch (error) { return keep(error instanceof Error ? error.message : String(error)); }
+	});
+	return { rows, finishCount: selected.length, apply: () => applyScopedSelection(root, invocationRoot, selected, defaults, options) };
 }
 
 function showScopedSelection(selected: ScopedSelection[], keep: string[], options: PresentationOptions): void {

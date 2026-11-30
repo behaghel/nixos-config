@@ -32,7 +32,7 @@ as my-task create                   # prepare without launching a nested agent
 as my-task start                    # prepare and launch Pi
 as list                             # recent-first creator-session tree
 as list --json                      # cheap recorded-binding inventory
-as list                            # read-only table on a capable terminal
+as list                            # browse or mark sessions on a capable terminal
 as list --no-interactive           # print to scrollback instead
 as list --inspect                   # live Git/binding table for all sessions
 as my-task list --inspect           # the same table for one session
@@ -248,6 +248,13 @@ transaction. A changed tip/base or new session reference refuses deletion and
 stops later deletions. Failure after native removal is reported as partial or
 uncertain; no automatic rollback, force fallback or replay authorization is
 implied. Inspect interrupted cleanup before taking further action.
+
+In the session table, Space toggles a mark. Press **M** to mark slugs matching a
+shell glob, **I** to mark slugs that don’t match, or **C** to clear all marks.
+Both pattern actions add marks, including on folded rows. **F: Finish marked**
+reviews the marked sessions only; it doesn’t select descendants or authorize
+local work discards. Enter and then Y apply the eligible plan. Blocked marks
+stay untouched, and Q exits without changes.
 
 ## Exact JSON release after an interruption
 

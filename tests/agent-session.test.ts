@@ -261,6 +261,41 @@ describe("creator conversation trees", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("marks folded sessions by glob and inverse glob, then finishes only eligible marks", () => {
+		const fixture = setup();
+		try {
+			expect(fixture.createChild().status).toBe(0);
+			expect(runCli(fixture.checkout, ["unmarked", "create"]).status).toBe(0);
+			const child = fixture.metadata("child"), unmarked = fixture.metadata("unmarked");
+			const grandchild = runCli(child.worktreePath, ["unmarked-grandchild", "create"], {
+				PI_SESSION_FILE: "", PI_SESSION_ID: "", AGENT_SESSION_CONFIG: runtimeConfigPath(fixture.checkout),
+			});
+			if (grandchild.status !== 0) throw new Error(grandchild.stderr);
+			for (const slug of ["unmarked", "unmarked-grandchild"]) writeFileSync(fixture.record(slug), JSON.stringify({
+				...fixture.metadata(slug), createdAt: "2001-01-01T00:00:00Z", lastWorkAt: "2001-01-01T00:00:00Z",
+			}));
+			expect(fixture.metadata("unmarked-grandchild").parentSessionId).toBe(child.sessionId);
+			const dirty = join(fixture.parent.worktree, "uncommitted");
+			writeFileSync(dirty, "keep this\n");
+			const env = { TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "F: Finish marked", TEST_PTY_TIMEOUT: "8", NO_COLOR: "1" };
+			const keys = "\x1b[D" + "mch*\ri[cu]*\rf\r";
+			const run = (suffix: string) => runFixtureOnTerminal(fixture, ["node", cliScript, "list"], keys + suffix, "", env);
+			const quit = run("q");
+			expect(quit.status).toBe(0);
+			expect(quit.output).toContain("2 marked · 1 folded");
+			expect(quit.output).toMatch(/Checking 1\/2 · parent[\s\S]*Checking 2\/2 · child[\s\S]*Finish 1 · Keep 1/);
+			expect(quit.output).toContain("Uncommitted changes");
+			expect(existsSync(child.worktreePath)).toBe(true);
+			const applied = run("y");
+			if (applied.status !== 0) throw new Error(applied.output);
+			expect(applied.output).toContain("Finished · child");
+			expect(existsSync(child.worktreePath)).toBe(false);
+			expect(readFileSync(dirty, "utf8")).toBe("keep this\n");
+			expect(existsSync(unmarked.worktreePath)).toBe(true);
+			expect(existsSync(fixture.metadata("unmarked-grandchild").worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("resumes the exact creator in its parent worktree rather than the newer conversation, and keeps child launch local", () => {
 		const fixture = setup();
 		try {
