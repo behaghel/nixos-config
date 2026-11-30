@@ -962,17 +962,53 @@ function applyScopedSelection(root: string, invocationRoot: string, selected: Sc
 	});
 }
 
+function scopedTableEntry(root: string, plan: ScopedFinishPlan, defaults: ScopedFinishDefaults, selected: boolean) {
+	return { scope: plan, selected: selected && plan.ready && !plan.dirtyEvidence, expanded: false,
+		keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(), rows: scopedFinishRows(root, plan, defaults) };
+}
+
+type ScopedTableEntry = ReturnType<typeof scopedTableEntry>;
+
+function tableAssetRow(entry: ScopedTableEntry, row: string[], confirming: boolean, qualify: boolean, outcome?: string): string[] {
+	const [id, type, state, detail] = row as [string, string, string, string];
+	const keep = !entry.selected || (type === "Local branch" && entry.keepBranches.has(id));
+	const asset = qualify && (type === "Local artifact" || type === "Local change") ? `${entry.scope.candidate.slug}:${id}` : id;
+	const approved = state === "Review" && !keep && (type === "Local branch" ? entry.deleteUnmerged.has(id) : entry.discard);
+	const shownState = outcome ?? (approved ? "Ready" : state === "Ready" && keep ? "Keep" : state === "Review" && confirming ? "Keep" : state);
+	let shownDetail = keep && state === "Ready" ? "Not selected" : detail;
+	if (state === "Review" && type === "Worktree") {
+		const count = entry.scope.changes.length;
+		const discard = `Discard ${count} local change${count === 1 ? "" : "s"} and remove`;
+		shownDetail = approved ? discard : confirming ? "Uncommitted changes · discard not selected" : `Uncommitted changes · Space: ${discard}`;
+	} else if (state === "Review" && type === "Local branch") {
+		shownDetail = approved ? `Delete · ${detail.replace(/^Unmerged/, "unmerged")}` : confirming || !entry.selected ? detail : `${detail} · Space: Delete`;
+	}
+	return [asset, type, shownState, shownDetail];
+}
+
+function toggleScopedTableAsset(entry: ScopedTableEntry, id: string | undefined, type: string | undefined): void {
+	if (!entry.scope.ready) return;
+	if (type === "Worktree") {
+		entry.selected = !entry.selected;
+		entry.discard = Boolean(entry.selected && entry.scope.dirtyEvidence);
+	} else if (entry.selected && type === "Local branch" && id) {
+		const selection = entry.scope.unmerged.some((branch) => branch.name === id) ? entry.deleteUnmerged
+			: entry.scope.branches.some((branch) => branch.name === id && !branch.reason) ? entry.keepBranches : undefined;
+		if (selection && !selection.delete(id)) selection.add(id);
+	}
+}
+
 export function prepareMarkedFinish(root: string, invocationRoot: string, marked: SessionMetadata[], options: PresentationOptions,
 	progress: (message: string) => void): MarkedFinishReview {
 	const defaults = scopedFinishDefaults();
-	const selected: ScopedSelection[] = [];
-	const rows = marked.flatMap((record, index) => {
+	const entries: ScopedTableEntry[] = [];
+	const rows = marked.flatMap<{ entry?: ScopedTableEntry; raw: string[] }>((record, index) => {
 		const label = `Checking ${index + 1}/${marked.length} · ${record.slug}`;
 		progress(label);
-		const keep = (detail: string) => [[record.slug, "Session", "Keep", cleanupDiagnostic(detail)]];
+		const keep = (detail: string) => [{ raw: [record.slug, "Session", "Blocked", cleanupDiagnostic(detail)] }];
 		try {
 			let updatedAt = Date.now();
-			const plan = inspectScopedFinish(root, invocationRoot, record.slug, defaults, false, (phase, status, detail) => {
+			const plan = inspectScopedFinish(root, invocationRoot, record.slug, defaults, true, (phase, status, detail) => {
 				if (phase.startsWith("inspect-metadata-chunk:") && status === "completed" && detail && Date.now() - updatedAt >= 200) {
 					updatedAt = Date.now();
 					progress(`${label} · ${cleanupDiagnostic(detail)}`);
@@ -982,12 +1018,19 @@ export function prepareMarkedFinish(root: string, invocationRoot: string, marked
 				plan.metadata.worktreePath !== record.worktreePath) return keep("Recorded session changed since marking; reopen the inventory.");
 			const assets = scopedFinishRows(root, plan, defaults);
 			if (!plan.ready) return keep(assets[0]?.[3] || "Worktree is not ready");
-			if (plan.unmerged.length) return keep("Unmerged branches need review in named finish.");
-			selected.push({ plan, discard: false, deleteUnmerged: new Set() });
-			return assets.map(([id, type, state, detail]) => [type === "Local artifact" ? `${record.slug}:${id}` : id!, type!, state!, detail!].map(cleanupDiagnostic));
+			const entry = scopedTableEntry(root, plan, defaults, true);
+			entries.push(entry);
+			return assets.map((raw) => ({ entry, raw }));
 		} catch (error) { return keep(error instanceof Error ? error.message : String(error)); }
 	});
-	return { rows, finishCount: selected.length, apply: () => applyScopedSelection(root, invocationRoot, selected, defaults, options) };
+	const selected = () => entries.filter((entry) => entry.selected);
+	return {
+		rows(confirming) { return rows.map(({ entry, raw }) => (entry ? tableAssetRow(entry, raw, confirming, true) : raw).map(cleanupDiagnostic)); },
+		get finishCount() { return selected().length; },
+		toggle(index) { const row = rows[index]; if (row?.entry) toggleScopedTableAsset(row.entry, row.raw[0], row.raw[1]); },
+		apply: () => applyScopedSelection(root, invocationRoot, selected().map(({ scope: plan, discard, deleteUnmerged, keepBranches }) =>
+			({ plan, discard, deleteUnmerged, keepBranches })), defaults, options),
+	};
 }
 
 function showScopedSelection(selected: ScopedSelection[], keep: string[], options: PresentationOptions): void {
@@ -1051,11 +1094,8 @@ function finishCascade(root: string, invocationRoot: string, parent: ScopedFinis
 
 async function finishInTable(root: string, invocationRoot: string, plan: ScopedFinishPlan, defaults: ScopedFinishDefaults, options: PresentationOptions): Promise<number> {
 	const slug = plan.candidate.slug;
-	const session = (scope: ScopedFinishPlan, selected: boolean) => ({
-		scope, selected: selected && scope.ready && !scope.dirtyEvidence, expanded: false, keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(),
-		rows: scopedFinishRows(root, scope, defaults),
-	});
-	type Entry = ReturnType<typeof session>;
+	const session = (scope: ScopedFinishPlan, selected: boolean) => scopedTableEntry(root, scope, defaults, selected);
+	type Entry = ScopedTableEntry;
 	type Row = { cells: string[]; entry?: Entry; group?: boolean; summary?: boolean };
 	const parent = session(plan, true);
 	const canSelectAll = () => Boolean(parent.scope.children.length || parent.scope.dirtyEvidence || parent.scope.unmerged.length);
@@ -1127,23 +1167,11 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 		}
 		notice = cleared ? "Rechecked. Changed actions were deselected." : "Rechecked. Selection unchanged.";
 	};
-	const assetRows = (entry: Entry): Row[] => entry.rows.map(([id, type, state, detail]) => {
+	const assetRows = (entry: Entry): Row[] => entry.rows.map((row) => {
+		const [id, type] = row;
 		const name = entry.scope.candidate.slug;
 		const outcome = outcomes.get(outcomeKey(name, type!, id!)) ?? outcomes.get(outcomeKey(name, type!));
-		const keep = !entry.selected || (type === "Local branch" && entry.keepBranches.has(id!));
-		const asset = entry !== parent && (type === "Local artifact" || type === "Local change") ? `${name}:${id}` : id!;
-		const approved = state === "Review" && !keep && (type === "Local branch" ? entry.deleteUnmerged.has(id!) : entry.discard);
-		const shownState = outcome ?? (approved ? "Ready" : state === "Ready" && keep ? "Keep"
-			: state === "Review" && reviewing ? "Keep" : state!);
-		let shownDetail = keep && state === "Ready" ? "Not selected" : detail!;
-		if (state === "Review" && type === "Worktree") {
-			const count = entry.scope.changes.length;
-			const discard = `Discard ${count} local change${count === 1 ? "" : "s"} and remove`;
-			shownDetail = approved ? discard : reviewing ? "Discard not selected" : `Space: ${discard}`;
-		} else if (state === "Review" && type === "Local branch") {
-			shownDetail = approved ? `Delete · ${detail!.replace(/^Unmerged/, "unmerged")}` : reviewing || !entry.selected ? detail! : `${detail} · Space: Delete`;
-		}
-		return { entry, cells: [asset, type!, shownState, shownDetail] };
+		return { entry, cells: tableAssetRow(entry, row, reviewing, entry !== parent, outcome) };
 	});
 	const rows = (): Row[] => {
 		const result = assetRows(parent);
@@ -1200,19 +1228,8 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 			const entry = row.entry;
 			if (!entry) return false;
 			if (row.summary && (key === "right" || key === "left")) entry.expanded = key === "right";
-			if (key === "space" && entry.scope.ready) {
-				const [id, type] = row.cells;
-				if (row.summary && entry.scope.dirtyEvidence && !entry.selected) return false;
-				if (row.summary || type === "Worktree") {
-					entry.selected = !entry.selected;
-					entry.discard = Boolean(entry.selected && entry.scope.dirtyEvidence);
-				} else if (entry.selected && type === "Local branch") {
-					if (entry.scope.unmerged.some((branch) => branch.name === id)) {
-						if (!entry.deleteUnmerged.delete(id!)) entry.deleteUnmerged.add(id!);
-					} else if (entry.scope.branches.some((branch) => branch.name === id && !branch.reason)) {
-						if (!entry.keepBranches.delete(id!)) entry.keepBranches.add(id!);
-					}
-				}
+			if (key === "space" && !(row.summary && entry.scope.dirtyEvidence && !entry.selected)) {
+				toggleScopedTableAsset(entry, row.cells[0], row.summary ? "Worktree" : row.cells[1]);
 			}
 			return false;
 		});

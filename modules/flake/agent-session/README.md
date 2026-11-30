@@ -252,9 +252,11 @@ implied. Inspect interrupted cleanup before taking further action.
 In the session table, Space toggles a mark. Press **M** to mark slugs matching a
 shell glob, **I** to mark slugs that don’t match, or **C** to clear all marks.
 Both pattern actions add marks, including on folded rows. **F: Finish marked**
-reviews the marked sessions only; it doesn’t select descendants or authorize
-local work discards. Enter and then Y apply the eligible plan. Blocked marks
-stay untouched, and Q exits without changes.
+reviews the marked sessions only; it doesn’t select unmarked descendants or
+approve discards. In review, Space on a dirty worktree opts into discarding its
+listed changes. Space on an owned unmerged branch opts into deleting that branch
+when the worktree is selected. Enter and then Y apply the exact plan. Blocked
+marks stay untouched, and Q exits without changes.
 
 ## Exact JSON release after an interruption
 
