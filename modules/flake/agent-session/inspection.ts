@@ -351,7 +351,7 @@ export async function browseInventory(root: string, options: PresentationOptions
 	const table = new InteractiveTable((index) => {
 		const rows = visible();
 		return {
-			title: "Sessions · recorded inventory",
+			title: `${records.length} ${records.length === 1 ? "Session" : "Sessions"} · recorded inventory`,
 			headers: ["SESSION", "BRANCH", "LAST ACTIVE", ...(options.verbose ? ["WORKTREE"] : [])],
 			rows: rows.map((node) => {
 				const { metadata, activity, prefix } = node;

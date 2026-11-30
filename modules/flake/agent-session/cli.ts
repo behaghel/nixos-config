@@ -127,7 +127,9 @@ export async function main(args: string[]): Promise<number> {
 		}
 		if (command === "list") {
 			const options = parseListArguments(rest, !invocation.global);
-			if (options.interactive) return await browseInventory(primaryRoot(repositoryRoot()), options);
+			if (!options.inspect && !options.json && options.interactive !== false) {
+				return await browseInventory(primaryRoot(repositoryRoot()), options);
+			}
 			return withInspection(options.inspect ? "Inspecting sessions" : "Reading session inventory", options.json, options, (progress) => {
 				if (!options.inspect) {
 					showInventory(primaryRoot(repositoryRoot()), options.json, options, progress);
