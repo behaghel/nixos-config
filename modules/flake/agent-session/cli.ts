@@ -83,7 +83,7 @@ export async function main(args: string[]): Promise<number> {
 				options.json,
 				options.pr,
 				options.trustPr,
-				{ color: options.color, verbose: options.verbose },
+				options,
 			);
 		}
 		if (command === "completion") {
