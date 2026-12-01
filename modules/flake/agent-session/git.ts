@@ -46,7 +46,7 @@ export function deleteBranchRef(root: string, branch: BranchRef, allowUnmerged =
 	assertBranchRefsUnchanged(root, branch, new Set(), allowUnmerged);
 	const result = spawnSync("git", ["update-ref", "--stdin"], {
 		cwd: root, encoding: "utf8",
-		input: `start\nverify ${branch.baseRef} ${branch.baseRevision}\ndelete refs/heads/${branch.name} ${branch.revision}\nprepare\ncommit\n`,
+		input: `start\nverify ${branch.baseRef} ${branch.baseRevision}\noption no-deref\ndelete refs/heads/${branch.name} ${branch.revision}\nprepare\ncommit\n`,
 	});
 	if (result.status !== 0) throw new CliError(result.stderr?.trim() || result.error?.message || "Local branch deletion failed.");
 }

@@ -14,6 +14,8 @@ import { inspectIgnoredData, ignoredDataProblem, artifactSummary, type IgnoredDa
 import {
 	git,
 	gitRaw,
+	assertBranchRefsUnchanged,
+	deleteBranchRef,
 	worktreeIsRegistered,
 	assertPrimaryCheckout,
 	ensureClean,
@@ -776,6 +778,15 @@ function inspectScopedFinish(root: string, invocationRoot: string, slug: string,
 		return { ...branch, reason };
 	}) : [];
 	const unmerged = branches.filter((branch) => branch.reason === "unmerged");
+	const knownNames = [...new Set([...(metadata?.branches?.map(({ name }) => name) ?? []), ...(candidate.git?.currentBranch ? [candidate.git.currentBranch] : [])])];
+	const reviewedRefs = target && metadata ? Object.fromEntries(knownNames.flatMap((name) => {
+		if (metadata.version === 3 && candidate.git?.ownedBranches.includes(name)) return [];
+		const tip = target.branches[name] ?? run("git", ["show-ref", "--verify", "--hash", `refs/heads/${name}`], root).stdout;
+		return /^[a-f0-9]{40,64}$/.test(tip) ? [[name, tip]] : [];
+	})) : {};
+	const reviewedBranches = target && Object.keys(reviewedRefs).length ? inspectTreeBranches(root, [{ ...target, branches: reviewedRefs }], defaults.mergeBranches, true).map((branch) =>
+		otherSessionReferences(context.recordsBySlug.values(), slug, branch.name) ? { ...branch,
+			reason: [branch.reason === branch.mergeStatus ? undefined : branch.reason, "referenced by another session"].filter(Boolean).join(" · ") } : branch) : [];
 	const artifacts = candidate.ignoredData?.approvedArtifacts ?? [];
 	const detached = candidate.git?.currentBranch === null;
 	// A detached tip can become unreachable even though the checkout is clean.
@@ -789,7 +800,7 @@ function inspectScopedFinish(root: string, invocationRoot: string, slug: string,
 	const children = metadata?.sessionId && !duplicateIdentity && !context.problem ? [...context.recordsBySlug.values()]
 		.filter((entry) => entry.sessionId && entry.parentSessionId === metadata.sessionId)
 		.sort((a, b) => a.slug.localeCompare(b.slug)) : [];
-	return { candidate, target, metadata, branches, unmerged, artifacts, ready, recordProblem, children, changes, dirtyEvidence, dirtyProblem,
+	return { candidate, target, metadata, branches, unmerged, reviewedBranches, artifacts, ready, recordProblem, children, changes, dirtyEvidence, dirtyProblem,
 		rootIdentity: ready ? JSON.stringify([rootKey(root), record!.dev.toString(), record!.ino.toString()]) : undefined };
 }
 
@@ -843,7 +854,29 @@ function showScopedFinish(root: string, plan: ScopedFinishPlan, defaults: Scoped
 	return text.split("\n").length - 1;
 }
 
-type ScopedSelection = { plan: ScopedFinishPlan; discard: boolean; deleteUnmerged: Set<string>; keepBranches?: Set<string> };
+type ScopedSelection = { plan: ScopedFinishPlan; discard: boolean; deleteUnmerged: Set<string>; keepBranches?: Set<string>; reviewedDeletes?: Set<string> };
+
+function otherSessionReferences(records: Iterable<SessionMetadata>, slug: string, name: string): boolean {
+	for (const record of records) if (record.slug !== slug && (record.branch === name || record.branches?.some((entry) => entry.name === name))) return true;
+	return false;
+}
+
+function canReviewBranch(branch: TreeBranch): boolean { return !branch.reason || branch.reason === "unmerged"; }
+
+function scopedReviewedDeletes(selection: ScopedSelection): TreeBranch[] {
+	return selection.plan.reviewedBranches.filter((branch) => selection.reviewedDeletes?.has(branch.name) && canReviewBranch(branch));
+}
+
+function assertReviewedBranch(root: string, branch: TreeBranch, allowedWorktrees: Set<string>, defaults: ScopedFinishDefaults): void {
+	const metadata = readMetadata(root, branch.metadata.slug);
+	if (metadata.sessionId !== branch.metadata.sessionId || metadata.createdAt !== branch.metadata.createdAt || metadata.worktreePath !== branch.metadata.worktreePath ||
+		[metadata.defaultBranch, sessionBaseBranch(metadata), git(root, ["branch", "--show-current"]), ...defaults.mergeBranches].includes(branch.name) ||
+		otherSessionReferences(readMetadataInventory(root), metadata.slug, branch.name) ||
+		run("git", ["symbolic-ref", "--quiet", `refs/heads/${branch.name}`], root).status !== 1) {
+		throw new CliError(`Branch protection or session binding changed: ${branch.name}; preserved.`);
+	}
+	assertBranchRefsUnchanged(root, branch, allowedWorktrees, branch.reason === "unmerged");
+}
 
 function scopedBranchDeletes(selection: ScopedSelection) {
 	return selection.plan.branches.filter((branch) => !selection.keepBranches?.has(branch.name) &&
@@ -891,8 +924,15 @@ function assertScopedFinishUnchanged(root: string, invocationRoot: string, selec
 		JSON.stringify(current.branches) !== JSON.stringify(plan.branches) || JSON.stringify(defaults) !== JSON.stringify(scopedFinishDefaults())) {
 		throw new CliError(`Finish readiness or scope changed for ${plan.candidate.slug}; review it again.`);
 	}
+	const allowedWorktrees = new Set([plan.target!.worktreePath]);
 	for (const branch of scopedBranchDeletes(selection)) {
-		assertTreeBranchUnchanged(root, branch, new Set([plan.target!.worktreePath]), deleteUnmerged.has(branch.name));
+		assertTreeBranchUnchanged(root, branch, allowedWorktrees, deleteUnmerged.has(branch.name));
+	}
+	for (const branch of scopedReviewedDeletes(selection)) {
+		if (!current.reviewedBranches.some((entry) => JSON.stringify(entry) === JSON.stringify(branch))) {
+			throw new CliError(`Reviewed branch changed: ${branch.name}; review it again.`);
+		}
+		assertReviewedBranch(root, branch, allowedWorktrees, defaults);
 	}
 }
 
@@ -913,6 +953,13 @@ function applyScopedFinish(root: string, selection: ScopedSelection, defaults: S
 			progress.asset?.(slug, "Local branch", "Deleting", branch.name);
 			progress.update(`Deleting branch · ${branch.name}`);
 			deleteTreeBranch(root, branch, selection.deleteUnmerged.has(branch.name));
+			progress.asset?.(slug, "Local branch", "Deleted", branch.name);
+		}
+		for (const branch of scopedReviewedDeletes(selection)) {
+			progress.asset?.(slug, "Local branch", "Deleting", branch.name);
+			progress.update(`Deleting reviewed branch · ${branch.name}`);
+			assertReviewedBranch(root, branch, new Set(), defaults);
+			deleteBranchRef(root, branch, branch.reason === "unmerged");
 			progress.asset?.(slug, "Local branch", "Deleted", branch.name);
 		}
 		progress.update(`${defaults.archiveRecord ? "Archiving" : "Deleting"} record · ${slug}`);
@@ -964,13 +1011,21 @@ function applyScopedSelection(root: string, invocationRoot: string, selected: Sc
 
 function scopedTableEntry(root: string, plan: ScopedFinishPlan, defaults: ScopedFinishDefaults, selected: boolean) {
 	return { scope: plan, selected: selected && plan.ready && !plan.dirtyEvidence, expanded: false,
-		keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(), rows: scopedFinishRows(root, plan, defaults) };
+		keepBranches: new Set<string>(), discard: false, deleteUnmerged: new Set<string>(), reviewedDeletes: new Set<string>(), rows: scopedFinishRows(root, plan, defaults) };
 }
 
 type ScopedTableEntry = ReturnType<typeof scopedTableEntry>;
 
 function tableAssetRow(entry: ScopedTableEntry, row: string[], confirming: boolean, qualify: boolean, outcome?: string): string[] {
 	const [id, type, state, detail] = row as [string, string, string, string];
+	const reviewed = type === "Local branch" ? entry.scope.reviewedBranches.find((branch) => branch.name === id) : undefined;
+	if (reviewed) {
+		const selected = entry.selected && entry.reviewedDeletes.has(id) && canReviewBranch(reviewed);
+		const risks = ["Ownership unproven", reviewed.mergeStatus, reviewed.revision.slice(0, 12),
+			...(!canReviewBranch(reviewed) && reviewed.reason !== reviewed.mergeStatus ? [reviewed.reason] : [])];
+		return [id, type, outcome ?? (selected ? "Ready" : "Keep"),
+			[...(selected ? ["Delete"] : []), ...risks, ...(!selected && !confirming && entry.selected && canReviewBranch(reviewed) ? ["Space: Delete"] : [])].join(" · ")];
+	}
 	const keep = !entry.selected || (type === "Local branch" && entry.keepBranches.has(id));
 	const asset = qualify && (type === "Local artifact" || type === "Local change") ? `${entry.scope.candidate.slug}:${id}` : id;
 	const approved = state === "Review" && !keep && (type === "Local branch" ? entry.deleteUnmerged.has(id) : entry.discard);
@@ -992,7 +1047,8 @@ function toggleScopedTableAsset(entry: ScopedTableEntry, id: string | undefined,
 		entry.selected = !entry.selected;
 		entry.discard = Boolean(entry.selected && entry.scope.dirtyEvidence);
 	} else if (entry.selected && type === "Local branch" && id) {
-		const selection = entry.scope.unmerged.some((branch) => branch.name === id) ? entry.deleteUnmerged
+		const selection = entry.scope.reviewedBranches.some((branch) => branch.name === id && canReviewBranch(branch)) ? entry.reviewedDeletes
+			: entry.scope.unmerged.some((branch) => branch.name === id) ? entry.deleteUnmerged
 			: entry.scope.branches.some((branch) => branch.name === id && !branch.reason) ? entry.keepBranches : undefined;
 		if (selection && !selection.delete(id)) selection.add(id);
 	}
@@ -1008,7 +1064,10 @@ function refreshTableSelection(entry: ScopedTableEntry, after: ScopedFinishPlan,
 	const sameBranch = (branch: (typeof after.branches)[number]) => before.branches.some((old) => old.name === branch.name && old.revision === branch.revision &&
 		old.baseRef === branch.baseRef && old.baseRevision === branch.baseRevision && old.reason === branch.reason);
 	const approvedBranches = new Set(after.unmerged.filter((branch) => staysSelected && entry.deleteUnmerged.has(branch.name) && sameBranch(branch)).map(({ name }) => name));
-	let cleared = (entry.selected && !staysSelected) || (entry.discard && !sameDiscard) || approvedBranches.size !== entry.deleteUnmerged.size;
+	const approvedReviewed = new Set(after.reviewedBranches.filter((branch) => staysSelected && entry.reviewedDeletes.has(branch.name) && canReviewBranch(branch) &&
+		before.reviewedBranches.some((old) => JSON.stringify(old) === JSON.stringify(branch))).map(({ name }) => name));
+	let cleared = (entry.selected && !staysSelected) || (entry.discard && !sameDiscard) || approvedBranches.size !== entry.deleteUnmerged.size ||
+		approvedReviewed.size !== entry.reviewedDeletes.size;
 	for (const branch of after.branches) if (!branch.reason && staysSelected && !sameBranch(branch) && !entry.keepBranches.has(branch.name)) {
 		entry.keepBranches.add(branch.name);
 		cleared = true;
@@ -1016,6 +1075,7 @@ function refreshTableSelection(entry: ScopedTableEntry, after: ScopedFinishPlan,
 	entry.selected = Boolean(staysSelected);
 	entry.discard = Boolean(staysSelected && after.dirtyEvidence && sameDiscard);
 	entry.deleteUnmerged = approvedBranches;
+	entry.reviewedDeletes = approvedReviewed;
 	entry.scope = after;
 	entry.rows = scopedFinishRows(root, after, defaults);
 	return cleared;
@@ -1057,8 +1117,8 @@ export function prepareMarkedFinish(root: string, invocationRoot: string, marked
 			items = marked.map((record, index) => inspect(record, index, update, items[index]!));
 			return items.some(({ cleared }) => cleared);
 		},
-		apply: () => applyScopedSelection(root, invocationRoot, selected().map(({ scope: plan, discard, deleteUnmerged, keepBranches }) =>
-			({ plan, discard, deleteUnmerged, keepBranches })), defaults, options),
+		apply: () => applyScopedSelection(root, invocationRoot, selected().map(({ scope: plan, discard, deleteUnmerged, keepBranches, reviewedDeletes }) =>
+			({ plan, discard, deleteUnmerged, keepBranches, reviewedDeletes })), defaults, options),
 	};
 }
 
@@ -1161,6 +1221,7 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 			entry.discard = Boolean(entry.selected && entry.scope.dirtyEvidence);
 			entry.deleteUnmerged = new Set(entry.selected ? entry.scope.unmerged.map(({ name }) => name) : []);
 			entry.keepBranches.clear();
+			entry.reviewedDeletes.clear();
 		}
 	};
 	const recheck = () => {
@@ -1246,7 +1307,7 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 			return false;
 		});
 		if (!apply) return 0;
-		applyScopedSelection(root, invocationRoot, selected().map((entry) => ({ plan: entry.scope, discard: entry.discard, deleteUnmerged: entry.deleteUnmerged, keepBranches: entry.keepBranches })), defaults, options, {
+		applyScopedSelection(root, invocationRoot, selected().map((entry) => ({ plan: entry.scope, discard: entry.discard, deleteUnmerged: entry.deleteUnmerged, keepBranches: entry.keepBranches, reviewedDeletes: entry.reviewedDeletes })), defaults, options, {
 			update(label) { progress = label; table.draw(); }, flush() {},
 			asset(name, type, state, id) {
 				outcomes.set(outcomeKey(name, type, ...(id === undefined ? [] : [id])), state);

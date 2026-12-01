@@ -3798,6 +3798,40 @@ describe("plain finish child selection", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("requires an explicit toggle for an unproven branch and shows its ownership and merge risks", () => {
+		const fixture = setup();
+		try {
+			const session = fixture.ready, name = "review/unproven";
+			git(session.worktreePath, "switch", "-c", name);
+			git(session.worktreePath, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Unmerged local work");
+			const tip = git(session.worktreePath, "rev-parse", "--short=12", "HEAD");
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "30", TEST_PTY_COLUMNS: "160", NO_COLOR: "1", TEST_PTY_TIMEOUT: "8",
+				TEST_PTY_PROMPT: "Enter: Finish" };
+			const command = ["node", cliScript, session.slug, "finish"];
+			const quit = runFixtureOnTerminal(fixture, command, "q", "", env);
+			expect(quit.output).toMatch(/review\/unproven\s+Local branch\s+Keep/);
+			expect(quit.output).toContain(`Ownership unproven · unmerged · ${tip}`);
+			expect(existsSync(session.worktreePath)).toBe(true);
+			const otherPath = sessionMetadataPath(fixture.checkout, fixture.unrelated.slug);
+			const otherRecord = readFileSync(otherPath, "utf8");
+			writeFileSync(otherPath, JSON.stringify({ ...fixture.unrelated, branches: [...fixture.unrelated.branches, { ...session.branches[0], name }] }));
+			const shared = runFixtureOnTerminal(fixture, command, "\x1b[B\x1b[B q", "", env);
+			expect(shared.output).toContain(`Ownership unproven · unmerged · ${tip} · referenced by another session`);
+			expect(shared.output).not.toMatch(/review\/unproven\s+Local branch\s+Ready/);
+			writeFileSync(otherPath, otherRecord);
+			const moved = runFixtureOnTerminal(fixture, command, ["\x1b[B\x1b[B \r", "y"], "head", {
+				...env, TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Finish selected assets?"]),
+			}, session.worktreePath);
+			expect(moved.status).toBe(1);
+			expect(moved.output).toContain("No local assets removed.");
+			expect(existsSync(session.worktreePath)).toBe(true);
+			const applied = runFixtureOnTerminal(fixture, command, "\x1b[B\x1b[B \ry", "", env);
+			if (applied.status !== 0) throw new Error(applied.output);
+			expect(applied.output).toMatch(/review\/unproven\s+Local branch\s+Ready\s+Delete · Ownership unproven · unmerged/);
+			expect(git(fixture.checkout, "branch", "--list", name)).toBe("");
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("opens a ready session in an interactive table and lets the operator keep its branch", () => {
 		const fixture = setup();
 		try {
