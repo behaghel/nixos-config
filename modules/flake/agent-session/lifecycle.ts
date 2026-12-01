@@ -35,6 +35,7 @@ import {
 	resolveWorktreeRoot,
 	creationParentSessionId,
 	branchCreationMessage,
+	freshSessionBranchPrefix,
 } from "./sessions.ts";
 import {
 	refreshMetadataRemote,
@@ -312,6 +313,7 @@ function previewCreate(
 	slug: string,
 	report: ProgressReporter,
 	selection?: PullRequestSelection,
+	freshBranch = false,
 ): Record<string, unknown> {
 	return runPhase(report, "inspect-create", () => {
 		validateSlug(slug);
@@ -354,7 +356,6 @@ function previewCreate(
 		const canonicalRoot = existsSync(configuredWorktreeRoot)
 			? realpathSync(configuredWorktreeRoot)
 			: configuredWorktreeRoot;
-		const branch = selection === undefined || selection.mode === "independent" ? `agent/${slug}` : null;
 		const worktreePath = join(canonicalRoot, slug);
 		if (sessionRecordExists(root, slug)) {
 			throw new CliError(`Session already exists: ${slug}`);
@@ -364,7 +365,9 @@ function previewCreate(
 				`Refusing to modify unmanaged assets at ${worktreePath}.`,
 			);
 		}
-		if (branch !== null && (
+		const branch = freshBranch ? chooseFreshBranch(root, slug, remote)
+			: selection === undefined || selection.mode === "independent" ? `agent/${slug}` : null;
+		if (!freshBranch && branch !== null && (
 			run(
 				"git",
 				["show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
@@ -377,7 +380,7 @@ function previewCreate(
 			).status === 0
 		)) {
 			throw new CliError(
-				`Refusing to modify unmanaged assets for branch ${branch}.`,
+				`Refusing to modify unmanaged assets for branch ${branch}.${selection ? "" : " Use create --fresh-branch to preserve it and create a separate branch."}`,
 			);
 		}
 		return {
@@ -423,6 +426,21 @@ function inspectCreationBranch(root: string, branch: string, independentRemote?:
 	return false;
 }
 
+function chooseFreshBranch(root: string, slug: string, remote: string): string {
+	const prefix = freshSessionBranchPrefix(slug);
+	const refs = git(root, ["for-each-ref", "--format=%(refname)", "refs/heads/agent", `refs/remotes/${remote}/agent`]).split("\n");
+	const config = run("git", ["config", "--name-only", "--get-regexp", "^branch\\.agent/_fresh/"], root);
+	if (config.status !== 0 && config.status !== 1) throw new CliError(`Cannot inspect fresh branch configuration: ${config.stderr}`);
+	const configured = config.stdout.split("\n");
+	for (let index = 1; index <= 1024; index++) {
+		const name = `${prefix}${index}`;
+		const occupied = [`refs/heads/${name}`, `refs/remotes/${remote}/${name}`].some((ref) =>
+			refs.some((existing) => existing && (existing === ref || existing.startsWith(`${ref}/`) || ref.startsWith(`${existing}/`))));
+		if (!occupied && !configured.some((key) => key.startsWith(`branch.${name}.`))) return name;
+	}
+	throw new CliError(`No free fresh branch slot under ${prefix}. Existing refs and configuration were preserved.`);
+}
+
 function createSession(
 	root: string,
 	slug: string,
@@ -431,6 +449,7 @@ function createSession(
 	selection?: PullRequestSelection,
 	trustPr = false,
 	verbose = false,
+	freshBranch = false,
 ): { config: AgentSessionConfig; metadata: SessionMetadata } {
 	validateSlug(slug);
 	assertPrimaryCheckout(root);
@@ -461,7 +480,6 @@ function createSession(
 	const pr = selection === undefined ? undefined : runPhase(report, "pr-resolve", () =>
 		resolvePullRequest(root, remote, selection),
 	);
-	const branch = pr?.mode === "review" ? pr.headBranch : `agent/${slug}`;
 	const configuredWorktreeRoot = resolveWorktreeRoot(
 		root,
 		config.worktree_root,
@@ -492,6 +510,7 @@ function createSession(
 			`Refusing to modify unmanaged assets at ${worktreePath}.`,
 		);
 	}
+	const branch = pr?.mode === "review" ? pr.headBranch : freshBranch ? chooseFreshBranch(root, slug, remote) : `agent/${slug}`;
 	let borrowed = false;
 	if (pr) {
 		borrowed = inspectCreationBranch(root, branch, pr.mode === "independent" ? remote : undefined, pr);
@@ -514,6 +533,8 @@ function createSession(
 				throw new CliError("PR branch ownership changed during confirmation; inspect it and retry.");
 			}
 		});
+	} else if (freshBranch) {
+		inspectCreationBranch(root, branch, remote);
 	} else if (
 		run(
 			"git",
@@ -527,7 +548,7 @@ function createSession(
 		).status === 0
 	) {
 		throw new CliError(
-			`Refusing to modify unmanaged assets for branch ${branch}.`,
+			`Refusing to modify unmanaged assets for branch ${branch}. Use create --fresh-branch to preserve it and create a separate branch.`,
 		);
 	}
 
@@ -549,7 +570,7 @@ function createSession(
 		});
 		runPhase(report, "worktree-create", () => {
 			if (initialOwnership) {
-				git(root, ["update-ref", "--create-reflog", "-m", branchCreationMessage(sessionId, initialOwnership.id),
+				git(root, ["update-ref", ...(freshBranch ? ["--no-deref"] : []), "--create-reflog", "-m", branchCreationMessage(sessionId, initialOwnership.id),
 					`refs/heads/${branch}`, initialOwnership.creationCommit, ""]);
 				createdBranch = true;
 			}
@@ -641,7 +662,7 @@ function createSession(
 
 function prepareSession(
 	root: string, slug: string, report: ProgressReporter, json: boolean,
-	selection?: PullRequestSelection, trustPr = false, verbose = false,
+	selection?: PullRequestSelection, trustPr = false, verbose = false, freshBranch = false,
 ): { config: AgentSessionConfig; metadata: SessionMetadata; reused: boolean } {
 	if (selection && sessionRecordExists(root, slug)) {
 		return runPhase(report, "session-reuse", () => {
@@ -662,7 +683,7 @@ function prepareSession(
 	if (selection && !trustPr && !process.stdin.isTTY) {
 		throw new CliError("PR execution requires explicit trust. Inspect the PR and re-run with --trust-pr.");
 	}
-	return { ...createSession(root, slug, report, json, selection, trustPr, verbose), reused: false };
+	return { ...createSession(root, slug, report, json, selection, trustPr, verbose, freshBranch), reused: false };
 }
 
 function reportCreated(metadata: SessionMetadata, json = false, reused = false, options: PresentationOptions = {}): void {
@@ -680,10 +701,10 @@ export function create(
 	json: boolean,
 	selection?: PullRequestSelection,
 	trustPr = false,
-	options: PresentationOptions = {},
+	options: PresentationOptions & { freshBranch?: boolean } = {},
 ): number {
 	if (dryRun) {
-		const plan = withPreparation("create", slug, json, options, (report) => previewCreate(root, slug, report, selection));
+		const plan = withPreparation("create", slug, json, options, (report) => previewCreate(root, slug, report, selection, options.freshBranch));
 		writeCommandResult(
 			{ version: 1, command: "create", dryRun: true, plan },
 			json,
@@ -694,7 +715,7 @@ export function create(
 		return 0;
 	}
 	const prepared = withPreparation("create", slug, json, options, (report) => withOperationLock(root, "create", () =>
-		prepareSession(root, slug, report, json, selection, trustPr, options.verbose),
+		prepareSession(root, slug, report, json, selection, trustPr, options.verbose, options.freshBranch),
 	));
 	reportCreated(prepared.metadata, json, prepared.reused, options);
 	return 0;

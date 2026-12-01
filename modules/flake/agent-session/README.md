@@ -294,8 +294,13 @@ and their readiness. When no review is needed, a ready session finishes without
 a prompt, even in a pipe: it removes the worktree, deletes verified session-owned local branches
 that are merged into an eligible local branch, and archives the session record. No remote
 assets are modified. The archive is outside `as list` and does not reserve the
-slug; normal Git branch-name collision checks still apply when creating a
-session.
+slug. If a preserved branch occupies `agent/<slug>`, use
+`as <slug> create --fresh-branch` to create a new session from the usual base
+on a free `agent/_fresh/<slug>/<number>` branch. The old branch, its Git
+configuration, and the archive stay untouched. Preview with `--dry-run --json`;
+it shows the proposed branch without reserving it. This flag is for ordinary
+creation only. It cannot replace an active session or an existing worktree, and
+it does not change the branch contract for ordinary create or PR sessions.
 
 At a capable terminal, a recorded session opens the interactive table with confirmed
 direct children collapsed and unselected. Press Right on **Child sessions** to
@@ -1472,7 +1477,7 @@ Actual creation writes one newline-terminated JSON document to stdout:
 | `dryRun` | `false` |
 | `session` | The persisted session metadata |
 | `session.slug` | The requested slug |
-| `session.branch` | The initial `agent/<slug>` branch |
+| `session.branch` | The initial branch (`agent/<slug>` for ordinary creation without `--fresh-branch`) |
 | `session.worktreePath` | The canonical absolute worktree path |
 
 The receipt also retains the metadata's remote, default branch, creation time,

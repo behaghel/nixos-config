@@ -197,6 +197,7 @@ export function parseCreateArguments(input: string[]): PresentationOptions & {
 	slug: string;
 	dryRun: boolean;
 	json: boolean;
+	freshBranch: boolean;
 	pr?: PullRequestSelection;
 	trustPr: boolean;
 } {
@@ -204,6 +205,7 @@ export function parseCreateArguments(input: string[]): PresentationOptions & {
 	const { args, color, verbose } = presentationArguments(input);
 	let dryRun = false;
 	let json = false;
+	let freshBranch = false;
 	let pr: PullRequestSelection | undefined;
 	let trustPr = false;
 	let createBranch = false;
@@ -211,6 +213,7 @@ export function parseCreateArguments(input: string[]): PresentationOptions & {
 		const argument = args[index] ?? "";
 		if (argument === "--dry-run") dryRun = true;
 		else if (argument === "--json") json = true;
+		else if (argument === "--fresh-branch") freshBranch = true;
 		else if (argument === "--trust-pr") trustPr = true;
 		else if (argument === "-c" || argument === "--create-branch") createBranch = true;
 		else if (argument === "--pr") {
@@ -221,16 +224,17 @@ export function parseCreateArguments(input: string[]): PresentationOptions & {
 		}
 		else if (!argument.startsWith("-") && !slug) slug = argument;
 		else if (argument.startsWith("-")) {
-			throw unknownOption("create", argument, ["--dry-run", "--json", "--pr", "--trust-pr", "-c", "--create-branch"]);
+			throw unknownOption("create", argument, ["--dry-run", "--json", "--fresh-branch", "--pr", "--trust-pr", "-c", "--create-branch"]);
 		} else {
 			throw argumentError(`Unexpected argument '${argument}' for 'create'.`);
 		}
 	}
 	if (!slug) throw argumentError("Missing <task-slug> for 'create'.");
+	if (freshBranch && pr) throw argumentError("--fresh-branch is only for ordinary session creation, not --pr.");
 	if (trustPr && pr === undefined) throw argumentError("--trust-pr requires --pr.");
 	if (createBranch && pr === undefined) throw argumentError("--create-branch (-c) requires --pr.");
 	if (createBranch && pr) pr = { ...pr, mode: "independent" };
-	return { slug, dryRun, json, pr, trustPr, color, verbose };
+	return { slug, dryRun, json, freshBranch, pr, trustPr, color, verbose };
 }
 
 export function parseStartArguments(input: string[]): PresentationOptions & {
@@ -482,7 +486,7 @@ function usage(): string {
 		"  agent-session <task-slug> run <command> [args...]",
 		"  agent-session <task-slug> branch create <name> [--json] [--color=auto|always|never] [--verbose] (create and record ownership without switching)",
 		"  agent-session <task-slug> ownership (--root | --parent <slug>) (--dry-run | --expected <receipt> --yes) [--json] [--color=auto|always|never] [--verbose] (explicitly reviewed legacy mapping)",
-		"  agent-session <task-slug> create [--dry-run] [--json] [--color=auto|always|never] [--verbose] [--pr <number-or-url> [--trust-pr] [-c|--create-branch]]",
+		"  agent-session <task-slug> create [--dry-run] [--json] [--fresh-branch] [--color=auto|always|never] [--verbose] [--pr <number-or-url> [--trust-pr] [-c|--create-branch]]",
 		"  agent-session <task-slug> launch [--color=auto|always|never] [--verbose]",
 		"  agent-session <task-slug> start [--no-agent] [--color=auto|always|never] [--verbose] [--pr <number-or-url> [--trust-pr] [-c|--create-branch]]",
 		"  agent-session <task-slug> resume [--color=auto|always|never] [--verbose] (recorded creator conversation in parent, otherwise latest own conversation)",

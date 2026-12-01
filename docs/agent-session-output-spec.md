@@ -239,7 +239,9 @@ migration error, while inspection JSON payload shapes remain unchanged.
 - Finished records are archived by session identity, marked with a finish time,
   and omitted from active inventory and ownership claims. Personal `records:
   delete` opts out of archiving. An archive does not reserve the slug or grant
-  any authority over later sessions or refs.
+  any authority over later sessions or refs. `create --fresh-branch` lets an
+  available slug use a new branch without adopting or changing its surviving
+  branch. Default creation and PR branch assignments do not change.
 - Plain `finish` treats verified interrupted operations as history, not blockers.
   It notes the interruption without asking for acknowledgment and, when archiving
   the session, preserves the original operation evidence with outcome `interrupted`.

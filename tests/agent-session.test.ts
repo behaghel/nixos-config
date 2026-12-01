@@ -2317,6 +2317,44 @@ describe("interrupted activity reconciliation", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
+	it("reuses a finished slug with a fresh branch without adopting or changing the preserved branch", () => {
+		const fixture = setup();
+		try {
+			writeFileSync(fixture.record, JSON.stringify({ ...fixture.metadata, activeOperations: [] }));
+			const directory = join(fixture.environment.XDG_CONFIG_HOME, "agent-session");
+			mkdirSync(directory, { recursive: true });
+			writeFileSync(join(directory, "config.json"), JSON.stringify({ branches: "preserve" }));
+			const oldTip = git(fixture.checkout, "rev-parse", fixture.metadata.branch);
+			const run = (...args: string[]) => runCli(fixture.checkout, ["human", ...args], fixture.environment);
+			expect(run("finish").status).toBe(0);
+			const normal = run("create", "--json");
+			expect(normal.status).toBe(1);
+			expect(normal.stderr).toContain("--fresh-branch");
+			const occupied = "agent/_fresh/human/1";
+			git(fixture.checkout, "branch", occupied, oldTip);
+			git(fixture.checkout, "config", "branch.agent/_fresh/human/2.merge", "refs/heads/keep-me");
+			const preview = run("create", "--fresh-branch", "--dry-run", "--json");
+			if (preview.status !== 0) throw new Error(preview.stderr);
+			const { plan } = JSON.parse(preview.stdout);
+			expect(plan.branch).toBe("agent/_fresh/human/3");
+			expect(existsSync(fixture.metadata.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", plan.branch)).toBe("");
+			const created = run("create", "--fresh-branch", "--json");
+			if (created.status !== 0) throw new Error(created.stderr);
+			const { session } = JSON.parse(created.stdout);
+			expect(session.sessionId).not.toBe(fixture.metadata.sessionId);
+			expect(session.branch).toBe(plan.branch);
+			expect(session.worktreePath).toBe(fixture.metadata.worktreePath);
+			expect(git(fixture.checkout, "rev-parse", fixture.metadata.branch)).toBe(oldTip);
+			expect(git(fixture.checkout, "rev-parse", occupied)).toBe(oldTip);
+			expect(git(fixture.checkout, "config", "--get", "branch.agent/_fresh/human/2.merge")).toBe("refs/heads/keep-me");
+			expect(git(session.worktreePath, "rev-parse", "HEAD")).toBe(git(fixture.checkout, "rev-parse", "origin/master"));
+			expect(JSON.parse(run("list", "--inspect", "--json").stdout).sessions[0].ownedBranches).toEqual([plan.branch]);
+			expect(run("create", "--fresh-branch", "--json").status).toBe(1);
+			expect(run("create", "--fresh-branch", "--pr", "99", "--dry-run", "--json").status).toBe(64);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("plain finish respects branch and record preferences without a terminal", () => {
 		const fixture = setup();
 		try {

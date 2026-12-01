@@ -17,7 +17,7 @@ const commandOptions: Record<string, string[]> = {
 	launch: presentationOptions,
 	resume: presentationOptions,
 	repair: presentationOptions,
-	create: ["--dry-run", "--json", ...prOptions, ...presentationOptions],
+	create: ["--dry-run", "--json", "--fresh-branch", ...prOptions, ...presentationOptions],
 	start: ["--no-agent", ...prOptions, ...presentationOptions],
 	list: ["--inspect", "--json", "--refresh", ...presentationOptions],
 	doctor: ["--json", ...presentationOptions],

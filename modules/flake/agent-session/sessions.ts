@@ -303,7 +303,10 @@ function readSessionMetadata(root: string, slug: string, primary: string, path =
 			? !validPullRequest(metadata.pr) ||
 				metadata.branch !== (metadata.pr.mode === "independent" ? `agent/${slug}` : metadata.pr.headBranch) ||
 				run("git", ["check-ref-format", "--branch", metadata.branch], root).status !== 0
-			: metadata.branch !== `agent/${slug}`) ||
+			: metadata.branch !== `agent/${slug}` && !(
+				metadata.version === 3 && metadata.initialBranchOwned === true && metadata.branch.startsWith(freshSessionBranchPrefix(slug)) &&
+				/^[1-9][0-9]*$/.test(metadata.branch.slice(freshSessionBranchPrefix(slug).length)) &&
+				metadata.branches?.some(({ name }) => name === metadata.branch))) ||
 		(metadata.initialBranchOwned === false &&
 			(metadata.pr?.mode !== "review" || !metadata.preexistingBranches?.includes(metadata.branch))) ||
 		!isAbsolute(metadata.worktreePath) ||
@@ -313,6 +316,9 @@ function readSessionMetadata(root: string, slug: string, primary: string, path =
 	}
 	return metadata as SessionMetadata;
 }
+
+// `_fresh` is not a valid slug, so ordinary session branches cannot occupy this namespace.
+export function freshSessionBranchPrefix(slug: string): string { return `agent/_fresh/${slug}/`; }
 
 export function branchCreationMessage(sessionId: string, branchId: string): string {
 	return `agent-session branch ${sessionId} ${branchId}`;
