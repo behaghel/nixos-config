@@ -998,36 +998,65 @@ function toggleScopedTableAsset(entry: ScopedTableEntry, id: string | undefined,
 	}
 }
 
+function refreshTableSelection(entry: ScopedTableEntry, after: ScopedFinishPlan, root: string, defaults: ScopedFinishDefaults): boolean {
+	const before = entry.scope;
+	const oldIdentity = before.candidate.ignoredData?.worktreeIdentity;
+	const newIdentity = after.candidate.ignoredData?.worktreeIdentity;
+	const sameWorktree = oldIdentity && newIdentity && oldIdentity.device === newIdentity.device && oldIdentity.inode === newIdentity.inode;
+	const sameDiscard = entry.discard && before.dirtyEvidence === after.dirtyEvidence && before.target?.fingerprint === after.target?.fingerprint;
+	const staysSelected = entry.selected && after.ready && sameWorktree && (entry.discard ? sameDiscard : !after.dirtyEvidence);
+	const sameBranch = (branch: (typeof after.branches)[number]) => before.branches.some((old) => old.name === branch.name && old.revision === branch.revision &&
+		old.baseRef === branch.baseRef && old.baseRevision === branch.baseRevision && old.reason === branch.reason);
+	const approvedBranches = new Set(after.unmerged.filter((branch) => staysSelected && entry.deleteUnmerged.has(branch.name) && sameBranch(branch)).map(({ name }) => name));
+	let cleared = (entry.selected && !staysSelected) || (entry.discard && !sameDiscard) || approvedBranches.size !== entry.deleteUnmerged.size;
+	for (const branch of after.branches) if (!branch.reason && staysSelected && !sameBranch(branch) && !entry.keepBranches.has(branch.name)) {
+		entry.keepBranches.add(branch.name);
+		cleared = true;
+	}
+	entry.selected = Boolean(staysSelected);
+	entry.discard = Boolean(staysSelected && after.dirtyEvidence && sameDiscard);
+	entry.deleteUnmerged = approvedBranches;
+	entry.scope = after;
+	entry.rows = scopedFinishRows(root, after, defaults);
+	return cleared;
+}
+
 export function prepareMarkedFinish(root: string, invocationRoot: string, marked: SessionMetadata[], options: PresentationOptions,
 	progress: (message: string) => void): MarkedFinishReview {
 	const defaults = scopedFinishDefaults();
-	const entries: ScopedTableEntry[] = [];
-	const rows = marked.flatMap<{ entry?: ScopedTableEntry; raw: string[] }>((record, index) => {
+	type ReviewItem = { entry?: ScopedTableEntry; problem?: string; cleared?: boolean };
+	const inspect = (record: SessionMetadata, index: number, update: (message: string) => void, previous?: ReviewItem): ReviewItem => {
 		const label = `Checking ${index + 1}/${marked.length} · ${record.slug}`;
-		progress(label);
-		const keep = (detail: string) => [{ raw: [record.slug, "Session", "Blocked", cleanupDiagnostic(detail)] }];
+		update(label);
+		const keep = (problem: string): ReviewItem => ({ problem, cleared: previous?.entry?.selected });
 		try {
 			let updatedAt = Date.now();
 			const plan = inspectScopedFinish(root, invocationRoot, record.slug, defaults, true, (phase, status, detail) => {
 				if (phase.startsWith("inspect-metadata-chunk:") && status === "completed" && detail && Date.now() - updatedAt >= 200) {
 					updatedAt = Date.now();
-					progress(`${label} · ${cleanupDiagnostic(detail)}`);
+					update(`${label} · ${cleanupDiagnostic(detail)}`);
 				}
 			});
 			if (!plan.metadata || plan.metadata.sessionId !== record.sessionId || plan.metadata.createdAt !== record.createdAt ||
 				plan.metadata.worktreePath !== record.worktreePath) return keep("Recorded session changed since marking; reopen the inventory.");
-			const assets = scopedFinishRows(root, plan, defaults);
-			if (!plan.ready) return keep(assets[0]?.[3] || "Worktree is not ready");
-			const entry = scopedTableEntry(root, plan, defaults, true);
-			entries.push(entry);
-			return assets.map((raw) => ({ entry, raw }));
+			const entry = previous?.entry ?? scopedTableEntry(root, plan, defaults, previous === undefined);
+			return { entry, cleared: previous?.entry ? refreshTableSelection(entry, plan, root, defaults) : false };
 		} catch (error) { return keep(error instanceof Error ? error.message : String(error)); }
+	};
+	let items = marked.map((record, index) => inspect(record, index, progress));
+	const assetRows = () => items.flatMap(({ entry, problem }, index) => {
+		if (entry?.scope.ready) return entry.rows.map((raw) => ({ entry, raw }));
+		return [{ entry: undefined, raw: [marked[index]!.slug, "Session", "Blocked", problem || entry?.rows[0]?.[3] || "Worktree is not ready"] }];
 	});
-	const selected = () => entries.filter((entry) => entry.selected);
+	const selected = () => items.flatMap(({ entry }) => entry?.selected ? [entry] : []);
 	return {
-		rows(confirming) { return rows.map(({ entry, raw }) => (entry ? tableAssetRow(entry, raw, confirming, true) : raw).map(cleanupDiagnostic)); },
+		rows(confirming) { return assetRows().map(({ entry, raw }) => (entry ? tableAssetRow(entry, raw, confirming, true) : raw).map(cleanupDiagnostic)); },
 		get finishCount() { return selected().length; },
-		toggle(index) { const row = rows[index]; if (row?.entry) toggleScopedTableAsset(row.entry, row.raw[0], row.raw[1]); },
+		toggle(index) { const row = assetRows()[index]; if (row?.entry) toggleScopedTableAsset(row.entry, row.raw[0], row.raw[1]); },
+		recheck(update) {
+			items = marked.map((record, index) => inspect(record, index, update, items[index]!));
+			return items.some(({ cleared }) => cleared);
+		},
 		apply: () => applyScopedSelection(root, invocationRoot, selected().map(({ scope: plan, discard, deleteUnmerged, keepBranches }) =>
 			({ plan, discard, deleteUnmerged, keepBranches })), defaults, options),
 	};
@@ -1146,24 +1175,7 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 				after.metadata.worktreePath !== before.metadata?.worktreePath) {
 				throw new CliError(`Session ${before.candidate.slug} changed during review. No local assets removed.`);
 			}
-			const oldIdentity = before.candidate.ignoredData?.worktreeIdentity;
-			const newIdentity = after.candidate.ignoredData?.worktreeIdentity;
-			const sameWorktree = oldIdentity && newIdentity && oldIdentity.device === newIdentity.device && oldIdentity.inode === newIdentity.inode;
-			const sameDiscard = entry.discard && before.dirtyEvidence === after.dirtyEvidence && before.target?.fingerprint === after.target?.fingerprint;
-			const staysSelected = entry.selected && after.ready && sameWorktree && (!after.dirtyEvidence || sameDiscard);
-			const sameBranch = (branch: typeof after.branches[number]) => before.branches.some((old) => old.name === branch.name && old.revision === branch.revision &&
-				old.baseRef === branch.baseRef && old.baseRevision === branch.baseRevision && old.reason === branch.reason);
-			const approvedBranches = new Set(after.unmerged.filter((branch) => staysSelected && entry.deleteUnmerged.has(branch.name) && sameBranch(branch)).map(({ name }) => name));
-			for (const branch of after.branches) if (!branch.reason && staysSelected && !sameBranch(branch)) {
-				entry.keepBranches.add(branch.name);
-				cleared = true;
-			}
-			cleared ||= (entry.selected && !staysSelected) || (entry.discard && !sameDiscard) || approvedBranches.size !== entry.deleteUnmerged.size;
-			entry.selected = Boolean(staysSelected);
-			entry.discard = Boolean(staysSelected && after.dirtyEvidence && sameDiscard);
-			entry.deleteUnmerged = approvedBranches;
-			entry.scope = after;
-			entry.rows = scopedFinishRows(root, after, defaults);
+			if (refreshTableSelection(entry, after, root, defaults)) cleared = true;
 		}
 		notice = cleared ? "Rechecked. Changed actions were deselected." : "Rechecked. Selection unchanged.";
 	};

@@ -328,6 +328,31 @@ describe("creator conversation trees", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("rechecks marked sessions without selecting a cleared blocker or retaining a stale discard", () => {
+		const fixture = setup();
+		try {
+			expect(fixture.createChild().status).toBe(0);
+			expect(runCli(fixture.checkout, ["ready", "create"]).status).toBe(0);
+			const child = fixture.metadata("child"), ready = fixture.metadata("ready");
+			writeFileSync(fixture.record("ready"), JSON.stringify({ ...ready, createdAt: "2001-01-01T00:00:00Z", lastWorkAt: "2001-01-01T00:00:00Z" }));
+			const dirty = join(child.worktreePath, "unfinished");
+			writeFileSync(dirty, "before review");
+			const bin = join(fixture.root, "test-bin"); mkdirSync(bin);
+			writeFileSync(join(bin, "lsof"), `#!/bin/sh\nprintf 'p1\\000fcwd\\000n%s\\000\\n' '${fixture.parent.worktree}'\n`, { mode: 0o755 });
+			const env = { PATH: `${bin}:${process.env.PATH}`, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", NO_COLOR: "1",
+				TEST_PTY_TIMEOUT: "12", TEST_PTY_PROMPTS: JSON.stringify(["F: Finish marked", "\nDiscard 1 local change and remove"]) };
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "list"], ["m*\rf\x1b[B ", "r\ry"], "marked-recheck", env, child.worktreePath);
+			if (result.status !== 0) throw new Error(result.output);
+			expect(result.output).toMatch(/parent\s+Session\s+Blocked/);
+			expect(result.output).toMatch(/\.worktrees\/parent\s+Worktree\s+Keep/);
+			expect(result.output).toContain("Changed actions were deselected");
+			expect(result.output).toContain("Finished · ready");
+			expect(readFileSync(dirty, "utf8")).toBe("changed during review");
+			expect(existsSync(fixture.parent.worktree)).toBe(true);
+			expect(existsSync(ready.worktreePath)).toBe(false);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("resumes the exact creator in its parent worktree rather than the newer conversation, and keeps child launch local", () => {
 		const fixture = setup();
 		try {
@@ -3473,7 +3498,10 @@ try:
                     record.setdefault('activeOperations', []).append({'id': 'late-operation', 'pid': os.getpid(), 'hostname': os.uname().nodename, 'startedAt': '2026-01-01T00:00:00Z'})
                     with open(sys.argv[5], 'w') as data:
                         json.dump(record, data)
-                elif mutation == 'clear-cwd-probe':
+                elif mutation in ('clear-cwd-probe', 'marked-recheck'):
+                    if mutation == 'marked-recheck':
+                        with open(os.path.join(worktree, 'unfinished'), 'w') as data:
+                            data.write('changed during review')
                     probe = os.path.join(os.environ['PATH'].split(os.pathsep)[0], 'lsof')
                     with open(probe, 'w') as data:
                         data.write('#!/bin/sh\\nprintf "p1\\\\000fcwd\\\\000n/\\\\000\\\\n"\\n')
