@@ -224,11 +224,16 @@ migration error, while inspection JSON payload shapes remain unchanged.
   be rechecked before confirmation; they do not prevent ready sessions from
   finishing. Changes to any selected scope, dirty content or approved branch tip
   before apply invalidate the plan. Unrelated sessions, unknown ancestry and
-  unverified branch claims never gain deletion authority.
+  unverified branch claims never gain automatic deletion authority. In keyboard
+  review, Space can explicitly select a displayed local branch with unproven
+  ownership. The row shows the short tip, merge state, and applicable blockers;
+  protected, shared, externally checked-out, symbolic, or unverifiable refs
+  cannot be selected. Approval binds the exact ref and tip without claiming
+  ownership. Finish all never selects these branches.
 - The plain command retires the worktree with or without a terminal when the
   default selection is ready. It deletes verified, exclusively owned and merged
-  local branches, preserves borrowed or unverified branches, and leaves remote
-  assets alone. Personal `branches: preserve` keeps local branches. A merge into
+  local branches, preserves borrowed or unverified branches by default, and
+  leaves remote assets alone. Personal `branches: preserve` keeps local branches. A merge into
   any local branch in `mergeBranches` counts (default: `master` and `main`);
   the review reports status without naming the merge target.
 - Finished records are archived by session identity, marked with a finish time,

@@ -306,6 +306,12 @@ and selects eligible removals and discards for review, without applying them.
 Blocked children stay untouched. For individual choices, press Space on a dirty
 worktree to opt into discarding its listed changes, then toggle any owned,
 unmerged branch you intend to delete. Both kinds of discard are off by default.
+On a displayed branch with unproven ownership, Space can explicitly include
+that exact branch without claiming ownership. The row shows its merge status and
+short tip as well as the ownership warning. Protected, shared, externally
+checked-out and symbolic refs stay unselectable. Finish all does not select
+unproven branches. This also applies in **Finish marked**.
+
 Press **R: Recheck** to refresh the parent and inspected children after resolving
 blockers. Newly eligible sessions stay unselected, and changed destructive
 choices need review again. Use `--verbose` for the line-based review. Without a terminal, children are never selected.

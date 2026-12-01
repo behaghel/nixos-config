@@ -8,11 +8,12 @@ import type { SessionMetadata } from "./types.ts";
 export interface TreeBranch extends BranchRef {
 	metadata: SessionMetadata;
 	reason?: string;
+	mergeStatus?: string;
 }
 
 // Branch deletion is a separate, terminal-only approval. The ordinary tree
 // receipt continues to authorize branch-preserving worktree cleanup only.
-export function inspectTreeBranches(root: string, targets: Target[], mergeBranches?: string[]): TreeBranch[] {
+export function inspectTreeBranches(root: string, targets: Target[], mergeBranches?: string[], manuallyReviewed = false): TreeBranch[] {
 	const worktrees = new Set(targets.map((target) => target.worktreePath));
 	const branches: TreeBranch[] = [];
 	const primaryBranch = git(root, ["branch", "--show-current"]);
@@ -29,21 +30,31 @@ export function inspectTreeBranches(root: string, targets: Target[], mergeBranch
 		for (const [name, revision] of Object.entries(target.branches)) {
 			let reason: string | undefined;
 			let base = available[0] ?? bases[0]!;
-			if (!owned.includes(name)) reason = "unclaimed or unresolved ownership";
+			if (!manuallyReviewed && !owned.includes(name)) reason = "unclaimed or unresolved ownership";
 			else if ([primaryBranch, metadata.defaultBranch, sessionBaseBranch(metadata), ...baseNames].includes(name)) reason = "protected base branch";
-			else if (branchCheckedOutElsewhere(root, name, worktrees)) reason = "checked out outside the selected tree";
-			else if (!available.length) reason = mergeBranches ? "merge status unavailable" : `local merge base unavailable: ${base.ref}`;
-			else {
-				let merged = false, unknown = false;
-				for (const candidate of available) {
-					const check = run("git", ["merge-base", "--is-ancestor", revision, candidate.tip.stdout], root);
-					if (check.status === 0) { base = candidate; merged = true; break; }
-					if (check.status !== 1) unknown = true;
-				}
-				if (!merged) reason = unknown ? (mergeBranches ? "merge status unavailable" : `merge status unavailable for ${base.ref}`)
-					: mergeBranches ? "unmerged" : `unmerged into ${base.ref}`;
+			if ((!reason || manuallyReviewed) && branchCheckedOutElsewhere(root, name, worktrees)) {
+				reason = [reason, "checked out outside the selected tree"].filter(Boolean).join(" · ");
 			}
-			branches.push({ name, revision, baseRef: base.ref, baseRevision: base.tip.stdout, metadata, ...(reason ? { reason } : {}) });
+			if (manuallyReviewed && run("git", ["symbolic-ref", "--quiet", `refs/heads/${name}`], root).status !== 1) {
+				reason = [reason, "symbolic or unreadable branch ref"].filter(Boolean).join(" · ");
+			}
+			let mergeProblem: string | undefined;
+			if (!reason || manuallyReviewed) {
+				if (!available.length) mergeProblem = mergeBranches ? "merge status unavailable" : `local merge base unavailable: ${base.ref}`;
+				else {
+					let merged = false, unknown = false;
+					for (const candidate of available) {
+						const check = run("git", ["merge-base", "--is-ancestor", revision, candidate.tip.stdout], root);
+						if (check.status === 0) { base = candidate; merged = true; break; }
+						if (check.status !== 1) unknown = true;
+					}
+					if (!merged) mergeProblem = unknown ? (mergeBranches ? "merge status unavailable" : `merge status unavailable for ${base.ref}`)
+						: mergeBranches ? "unmerged" : `unmerged into ${base.ref}`;
+				}
+			}
+			reason ??= mergeProblem;
+			branches.push({ name, revision, baseRef: base.ref, baseRevision: base.tip.stdout, metadata, ...(reason ? { reason } : {}),
+				...(manuallyReviewed ? { mergeStatus: mergeProblem ?? "merged" } : {}) });
 		}
 	}
 	return branches;
