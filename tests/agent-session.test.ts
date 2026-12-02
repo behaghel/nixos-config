@@ -3870,6 +3870,38 @@ describe("plain finish child selection", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("requires confirmation on text terminals and fails closed when the table is explicitly requested", () => {
+		const fixture = setup();
+		try {
+			const args = [fixture.ready.slug, "finish"];
+			const env = { ...fixture.environment, TERM: "dumb", TEST_PTY_ROWS: "24", TEST_PTY_COLUMNS: "100" };
+			const terminal = (flags: string[], answer: string) => runFixtureOnTerminal(fixture, ["node", cliScript, ...args, ...flags], answer, "", env);
+			const declined = terminal([], "n\n");
+			expect(declined.status).toBe(1);
+			expect(declined.output).toContain("Apply the listed cleanup? [y/N]");
+			expect(existsSync(fixture.ready.worktreePath)).toBe(true);
+			for (const result of [terminal(["--interactive"], ""), runCli(fixture.checkout, [...args, "--interactive"], fixture.environment)]) {
+				expect(result.status).toBe(1);
+				expect(typeof result.output === "string" ? result.output : result.stderr).toContain("Interactive finish requires a capable terminal");
+				expect(existsSync(fixture.ready.worktreePath)).toBe(true);
+			}
+			const redirected = runFixtureOnTerminal(fixture, ["bash", "-c", 'exec "$@" </dev/null', "_", "node", cliScript, ...args], [], "", env);
+			expect(redirected.status).toBe(1);
+			expect(redirected.output).toContain("partially redirected terminal streams");
+			expect(existsSync(fixture.ready.worktreePath)).toBe(true);
+			expect(runCli(fixture.checkout, [...args, "--interactive", "--yes"], fixture.environment).status).toBe(64);
+			const table = runFixtureOnTerminal(fixture, ["node", cliScript, ...args, "--interactive"], "q", "", {
+				...env, TERM: "xterm-256color", TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "10",
+			});
+			expect(table.status).toBe(0);
+			expect(table.output).toContain("\x1b[?1049h");
+			expect(existsSync(fixture.ready.worktreePath)).toBe(true);
+			const done = terminal([], "y\n");
+			expect(done.status).toBe(0);
+			expect(existsSync(fixture.ready.worktreePath)).toBe(false);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("opens a ready session in an interactive table and lets the operator keep its branch", () => {
 		const fixture = setup();
 		try {

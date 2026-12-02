@@ -290,8 +290,11 @@ standalone reconciliation and bulk cleanup contracts do not change.
 ## Finish one session
 
 Run `as <slug> finish` from another worktree to see the named session’s assets
-and their readiness. When no review is needed, a ready session finishes without
-a prompt, even in a pipe: it removes the worktree, deletes verified session-owned local branches
+and their readiness. A ready session can finish without a prompt only when
+none of its standard streams is a terminal. A terminal that cannot show the
+table asks for text confirmation instead; partially redirected terminal streams
+refuse. Use `as <slug> finish --interactive` to require the table: without it,
+nothing is removed. Finishing removes the worktree, deletes verified session-owned local branches
 that are merged into an eligible local branch, and archives the session record. No remote
 assets are modified. The archive is outside `as list` and does not reserve the
 slug. If a preserved branch occupies `agent/<slug>`, use

@@ -230,8 +230,11 @@ migration error, while inspection JSON payload shapes remain unchanged.
   protected, shared, externally checked-out, symbolic, or unverifiable refs
   cannot be selected. Approval binds the exact ref and tip without claiming
   ownership. Finish all never selects these branches.
-- The plain command retires the worktree with or without a terminal when the
-  default selection is ready. It deletes verified, exclusively owned and merged
+- The plain command can retire a ready selection automatically only when no
+  standard stream is a terminal. A terminal fallback requires explicit text
+  confirmation; partially redirected terminal streams do not apply. Named
+  `finish --interactive` requires the table or refuses without changes. Plain
+  finish deletes verified, exclusively owned and merged
   local branches, preserves borrowed or unverified branches by default, and
   leaves remote assets alone. Personal `branches: preserve` keeps local branches. A merge into
   any local branch in `mergeBranches` counts (default: `master` and `main`);
