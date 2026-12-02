@@ -199,7 +199,7 @@ export function captureProcesses(): ProcessSnapshot {
 
 // Shared by batch and single-session non-forced cleanup. Every unsettled
 // operation blocks: PID absence means interruption, not successful completion.
-export function inspectWorktreeActivity(metadata: SessionMetadata, snapshot = captureProcesses(), allowInterrupted = false) {
+export function inspectWorktreeActivity(metadata: Pick<SessionMetadata, "slug" | "worktreePath" | "activeOperations">, snapshot = captureProcesses(), allowInterrupted = false) {
 	const blockers: Candidate["blockers"] = [];
 	const operations = (metadata.activeOperations ?? []).map((operation) => {
 		const observation = inspectActiveOperation(operation);

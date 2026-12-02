@@ -7629,6 +7629,69 @@ child.on('close', (code) => { process.stdout.write(Buffer.concat(chunks)); proce
 });
 
 describe("explicit unrecorded-worktree retirement", () => {
+	it("reviews a missing record in plain finish and confirms only removal of the exact clean worktree", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			const { worktree } = startManagedSession(fixture);
+			const record = sessionMetadataPath(fixture.checkout, "git-hygiene");
+			rmSync(record);
+			const bin = join(fixture.root, "lsof-bin"); mkdirSync(bin);
+			const probe = join(bin, "lsof");
+			const safe = "#!/bin/sh\nprintf 'p1\\000fcwd\\000n/\\000\\n'\n";
+			writeFileSync(probe, safe, { mode: 0o755 });
+			const environment = { PATH: `${bin}:${process.env.PATH}`, TERM: "xterm-256color", TEST_PTY_ROWS: "28", TEST_PTY_COLUMNS: "120",
+				NO_COLOR: "1", TEST_PTY_TIMEOUT: "10", TEST_PTY_PROMPT: "Enter: Finish" };
+			const args = ["git-hygiene", "finish"];
+			const created = runCli(fixture.checkout, ["other", "create", "--json"], environment);
+			if (created.status !== 0) throw new Error(created.stderr);
+			const otherPath = sessionMetadataPath(fixture.checkout, "other");
+			const other = readFileSync(otherPath, "utf8");
+			const terminal = (keys: string | string[], mutation = "", extra = {}) => runFixtureOnTerminal(fixture, ["node", cliScript, ...args], keys, mutation,
+				{ ...environment, ...extra }, worktree);
+			const refs = git(fixture.checkout, "for-each-ref", "--format=%(refname) %(objectname)");
+			const originalHead = git(worktree, "rev-parse", "HEAD");
+			writeFileSync(otherPath, JSON.stringify({ ...JSON.parse(other), worktreePath: worktree }));
+			const ambiguous = runCli(fixture.checkout, args, environment);
+			expect(ambiguous.status).toBe(1);
+			expect(ambiguous.stdout).toContain("binding is ambiguous");
+			expect(existsSync(worktree)).toBe(true);
+			writeFileSync(otherPath, other);
+			const pipe = runCli(fixture.checkout, args, environment);
+			expect(pipe.status).toBe(1);
+			expect(pipe.stdout).toContain("Session record missing");
+			expect(pipe.stderr).toContain("terminal confirmation");
+			const quit = terminal("q");
+			expect(quit.status).toBe(0);
+			expect(quit.output).toContain("Git registration verified");
+			expect(existsSync(worktree)).toBe(true);
+			const changed = terminal(["\r", "y"], "head", { TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Y: Yes"]) });
+			expect(changed.status).toBe(1);
+			expect(changed.output).toContain("No local assets removed");
+			expect(existsSync(worktree)).toBe(true);
+			git(worktree, "reset", "--hard", originalHead);
+			const active = terminal(["\r", "y"], "cwd-probe", { TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Y: Yes"]) });
+			expect(active.status).toBe(1);
+			expect(active.output).toContain("Processes using worktree");
+			expect(existsSync(worktree)).toBe(true);
+			writeFileSync(probe, "#!/bin/sh\nexit 1\n");
+			expect(runCli(fixture.checkout, args, environment).status).toBe(1);
+			expect(existsSync(worktree)).toBe(true);
+			writeFileSync(probe, safe);
+			const local = join(worktree, "retain-me");
+			writeFileSync(local, "uncommitted work");
+			const dirty = runCli(fixture.checkout, args, environment);
+			expect(dirty.stdout).toContain("Uncommitted changes");
+			expect(readFileSync(local, "utf8")).toBe("uncommitted work");
+			rmSync(local);
+			const done = terminal("\ry");
+			if (done.status !== 0) throw new Error(done.output);
+			expect(done.output).toContain("All branches preserved");
+			expect(existsSync(worktree)).toBe(false);
+			expect(existsSync(record)).toBe(false);
+			expect(git(fixture.checkout, "for-each-ref", "--format=%(refname) %(objectname)")).toBe(refs);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("previews and removes a dirty renamed worktree offline while preserving every ref", () => {
 		const fixture = createRepositoryFixture("unrecorded session ");
 		try {
