@@ -249,6 +249,13 @@ migration error, while inspection JSON payload shapes remain unchanged.
   lists project-disposable ignored artifacts and removes them with the worktree
   without extra approval. Unapproved ignored data still blocks removal. Explicit
   receipt-based and other flagged cleanup paths retain their approval rules.
+- When a record is genuinely absent, plain named `finish` may review the exact
+  registered worktree at the configured slot. Removal requires explicit terminal
+  confirmation, a clean checkout with HEAD retained by its branch, safe ignored
+  data and complete process evidence. The review discloses unavailable managed
+  activity history. It never claims ownership or creates metadata. Ambiguous
+  bindings are preserved; the lifecycle lock protects revalidation before native
+  non-forced removal. All branches are kept.
 
 ## Invariants
 

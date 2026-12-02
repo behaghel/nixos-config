@@ -71,13 +71,19 @@ function assertNotInvokingWorktree(
 	}
 }
 
-function assertNoWorktreeActivity(metadata: SessionMetadata, allowInterrupted = false) {
+function assertNoWorktreeActivity(metadata: Pick<SessionMetadata, "slug" | "worktreePath" | "activeOperations">, allowInterrupted = false) {
 	const activity = inspectWorktreeActivity(metadata, undefined, allowInterrupted);
 	if (!activity.blockers.length) return activity.operations;
 	const problems = activity.blockers.map((blocker) => blocker.reason === "live-cwd"
 		? `Processes using worktree ${metadata.worktreePath}: ${activity.pids.join(", ")}. Leave or stop that work before cleanup.`
 		: blocker.problem ?? blocker.reason);
 	throw new CliError(`Non-forced cleanup blocked.\n${problems.join("\n")}\nNo local session assets were removed.`);
+}
+
+function assertLocalWorktreeAbsent(root: string, worktree: string): void {
+	try { lstatSync(worktree); throw new CliError("Worktree path still exists."); }
+	catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+	if (gitRaw(root, ["worktree", "list", "--porcelain", "-z"]).split("\0").includes(`worktree ${worktree}`)) throw new CliError("Worktree is still registered.");
 }
 
 function previewUnrecordedFinish(root: string, invocationRoot: string, slug: string): Record<string, unknown> {
@@ -357,9 +363,7 @@ function finishUnlocked(
 	cleanupGit(root, ["worktree", "remove", metadata.worktreePath], "Could not remove the local session worktree.", output, verbose, jsonRelease);
 	if (jsonRelease) {
 		try {
-			try { lstatSync(metadata.worktreePath); throw new CliError("Worktree path still exists."); }
-			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-			if (gitRaw(root, ["worktree", "list", "--porcelain", "-z"]).split("\0").includes(`worktree ${metadata.worktreePath}`)) throw new CliError("Worktree is still registered.");
+			assertLocalWorktreeAbsent(root, metadata.worktreePath);
 		} catch (error) { throw new CliError(`Worktree removal unconfirmed; session record retained. ${String(error)}`); }
 	}
 	output?.removedWorktree();
@@ -730,11 +734,14 @@ function previewSessionTree(root: string, invocationRoot: string, slug: string, 
 	};
 }
 
-function dirtyFinishEvidence(worktree: string, changes: NonNullable<NonNullable<Candidate["git"]>["changes"]>): string {
-	const gitDirectory = git(worktree, ["rev-parse", "--absolute-git-dir"]);
+function assertNoWorktreeGitOperation(gitDirectory: string): void {
 	if (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_START"].some((name) => existsSync(join(gitDirectory, name)))) {
-		throw new CliError("A Git operation is in progress; complete or abort it before discarding changes.");
+		throw new CliError("A Git operation is in progress; complete or abort it before finishing.");
 	}
+}
+
+function dirtyFinishEvidence(worktree: string, changes: NonNullable<NonNullable<Candidate["git"]>["changes"]>): string {
+	assertNoWorktreeGitOperation(git(worktree, ["rev-parse", "--absolute-git-dir"]));
 	const paths = [...new Set(changes.flatMap(({ path, originalPath }) => originalPath ? [path, originalPath] : [path]))].sort();
 	const files = paths.map((path) => {
 		const parts = path.split("/");
@@ -1322,7 +1329,95 @@ async function finishInTable(root: string, invocationRoot: string, plan: ScopedF
 	return 0;
 }
 
+function inspectUnrecordedRelease(root: string, invocationRoot: string, slug: string) {
+	assertPrimaryCheckout(root);
+	ensureClean(root, true);
+	const target = unrecordedWorktree(root, slug);
+	assertNotInvokingWorktree(target, invocationRoot);
+	const context = snapshotExactResources(root);
+	if (context.problem) throw new CliError(`Cannot verify the session binding catalogue: ${context.problem}`);
+	if (context.recordsBySlug.has(slug) || context.bindingsByPath.has(target.worktreePath) || !context.registrations?.has(target.worktreePath)) {
+		throw new CliError("The worktree binding is ambiguous or changed; nothing can be removed.");
+	}
+	const { worktreePath, currentBranch, gitDirectory } = target;
+	const checkout = lstatSync(worktreePath, { bigint: true });
+	const native = lstatSync(gitDirectory, { bigint: true });
+	const uid = process.getuid?.();
+	if (uid === undefined || checkout.uid !== BigInt(uid) || native.uid !== BigInt(uid) || !native.isDirectory()) {
+		throw new CliError("Cannot verify same-user ownership of the worktree and Git registration.");
+	}
+	if (!currentBranch || git(root, ["rev-parse", "--verify", `refs/heads/${currentBranch}`]) !== target.head) {
+		throw new CliError("HEAD is not retained by the checked-out local branch; nothing can be removed.");
+	}
+	assertNoWorktreeGitOperation(gitDirectory);
+	if (gitRaw(worktreePath, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"])) {
+		throw new CliError("Uncommitted changes; unrecorded worktrees cannot discard local work here.");
+	}
+	if (gitRaw(worktreePath, ["ls-files", "--stage", "-z"]).split("\0").some((entry) => entry.startsWith("160000 "))) {
+		throw new CliError("Submodule worktrees require separate review.");
+	}
+	const config = context.config;
+	const ignored = inspectIgnoredData(root, worktreePath, config.local_links, config.disposable_paths, undefined, config.generated_links);
+	if (!ignored.safe) throw new CliError(ignoredDataProblem(ignored));
+	assertNoWorktreeActivity(target);
+	return { target, artifacts: ignored.approvedArtifacts, fingerprint: digest(JSON.stringify([
+		rootKey(root), target, native.dev.toString(), native.ino.toString(), ignored,
+	])) };
+}
+
+async function finishUnrecordedWithReview(root: string, invocationRoot: string, slug: string, options: PresentationOptions): Promise<number> {
+	let plan: ReturnType<typeof inspectUnrecordedRelease>;
+	const heading = `Finish · ${slug} · unrecorded worktree`;
+	try { plan = inspectUnrecordedRelease(root, invocationRoot, slug); }
+	catch (error) {
+		process.stdout.write(`${heading}\n\n` + renderScopedRows([[slug, "Worktree", "Blocked", error instanceof Error ? error.message : String(error)]], options));
+		throw new CliError("Unrecorded worktree could not be verified. No local assets removed.");
+	}
+	const { target } = plan;
+	const rows = [
+		[relative(root, target.worktreePath), "Worktree", "Review", `Remove · Git registration verified · HEAD ${target.head.slice(0, 12)}`],
+		[slug, "Session record", "Keep", "Session record missing; managed activity history unavailable"],
+		[target.currentBranch!, "Local branch", "Keep", "All branches preserved"],
+		...plan.artifacts.map((path) => [path, "Local artifact", "Review", "Remove · project policy"]),
+	];
+	if (!options.verbose && interactiveTableAvailable()) {
+		let confirming = false, apply = false;
+		const table = new InteractiveTable((index) => ({
+			title: heading, headers: scopedAssetHeaders, rows,
+			footer: confirming ? "Remove worktree and keep all branches? Y: Yes  Esc: Back  Q: Quit" : "Enter: Finish  Q: Quit",
+			detail: rows[index]?.[3],
+		}), options.color);
+		try {
+			table.open();
+			await table.choose((key) => {
+				if (key === "q") return true;
+				if (key === "escape") confirming = false;
+				if (key === "return" || key === "enter") confirming = true;
+				if (key === "y" && confirming) { apply = true; return true; }
+				return false;
+			});
+		} finally { table.close(); }
+		if (!apply) return 0;
+	} else {
+		process.stdout.write(`${heading}\n\n` + renderScopedRows(rows, options));
+		if (!process.stdin.isTTY || !process.stdout.isTTY) throw new CliError("Unrecorded worktree removal requires terminal confirmation.");
+		if (!confirm("Remove this worktree and keep all branches? [y/N]")) return 0;
+	}
+	return withOperationLock(root, "finish", () => {
+		try {
+			const current = inspectUnrecordedRelease(root, invocationRoot, slug);
+			if (current.fingerprint !== plan.fingerprint) throw new CliError("Reviewed worktree changed; review it again.");
+		} catch (error) { throw new CliError(`${error instanceof Error ? error.message : String(error)} No local assets removed.`); }
+		cleanupGit(root, ["worktree", "remove", target.worktreePath], "Could not remove the unrecorded worktree; inspect its current state.");
+		try { assertLocalWorktreeAbsent(root, target.worktreePath); }
+		catch (error) { throw new CliError(`Worktree removal unconfirmed. ${String(error)}`); }
+		process.stdout.write(`Finished · ${slug}. All branches preserved. No session record created.\n`);
+		return 0;
+	});
+}
+
 export async function finishScopedSession(root: string, invocationRoot: string, slug: string, options: PresentationOptions): Promise<number> {
+	if (!sessionRecordExists(root, slug)) return await finishUnrecordedWithReview(root, invocationRoot, slug, options);
 	const defaults = scopedFinishDefaults();
 	const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 	for (;;) {

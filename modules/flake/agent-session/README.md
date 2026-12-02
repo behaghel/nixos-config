@@ -1332,8 +1332,16 @@ action completions to existing-session commands.
 
 ## Retiring an unrecorded worktree
 
-If a registered worktree has lost its session record, explicit forced cleanup can
-retire it without inventing ownership metadata:
+If a registered worktree has lost its session record, plain `as <slug> finish`
+can review and remove it without creating a record. It requires a terminal and
+explicit confirmation, even when ready. The review verifies the exact Git
+registration, keeps all branches, and reports that managed activity history is
+unavailable. A clean worktree, a local branch retaining HEAD, complete process
+evidence, and project-approved ignored data are required. An ambiguous binding
+or another session’s claim blocks this path. No receipt or bulk mode is added.
+
+Explicit forced cleanup is a separate route when you intend to discard local
+work:
 
 ```sh
 as my-task finish --force --dry-run
