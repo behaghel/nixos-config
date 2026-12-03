@@ -276,6 +276,7 @@ export function parseStartArguments(input: string[]): PresentationOptions & {
 export function parseFinishArguments(input: string[]): PresentationOptions & {
 	slug?: string;
 	scopedReview: boolean;
+	requireInteractive: boolean;
 	yes: boolean;
 	force: boolean;
 	keepBranch: boolean;
@@ -290,6 +291,7 @@ export function parseFinishArguments(input: string[]): PresentationOptions & {
 	let slug: string | undefined;
 	const { args, color, verbose } = presentationArguments(input);
 	let expected: string | undefined;
+	let requireInteractive = false;
 	let yes = false;
 	let force = false;
 	let explicitKeep = false;
@@ -307,6 +309,7 @@ export function parseFinishArguments(input: string[]): PresentationOptions & {
 				throw argumentError("finish --expected requires one preview receipt.");
 			expected = value;
 		} else if (argument === "--yes") yes = true;
+		else if (argument === "--interactive") requireInteractive = true;
 		else if (argument === "--force") force = true;
 		else if (argument === "--keep-branch") explicitKeep = true;
 		else if (argument === "--delete-branches") explicitDelete = true;
@@ -318,6 +321,7 @@ export function parseFinishArguments(input: string[]): PresentationOptions & {
 		else if (!argument.startsWith("-") && !slug) slug = argument;
 		else if (argument.startsWith("-")) {
 			throw unknownOption("finish", argument, [
+				"--interactive",
 				"--yes",
 				"--force",
 				"--keep-branch",
@@ -342,7 +346,10 @@ export function parseFinishArguments(input: string[]): PresentationOptions & {
 			"Choose a finish selector: <task-slug> [--all], --all, or --gone.",
 		);
 	}
-	const scopedReview = Boolean(slug && args.length === 1);
+	if (requireInteractive && (!slug || args.length !== 2 || verbose)) {
+		throw argumentError("finish --interactive requires one slug and no cleanup mode or --verbose options.");
+	}
+	const scopedReview = Boolean(slug && (requireInteractive || args.length === 1));
 	const automated = yes || expected !== undefined;
 	const usePersonal = !scopedReview && !automated && Boolean(slug) && (dryRun || Boolean(process.stdin.isTTY));
 	const keepBranch = explicitKeep || (!explicitDelete && (!usePersonal || personalBranches() === "preserve"));
@@ -360,7 +367,7 @@ export function parseFinishArguments(input: string[]): PresentationOptions & {
 		throw argumentError(
 			"finish --expected requires one slug, --keep-branch and non-forced cleanup.",
 		);
-	return { slug, scopedReview, yes, force, keepBranch, deleteBranches: explicitDelete && !explicitKeep, all, branches, gone, dryRun, json, expected, color, verbose };
+	return { slug, scopedReview, requireInteractive, yes, force, keepBranch, deleteBranches: explicitDelete && !explicitKeep, all, branches, gone, dryRun, json, expected, color, verbose };
 }
 
 export function parseBatchArguments(args: string[]): BatchFinishOptions {
@@ -495,6 +502,7 @@ function usage(): string {
 		"  agent-session <task-slug> activity reconcile [--dry-run [--json]] [--color=auto|always|never] [--verbose] (review and acknowledge interrupted operations, never mark completion)",
 		"  agent-session <task-slug> repair [--color=auto|always|never] [--verbose]",
 		"  agent-session <task-slug> finish [--keep-branch|--delete-branches] [--expected <receipt>] [--force] [--yes] [--dry-run [--json]] [--color=auto|always|never] [--verbose]",
+		"  agent-session <task-slug> finish --interactive [--color=auto|always|never] (require the interactive table; otherwise no removal)",
 		"  agent-session <task-slug> finish --keep-branch --expected <receipt> --yes --json (exact release with interruption evidence)",
 		"  agent-session <task-slug> finish --branches [--keep-branch|--delete-branches] [--color=auto|always|never] [--verbose] (review branches used in this worktree and reuse the asset plan; no descendants)",
 		"  agent-session <task-slug> finish --branches --dry-run [--keep-branch|--delete-branches] [--json] [--color=auto|always|never] [--verbose] (read-only reviewed-asset proposal table)",

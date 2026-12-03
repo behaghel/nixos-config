@@ -1365,7 +1365,7 @@ function inspectUnrecordedRelease(root: string, invocationRoot: string, slug: st
 	])) };
 }
 
-async function finishUnrecordedWithReview(root: string, invocationRoot: string, slug: string, options: PresentationOptions): Promise<number> {
+async function finishUnrecordedWithReview(root: string, invocationRoot: string, slug: string, options: PresentationOptions, showTable: boolean): Promise<number> {
 	let plan: ReturnType<typeof inspectUnrecordedRelease>;
 	const heading = `Finish · ${slug} · unrecorded worktree`;
 	try { plan = inspectUnrecordedRelease(root, invocationRoot, slug); }
@@ -1380,7 +1380,7 @@ async function finishUnrecordedWithReview(root: string, invocationRoot: string, 
 		[target.currentBranch!, "Local branch", "Keep", "All branches preserved"],
 		...plan.artifacts.map((path) => [path, "Local artifact", "Review", "Remove · project policy"]),
 	];
-	if (!options.verbose && interactiveTableAvailable()) {
+	if (showTable) {
 		let confirming = false, apply = false;
 		const table = new InteractiveTable((index) => ({
 			title: heading, headers: scopedAssetHeaders, rows,
@@ -1400,7 +1400,7 @@ async function finishUnrecordedWithReview(root: string, invocationRoot: string, 
 		if (!apply) return 0;
 	} else {
 		process.stdout.write(`${heading}\n\n` + renderScopedRows(rows, options));
-		if (!process.stdin.isTTY || !process.stdout.isTTY) throw new CliError("Unrecorded worktree removal requires terminal confirmation.");
+		if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY) throw new CliError("Unrecorded worktree removal requires terminal confirmation.");
 		if (!confirm("Remove this worktree and keep all branches? [y/N]")) return 0;
 	}
 	return withOperationLock(root, "finish", () => {
@@ -1416,15 +1416,18 @@ async function finishUnrecordedWithReview(root: string, invocationRoot: string, 
 	});
 }
 
-export async function finishScopedSession(root: string, invocationRoot: string, slug: string, options: PresentationOptions): Promise<number> {
-	if (!sessionRecordExists(root, slug)) return await finishUnrecordedWithReview(root, invocationRoot, slug, options);
+export async function finishScopedSession(root: string, invocationRoot: string, slug: string, options: PresentationOptions & { requireInteractive?: boolean }): Promise<number> {
+	const terminals = [process.stdin.isTTY, process.stdout.isTTY, process.stderr.isTTY];
+	const interactive = terminals.every(Boolean);
+	const showTable = interactive && !options.verbose && interactiveTableAvailable();
+	if (options.requireInteractive && !showTable) throw new CliError("Interactive finish requires a capable terminal. No local assets removed.");
+	if (!interactive && terminals.some(Boolean)) throw new CliError("Finish cannot confirm with partially redirected terminal streams. No local assets removed.");
+	if (!sessionRecordExists(root, slug)) return await finishUnrecordedWithReview(root, invocationRoot, slug, options, showTable);
 	const defaults = scopedFinishDefaults();
-	const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 	for (;;) {
 		const plan = inspectScopedFinish(root, invocationRoot, slug, defaults, interactive);
-		if (interactive && plan.metadata && !options.verbose && interactiveTableAvailable()) {
-			return await finishInTable(root, invocationRoot, plan, defaults, options);
-		}
+		if (showTable && plan.metadata) return await finishInTable(root, invocationRoot, plan, defaults, options);
+		if (options.requireInteractive) throw new CliError(`Cannot open the finish table for ${slug}. No local assets removed.`);
 		const canReviewCascade = plan.children.length > 0 || (plan.ready && Boolean(plan.dirtyEvidence || plan.unmerged.length));
 		const terminal = interactive && canReviewCascade && !options.verbose ? observableTerminal() : undefined;
 		const height = showScopedFinish(root, plan, defaults, options, interactive);
@@ -1452,9 +1455,11 @@ export async function finishScopedSession(root: string, invocationRoot: string, 
 		const reviewChildren = interactive && plan.children.length > 0;
 		const children = reviewChildren ? reviewFinishChildren(root, invocationRoot, plan, defaults, options) : [];
 		const selected = [...children, own];
-		if (unreviewed || reviewChildren) {
-			const keep = plan.children.filter((child) => !children.some(({ plan }) => plan.metadata?.sessionId === child.sessionId));
-			showScopedSelection(selected, keep.map(({ slug }) => slug), options);
+		if (interactive) {
+			if (unreviewed || reviewChildren) {
+				const keep = plan.children.filter((child) => !children.some(({ plan }) => plan.metadata?.sessionId === child.sessionId));
+				showScopedSelection(selected, keep.map(({ slug }) => slug), options);
+			}
 			if (!confirm("Apply the listed cleanup? [y/N]")) throw new CliError("Finish cancelled. No local assets removed.");
 		}
 		return applyScopedSelection(root, invocationRoot, selected, defaults, options);
