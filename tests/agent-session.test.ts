@@ -357,15 +357,39 @@ describe("creator conversation trees", () => {
 		const fixture = setup();
 		try {
 			expect(fixture.createChild().status).toBe(0);
+			git(fixture.parent.worktree, "switch", "-c", "feat/current-task");
+			const local = join(fixture.parent.worktree, "unfinished");
+			writeFileSync(local, "keep this work");
 			writeFileSync(join(fixture.root, "newer.jsonl"), `${JSON.stringify({ ...fixture.header, id: "newer-conversation" })}\n`);
 			const resumed = runCli(fixture.checkout, ["child", "resume"]);
-			expect(resumed.status).toBe(0);
+			if (resumed.status !== 0) throw new Error(resumed.stderr);
+			expect(resumed.stderr).toContain("feat/current-task");
+			expect(resumed.stderr).toContain("not recorded as session-owned");
+			expect(git(fixture.parent.worktree, "branch", "--show-current")).toBe("feat/current-task");
+			expect(readFileSync(local, "utf8")).toBe("keep this work");
 			expect(readFileSync(fixture.parent.agentLog, "utf8").trim().split("\n").at(-1)).toBe(fixture.parent.worktree);
 			expect(readFileSync(`${fixture.parent.agentLog}.args`, "utf8").trim().split("\n").at(-1)).toBe(`--session ${realpathSync(fixture.origin)}`);
+			const own = runCli(fixture.checkout, ["parent", "resume"]);
+			if (own.status !== 0) throw new Error(own.stderr);
+			expect(readFileSync(`${fixture.parent.agentLog}.args`, "utf8").trim().split("\n").at(-1)).toBe("--continue");
 			expect(runCli(fixture.checkout, ["child", "launch"]).status).toBe(0);
 			expect(readFileSync(fixture.parent.agentLog, "utf8").trim().split("\n").at(-1)).toBe(fixture.metadata("child").worktreePath);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
+
+	it("refuses resume on an unowned branch when another record claims the same worktree", () => {
+		const fixture = setup();
+		try {
+			expect(fixture.createChild().status).toBe(0);
+			git(fixture.parent.worktree, "switch", "-c", "feat/current-task");
+			writeFileSync(fixture.record("child"), JSON.stringify({ ...fixture.metadata("child"), worktreePath: fixture.parent.worktree }));
+			const before = readFileSync(fixture.parent.agentLog, "utf8");
+			const result = runCli(fixture.checkout, ["parent", "resume"]);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("Cannot verify a unique managed worktree binding");
+			expect(readFileSync(fixture.parent.agentLog, "utf8")).toBe(before);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
 
 	it("captures creator context for start without changing resource ancestry", () => {
 		const fixture = setup();
@@ -3899,6 +3923,28 @@ describe("plain finish child selection", () => {
 			const done = terminal([], "y\n");
 			expect(done.status).toBe(0);
 			expect(existsSync(fixture.ready.worktreePath)).toBe(false);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("packaged plain finish reviews a verified worktree on an unowned branch and keeps that branch by default", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			const args = ["current-task", "finish", "--interactive"];
+			const created = spawnSync("agent-session", ["current-task", "create", "--json"], { cwd: fixture.checkout, encoding: "utf8" });
+			if (created.status !== 0) throw new Error(created.stderr);
+			const { session } = JSON.parse(created.stdout);
+			const branch = "feat/current-task";
+			git(session.worktreePath, "switch", "-c", branch);
+			const environment = { XDG_CONFIG_HOME: join(fixture.root, "preferences"), TERM: "xterm-256color", TEST_PTY_ROWS: "28",
+				TEST_PTY_COLUMNS: "120", NO_COLOR: "1", TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "12" };
+			const quit = runFixtureOnTerminal(fixture, ["agent-session", ...args], "q", "", environment);
+			if (quit.status !== 0) throw new Error(quit.output);
+			expect(quit.output).toMatch(/feat\/current-task\s+Local branch\s+Keep/);
+			expect(git(session.worktreePath, "branch", "--show-current")).toBe(branch);
+			const done = runFixtureOnTerminal(fixture, ["agent-session", ...args], "\ry", "", environment);
+			if (done.status !== 0) throw new Error(done.output);
+			expect(existsSync(session.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", branch)).toBe(branch);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 

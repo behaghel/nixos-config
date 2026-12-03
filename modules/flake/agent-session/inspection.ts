@@ -135,6 +135,7 @@ export function sessionBaseBranch(metadata: SessionMetadata, defaultBranch = met
 export function inspectSession(
 	metadata: SessionMetadata,
 	defaultBranch = metadata.defaultBranch,
+	allowUnownedAttachedBranch = false,
 ): SessionStatus {
 	if (!existsSync(metadata.worktreePath)) {
 		return {
@@ -167,7 +168,7 @@ export function inspectSession(
 		actualRoot.status !== 0 ||
 		realpathSync(actualRoot.stdout) !== metadata.worktreePath ||
 		actualBranch.status !== 0 ||
-		!allowedBranches.includes(actualBranch.stdout)
+		(!allowedBranches.includes(actualBranch.stdout) && !(allowUnownedAttachedBranch && actualBranch.stdout))
 	) {
 		const currentBranch = actualBranch.stdout || null;
 		return {

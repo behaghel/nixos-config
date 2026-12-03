@@ -762,7 +762,10 @@ worktree, using Pi's `--session` argument rather than the child's `--continue`.
 A newer conversation in the parent does not replace the recorded creator.
 Missing/replaced conversations, unavailable parent worktrees, and changed parent
 identity are errors; no substitute conversation is launched. `as child launch`
-still launches inside the child.
+still launches inside the child. If the resume target has an attached branch
+whose session ownership is unproven, `resume` warns and uses the branch already
+checked out. It neither switches branches nor claims ownership. Ambiguous or
+invalid worktree bindings still refuse to launch.
 
 Without creator information, listing treats a binding as a root and `resume`
 keeps its own-worktree `--continue` behavior. This covers legacy records and shell
