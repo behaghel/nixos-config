@@ -159,7 +159,10 @@ with a different resource that happens to have the same slug. Display detachment
 never erases creator information or enables the root-resume fallback.
 
 The existing `launch` action continues to use the selected child's worktree.
-A root's `resume` continues to use its own worktree. These commands do not become
+A root's `resume` continues to use its own worktree. `resume` verifies the
+unique native worktree binding independently of branch ownership. If an attached
+local branch lacks session ownership evidence, it warns and resumes on that
+branch without switching it or assigning ownership. These commands do not become
 implicit worktree creation, repair, conversation migration, or session cleanup.
 
 ## Acceptance Criteria

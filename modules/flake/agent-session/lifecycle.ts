@@ -42,6 +42,7 @@ import {
 	inspectSession,
 	statusCannotOperate,
 	sessionBaseBranch,
+	snapshotExactResources,
 } from "./inspection.ts";
 import {
 	CliError,
@@ -112,8 +113,9 @@ function launchAgent(
 	additionalArguments: string[] = [],
 	options: PresentationOptions = {},
 	warnings: string[] = [],
+	branch = metadata.branch,
 ): number {
-	process.stderr.write(`${styleText(displayText(cleanupDiagnostic(`Launching · ${metadata.slug} · ${metadata.branch} · ${metadata.worktreePath}`)), 36, options.color, process.stderr.isTTY)}\n`);
+	process.stderr.write(`${styleText(displayText(cleanupDiagnostic(`Launching · ${metadata.slug} · ${branch} · ${metadata.worktreePath}`)), 36, options.color, process.stderr.isTTY)}\n`);
 	for (const warning of warnings) process.stderr.write(`${cleanupDiagnostic(warning)}\n`);
 	const agentStatus = withSessionActivity(root, metadata.slug, () => executeConfigured(
 		[...config.agent_command, ...additionalArguments],
@@ -130,7 +132,8 @@ function launchAgent(
 function prepareLaunch(
 	root: string,
 	slug: string,
-): { config: AgentSessionConfig; metadata: SessionMetadata; warnings: string[] } {
+	resumeCurrentBranch = false,
+): { config: AgentSessionConfig; metadata: SessionMetadata; warnings: string[]; branch: string } {
 	validateSlug(slug);
 	assertPrimaryCheckout(root);
 	const config = loadConfig(root);
@@ -138,16 +141,27 @@ function prepareLaunch(
 	const metadata = readMetadata(root, slug);
 	assertConfiguredWorktreePath(root, config, metadata);
 	const defaultBranch = refreshMetadataRemote(root, metadata);
-	const status = inspectSession(metadata, defaultBranch);
+	if (resumeCurrentBranch) {
+		const path = sessionDirectory(root, slug);
+		const context = snapshotExactResources(root);
+		const bindings = context.bindingsByPath.get(path) ?? [];
+		if (context.problem || bindings.length !== 1 || JSON.stringify(bindings[0]) !== JSON.stringify(metadata)) {
+			throw new CliError(`Cannot verify a unique managed worktree binding for ${slug}; no conversation was launched.`);
+		}
+	}
+	const status = inspectSession(metadata, defaultBranch, resumeCurrentBranch);
 	if (statusCannotOperate(status)) {
 		throw new CliError(
 			status.problem ?? `Managed session ${slug} is unusable.`,
 		);
 	}
 	const warnings = [];
+	if (resumeCurrentBranch && status.currentBranch && !status.ownedBranches.includes(status.currentBranch)) {
+		warnings.push(`Warning: current branch ${status.currentBranch} is not recorded as session-owned; resuming without switching branches.`);
+	}
 	if (!status.clean) warnings.push(`Warning: session ${slug} is dirty; work is preserved.`);
 	if (!status.fresh) warnings.push(`Warning: session ${slug} has not integrated the latest ${metadata.remote}/${sessionBaseBranch(metadata, defaultBranch)}.`);
-	return { config, metadata, warnings };
+	return { config, metadata, warnings, branch: status.currentBranch ?? metadata.branch };
 }
 
 export function launch(
@@ -165,7 +179,7 @@ export function launch(
 export function resume(root: string, slug: string, options: PresentationOptions = {}): number {
 	const prepared = withPreparation("resume", slug, false, options, (report) => runPhase(report, "inspect-resume", () => withOperationLock(root, "resume", () => {
 		const creator = readMetadata(root, slug).creatorConversation;
-		if (!creator) return { ...prepareLaunch(root, slug), args: ["--continue"] };
+		if (!creator) return { ...prepareLaunch(root, slug, true), args: ["--continue"] };
 		const parents = readMetadataInventory(root).filter((record) => record.sessionId === creator.parentSessionId);
 		if (parents.length !== 1) throw new CliError("Creator worktree is missing or ambiguous; no substitute conversation was launched.");
 		const parent = parents[0];
@@ -174,7 +188,7 @@ export function resume(root: string, slug: string, options: PresentationOptions 
 		if (!creatorConversationMatches(creator, parent.worktreePath)) {
 			throw new CliError("Creator conversation is unavailable or no longer matches its recorded identity/worktree; no substitute conversation was launched.");
 		}
-		const target = prepareLaunch(root, parent.slug);
+		const target = prepareLaunch(root, parent.slug, true);
 		if (target.metadata.sessionId !== creator.parentSessionId || target.metadata.worktreePath !== parent.worktreePath) {
 			throw new CliError("Creator worktree identity changed; no substitute conversation was launched.");
 		}
@@ -185,7 +199,7 @@ export function resume(root: string, slug: string, options: PresentationOptions 
 		}
 		return { ...target, args: ["--session", creator.sessionFile] };
 	})));
-	return launchAgent(root, prepared.config, prepared.metadata, prepared.args, options, prepared.warnings);
+	return launchAgent(root, prepared.config, prepared.metadata, prepared.args, options, prepared.warnings, prepared.branch);
 }
 
 export async function runInSession(root: string, slug: string, command: string[]): Promise<number> {
