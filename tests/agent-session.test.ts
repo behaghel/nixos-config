@@ -3948,6 +3948,35 @@ describe("plain finish child selection", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("deletes an untouched owned branch only after plain finish is confirmed", () => {
+		const fixture = setup();
+		try {
+			const session = fixture.ready;
+			const record = sessionMetadataPath(fixture.checkout, session.slug);
+			const archive = join(dirname(record), "..", "archive", `${session.sessionId}.json`);
+			const original = readFileSync(record, "utf8");
+			const tip = git(fixture.checkout, "rev-parse", session.branch);
+			expect(tip).toBe(git(fixture.checkout, "rev-parse", session.defaultBranch));
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "24", TEST_PTY_COLUMNS: "120",
+				TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "10", NO_COLOR: "1" };
+			const run = (keys: string) => runFixtureOnTerminal(fixture, ["node", cliScript, session.slug, "finish"], keys, "", env);
+			const cancelled = run("\rq");
+			expect(cancelled.status).toBe(0);
+			expect(cancelled.output).toContain("Finish selected assets?");
+			expect(readFileSync(record, "utf8")).toBe(original);
+			expect(existsSync(archive)).toBe(false);
+			expect(existsSync(session.worktreePath)).toBe(true);
+			expect(git(fixture.checkout, "rev-parse", session.branch)).toBe(tip);
+			const done = run("\ry");
+			if (done.status !== 0) throw new Error(done.output);
+			expect(done.output).toContain(`Finished · ${session.slug}. Archived session record.`);
+			expect(existsSync(record)).toBe(false);
+			expect(JSON.parse(readFileSync(archive, "utf8"))).toMatchObject({ slug: session.slug, sessionId: session.sessionId });
+			expect(existsSync(session.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", session.branch)).toBe("");
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("opens a ready session in an interactive table and lets the operator keep its branch", () => {
 		const fixture = setup();
 		try {
