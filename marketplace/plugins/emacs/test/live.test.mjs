@@ -8,6 +8,9 @@ import { createEmacsBridge } from "../pi/client.ts";
 
 let root, server, bridge, lastWire;
 const lisp = (value) => JSON.stringify(value);
+// Emacs can start cold alongside many other Nix builds. This budget is for
+// starting the fixture once, not for individual client requests.
+const startupTimeoutMs = 90_000;
 
 before(async () => {
   root = await mkdtemp(join(tmpdir(), "pe-"));
@@ -22,18 +25,27 @@ before(async () => {
     (write-region "ready" nil ${lisp(join(root, "ready"))} nil 'silent)
     (while t (accept-process-output nil 0.05)))`], { env, stdio: ["ignore", "pipe", "pipe"] });
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const finish = (error) => {
+      clearTimeout(timer);
       clearInterval(poll);
-      reject(new Error(`Fixture server startup timed out: ${diagnostic}`));
-    }, 30000);
+      server.off("error", finish);
+      server.off("close", closed);
+      if (error) reject(error);
+      else resolve();
+    };
+    const stderr = () => diagnostic.trim() || "no Emacs startup output";
+    const closed = (code, signal) => {
+      finish(new Error(`Fixture server exited before readiness (${signal ?? `exit ${code}`}): ${stderr()}`));
+    };
+    const timer = setTimeout(() => {
+      finish(new Error(`Fixture server startup timed out after ${startupTimeoutMs} ms: ${stderr()}`));
+    }, startupTimeoutMs);
     const poll = setInterval(() => {
-      access(join(root, "ready")).then(() => {
-        clearTimeout(timer); clearInterval(poll); resolve();
-      }, () => {});
+      access(join(root, "ready")).then(() => finish(), () => {});
     }, 25);
     server.stderr.on("data", (chunk) => { diagnostic = (diagnostic + chunk).slice(-2048); });
-    server.on("error", (error) => { clearTimeout(timer); clearInterval(poll); reject(error); });
-    server.on("exit", (code) => { clearTimeout(timer); clearInterval(poll); reject(new Error(`Fixture server exited ${code}: ${diagnostic}`)); });
+    server.once("error", finish);
+    server.once("close", closed);
   });
   bridge = createEmacsBridge((command, args, options) => new Promise((resolve) => {
     execFile(command, args, { env, timeout: options.timeout, maxBuffer: options.maxBuffer,
@@ -47,7 +59,7 @@ before(async () => {
 });
 
 after(async () => {
-  if (server && server.exitCode === null) {
+  if (server?.pid && server.exitCode === null && server.signalCode === null) {
     await new Promise((resolve) => {
       const timer = setTimeout(() => { server.kill("SIGKILL"); resolve(); }, 2000);
       server.once("exit", () => { clearTimeout(timer); resolve(); });
