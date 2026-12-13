@@ -1397,9 +1397,11 @@ describe("receipt-bound recursive finish", () => {
 			let stdout = "", stderr = ""; child.stdout.on("data", (data) => stdout += data); child.stderr.on("data", (data) => stderr += data);
 			const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
 			try {
+				const label = "Checking approved recursive cleanup";
 				const deadline = Date.now() + 15000;
-				while (!existsSync(marker) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-				expect(existsSync(marker)).toBe(true); expect(stderr).toContain("Checking approved recursive cleanup"); expect(stdout).toBe("");
+				// Git's marker and Node's stderr arrive independently. Keep Git blocked until both are observed.
+				while ((!existsSync(marker) || !stderr.includes(label)) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+				expect(existsSync(marker)).toBe(true); expect(stderr).toContain(label); expect(stdout).toBe("");
 			} finally { writeFileSync(release, "continue\n"); expect(await closed).toBe(0); }
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
