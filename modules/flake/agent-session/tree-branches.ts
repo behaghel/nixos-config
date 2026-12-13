@@ -2,7 +2,7 @@ import { git, branchCheckedOutElsewhere, assertBranchRefsUnchanged, deleteBranch
 import { readMetadata, readMetadataInventory } from "./sessions.ts";
 import { sessionBaseBranch, sessionBranchSets } from "./inspection.ts";
 import { CliError, run } from "./runtime.ts";
-import type { Target } from "./batch.ts";
+import type { Target } from "./retirement.ts";
 import type { SessionMetadata } from "./types.ts";
 
 export interface TreeBranch extends BranchRef {

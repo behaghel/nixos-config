@@ -1285,6 +1285,35 @@ describe("receipt-bound recursive finish", () => {
 		return { ...fixture, parent, child, grandchild, bin, log, environment, createAt, preview, apply };
 	}
 
+	it("does not accept an inactive-batch receipt for a tree or a tree receipt for an inactive batch", () => {
+		const fixture = setup();
+		try {
+			const sessions = [fixture.parent, fixture.child, fixture.grandchild];
+			const records = sessions.map(({ slug }) => sessionMetadataPath(fixture.checkout, slug));
+			for (const path of records) {
+				const old = "2001-01-01T00:00:00.000Z";
+				writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), createdAt: old, lastWorkAt: old }));
+			}
+			const before = records.map((path) => readFileSync(path, "utf8"));
+			const batch = ["batch", "finish", "--inactive-for", "7d", "--keep-branch", "--json"];
+			const preview = runCli(fixture.checkout, [...batch, "--dry-run"], fixture.environment);
+			if (preview.status !== 0) throw new Error(preview.stderr);
+			const { receipt, resources } = JSON.parse(preview.stdout);
+			expect(resources.map(({ reason }: { reason: string }) => reason)).toEqual(["eligible", "eligible", "eligible"]);
+			const tree = fixture.preview();
+			expect(tree.executionSupported).toBe(true);
+			const wrongTree = fixture.apply(receipt);
+			expect(wrongTree.status).toBe(64);
+			expect(wrongTree.stderr).toContain("finish --expected requires one preview receipt.");
+			const wrongBatch = runCli(fixture.checkout, [...batch, "--expected", tree.receipt, "--yes"], fixture.environment);
+			expect(wrongBatch.status).toBe(64);
+			expect(wrongBatch.stderr).toContain("--expected requires one batch preview receipt.");
+			expect(existsSync(fixture.log)).toBe(false);
+			expect(records.map((path) => readFileSync(path, "utf8"))).toEqual(before);
+			for (const session of sessions) expect(existsSync(session.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("closes the recursive asset table honestly when policy changes after approval", () => {
 		const fixture = setup();
 		try {

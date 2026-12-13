@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { captureProcesses, rootKey } from "./batch.ts";
+import { captureProcesses, rootKey } from "./retirement.ts";
 import { assertPrimaryCheckout, git } from "./git.ts";
 import { inspectActiveOperation, metadataPath, readMetadata, readMetadataInventory, sessionDirectory, withOperationLock, writeMetadata } from "./sessions.ts";
 import { CliError, confirm, writeCommandResult, formatLines, formatStateTable, cleanupDiagnostic, resourceResult, type InspectionProgress } from "./runtime.ts";

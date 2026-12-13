@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { captureProcesses } from "./batch.ts";
+import { captureProcesses } from "./retirement.ts";
 import { randomUUID } from "node:crypto";
 import { captureCreatorConversation, creatorConversationMatches } from "./creator.ts";
 import { resolvePullRequest, fetchPullRequestHead, assertPullRequestTarget, prepareReviewSource, borrowedReviewSource, pullRequestSummary } from "./github.ts";

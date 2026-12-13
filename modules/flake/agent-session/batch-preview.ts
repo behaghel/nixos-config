@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { formatActivityTime } from "./runtime.ts";
-import type { Candidate } from "./batch.ts";
+import type { Candidate } from "./retirement.ts";
 import type { ColorMode } from "./types.ts";
 
 export interface PreviewEntry {

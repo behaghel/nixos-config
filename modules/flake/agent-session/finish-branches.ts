@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { assertPrimaryCheckout, ensureClean, git, branchCheckedOutElsewhere, deleteBranchRef, type BranchRef } from "./git.ts";
-import { inspectCandidate, completeRemoval, rootKey, type Outcome } from "./batch.ts";
+import { inspectCandidate, completeRemoval, rootKey, type Outcome } from "./retirement.ts";
 import { readMetadata, readMetadataInventory, withOperationLock, metadataPath } from "./sessions.ts";
 import { sessionBaseBranch } from "./inspection.ts";
 import { artifactSummary } from "./artifacts.ts";
@@ -26,9 +26,7 @@ function inspectHistory(root: string, invocationRoot: string, slug: string, json
 	const report = reporter ?? progressReporter("finish --branches", json);
 	let candidate: ReturnType<typeof inspectCandidate>;
 	try {
-		candidate = inspectCandidate(root, invocationRoot, slug,
-			{ inactiveFor: "explicit-worktree", inactiveMs: 0, exclusions: [], json, dryRun: true, yes: false },
-			Date.now(), undefined, report, undefined, false, "worktree-history");
+		candidate = inspectCandidate(root, invocationRoot, slug, { report, branchScope: "worktree-history" });
 	} finally {
 		report.flush?.();
 	}

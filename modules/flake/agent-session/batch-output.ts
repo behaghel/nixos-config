@@ -1,6 +1,6 @@
 import { displayText, formatLines, formatStateTable, styleText, cleanupDiagnostic } from "./runtime.ts";
 export { cleanupDiagnostic } from "./runtime.ts";
-import type { Outcome } from "./batch.ts";
+import type { Outcome } from "./retirement.ts";
 import type { PresentationOptions } from "./types.ts";
 
 /** Display facts only; an unknown binding is not turned into a guessed path. */
