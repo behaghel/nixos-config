@@ -1787,7 +1787,10 @@ It dispatches to modules with explicit imports and no initialization side effect
 | `ownership.ts` | Explicitly reviewed legacy identity and ancestry mapping |
 | `doctor.ts` | Read-only configuration, integration, binding, local-link, and lock diagnostics |
 | `lifecycle.ts` | Creation, preparation, launch/resume, repair, and one-off execution |
-| `finish.ts` | Cleanup previews, receipts, confirmations, and guarded removal |
+| `finish.ts` | Explicit single-session, recursive, and repository-wide finish modes |
+| `scoped-finish-review.ts` | Plain named finish and **Finish marked** review, selection, and progress display |
+| `scoped-finish.ts` | Scoped cleanup inspection, rechecks under the operation lock, and local removal |
+| `finish-guards.ts` | Shared worktree safeguards and native Git cleanup errors |
 | `cleanup-preview.ts` | Human bulk proposal rows; no selection or cleanup authority |
 | `runtime.ts` | Shared command errors, subprocess execution, table/time formatting, and progress output |
 | `types.ts` | Shared configuration, metadata, and status types |

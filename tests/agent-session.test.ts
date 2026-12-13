@@ -236,7 +236,9 @@ describe("creator conversation trees", () => {
 		try {
 			expect(fixture.createChild().status).toBe(0);
 			const before = [fixture.record("parent"), fixture.record("child")].map((path) => readFileSync(path, "utf8"));
-			const env = { TERM: "xterm-256color", TEST_PTY_ROWS: "24", TEST_PTY_COLUMNS: "100", TEST_PTY_PROMPT: "Q: Quit", TEST_PTY_TIMEOUT: "10", NO_COLOR: "1" };
+			const childPath = fixture.metadata("child").worktreePath;
+			const env = { TERM: "xterm-256color", TEST_PTY_ROWS: "24", TEST_PTY_COLUMNS: String(Math.max(100, childPath.length + 2)),
+				TEST_PTY_PROMPT: "Q: Quit", TEST_PTY_TIMEOUT: "10", NO_COLOR: "1" };
 			const plain = runFixtureOnTerminal(fixture, ["node", cliScript, "list", "--no-interactive"], [], "", env);
 			expect(plain.output).not.toContain("\x1b[?1049h");
 			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "list"], "\x1b[D\x1b[C\x1b[Bq", "", env);
@@ -247,7 +249,7 @@ describe("creator conversation trees", () => {
 			expect(frames[1]).toContain("2 Sessions · recorded inventory");
 			expect(frames[1]).not.toContain("agent/child");
 			expect(frames[2]).toContain("agent/child");
-			expect(frames[3]).toContain(fixture.metadata("child").worktreePath);
+			expect(frames[3]).toContain(childPath);
 			expect(result.output).toContain("\x1b[?1049l");
 			const forced = runFixtureOnTerminal(fixture, ["node", cliScript, "list", "--interactive"], "q", "", env);
 			expect(forced.output).toContain("\x1b[?1049h");
@@ -277,9 +279,10 @@ describe("creator conversation trees", () => {
 			expect(fixture.metadata("unmarked-grandchild").parentSessionId).toBe(child.sessionId);
 			const dirty = join(fixture.parent.worktree, "uncommitted");
 			writeFileSync(dirty, "keep this\n");
-			const env = { TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "F: Finish marked", TEST_PTY_TIMEOUT: "8", NO_COLOR: "1" };
+			const env = { TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", NO_COLOR: "1",
+				TEST_PTY_PROMPTS: JSON.stringify(["F: Finish marked", "Y: Apply"]) };
 			const keys = "\x1b[D" + "mch*\ri[cu]*\rf\r";
-			const run = (suffix: string) => runFixtureOnTerminal(fixture, ["node", cliScript, "list"], keys + suffix, "", env);
+			const run = (suffix: string) => runFixtureOnTerminal(fixture, ["node", cliScript, "list"], [keys, suffix], "", env);
 			const quit = run("q");
 			expect(quit.status).toBe(0);
 			expect(quit.output).toContain("2 marked · 1 folded");
@@ -2536,7 +2539,7 @@ describe("interrupted activity reconciliation", () => {
 	it("treats PID probe permission failures as unknown, never as absence", () => {
 		const fixture = setup();
 		try {
-			const script = `const {main} = await import(process.argv[1]); process.kill = () => { throw Object.assign(new Error("permission denied"), {code:"EPERM"}); }; process.exitCode = main(["human","activity","reconcile","--dry-run","--json"]);`;
+			const script = `const {main} = await import(process.argv[1]); process.kill = () => { throw Object.assign(new Error("permission denied"), {code:"EPERM"}); }; process.exitCode = await main(["human","activity","reconcile","--dry-run","--json"]);`;
 			const result = spawnSync("node", ["--input-type=module", "-e", script, cliScript], {
 				cwd: fixture.checkout, encoding: "utf8", env: { ...process.env, ...fixture.environment, AGENT_SESSION_CONFIG: runtimeConfigPath(fixture.checkout) },
 			});
@@ -2794,7 +2797,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
-	it("keeps unresolved ancestry visible without adopting it into the recursive selection", () => {
+	it("keeps unrelated unresolved ancestry out of the human tree but reports it in JSON", () => {
 		const fixture = setup();
 		try {
 			const legacy = createAt(fixture.checkout, "legacy"); legacy.version = 1;
@@ -2802,10 +2805,16 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 			const record = sessionMetadataPath(fixture.checkout, "legacy"); writeFileSync(record, JSON.stringify(legacy));
 			createAt(fixture.checkout, "parent"); const before = readFileSync(record, "utf8");
 			const root = runCli(fixture.checkout, ["parent", "finish", "--all", "--dry-run"]);
-			expect(root.status).toBe(0); expect(root.stdout).toContain("legacy"); expect(root.stdout).toContain("Ownership needs review");
-			expect(root.stdout).toContain("Would preserve"); expect(root.stdout).toContain("1 proposed removal");
+			expect(root.status).toBe(0); expect(root.stdout).not.toContain("legacy");
+			expect(root.stdout).toContain("1 proposed removal");
+			const json = runCli(fixture.checkout, ["parent", "finish", "--all", "--dry-run", "--json"]);
+			expect(json.status).toBe(0);
+			const plan = JSON.parse(json.stdout);
+			expect(plan.plans.map(({ slug }: { slug: string }) => slug)).toEqual(["parent"]);
+			expect(plan.skipped).toContain("legacy: unknown ancestry; explicit reviewed ownership mapping required; preserved.");
 			const self = runCli(fixture.checkout, ["legacy", "finish", "--all", "--dry-run"]);
 			expect(self.status).toBe(0); expect(self.stdout).toContain("Would preserve"); expect(self.stdout).toContain("0 proposed removals");
+			expect(self.stdout).toContain("Ownership needs review");
 			expect(self.stdout.includes("No recorded resources")).toBe(false);
 			expect(readFileSync(record, "utf8")).toBe(before); expect(existsSync(legacy.worktreePath)).toBe(true);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
@@ -3793,13 +3802,14 @@ describe("plain finish child selection", () => {
 			writeFileSync(join(grandchild.worktreePath, "discard-me"), "disposable work\n");
 			writeFileSync(sessionMetadataPath(fixture.checkout, fixture.blocked.slug), JSON.stringify({ ...fixture.blocked,
 				activeOperations: [{ id: "table-live-child", pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() }] }));
-			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "35", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "12" };
-			const run = (keys: string) => runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], keys, "", env);
-			const quit = run("a\rq");
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "35", TEST_PTY_COLUMNS: "120",
+				TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Finish selected assets?"]) };
+			const run = (key: string) => runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], ["a\r", key], "", env);
+			const quit = run("q");
 			expect(quit.output).toContain("grandchild:discard-me");
 			expect(quit.output).toContain("Finish selected assets?");
 			expect(existsSync(grandchild.worktreePath)).toBe(true);
-			const applied = run("a\ry");
+			const applied = run("y");
 			if (applied.status !== 0) throw new Error(applied.output);
 			expect(applied.output).toMatch(/Finished · grandchild[\s\S]*Finished · ready-child[\s\S]*Finished · parent/);
 			expect(existsSync(grandchild.worktreePath)).toBe(false);
@@ -3945,6 +3955,35 @@ describe("plain finish child selection", () => {
 			if (done.status !== 0) throw new Error(done.output);
 			expect(existsSync(session.worktreePath)).toBe(false);
 			expect(git(fixture.checkout, "branch", "--list", branch)).toBe(branch);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
+	it("deletes an untouched owned branch only after plain finish is confirmed", () => {
+		const fixture = setup();
+		try {
+			const session = fixture.ready;
+			const record = sessionMetadataPath(fixture.checkout, session.slug);
+			const archive = join(dirname(record), "..", "archive", `${session.sessionId}.json`);
+			const original = readFileSync(record, "utf8");
+			const tip = git(fixture.checkout, "rev-parse", session.branch);
+			expect(tip).toBe(git(fixture.checkout, "rev-parse", session.defaultBranch));
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "24", TEST_PTY_COLUMNS: "120",
+				TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "10", NO_COLOR: "1" };
+			const run = (keys: string) => runFixtureOnTerminal(fixture, ["node", cliScript, session.slug, "finish"], keys, "", env);
+			const cancelled = run("\rq");
+			expect(cancelled.status).toBe(0);
+			expect(cancelled.output).toContain("Finish selected assets?");
+			expect(readFileSync(record, "utf8")).toBe(original);
+			expect(existsSync(archive)).toBe(false);
+			expect(existsSync(session.worktreePath)).toBe(true);
+			expect(git(fixture.checkout, "rev-parse", session.branch)).toBe(tip);
+			const done = run("\ry");
+			if (done.status !== 0) throw new Error(done.output);
+			expect(done.output).toContain(`Finished · ${session.slug}. Archived session record.`);
+			expect(existsSync(record)).toBe(false);
+			expect(JSON.parse(readFileSync(archive, "utf8"))).toMatchObject({ slug: session.slug, sessionId: session.sessionId });
+			expect(existsSync(session.worktreePath)).toBe(false);
+			expect(git(fixture.checkout, "branch", "--list", session.branch)).toBe("");
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
@@ -4139,7 +4178,8 @@ describe("safe cleanup branch defaults", () => {
 			}
 			expect(runCli(fixture.checkout, ["__complete", "options:global-batch"]).stdout.includes("--delete-branches")).toBe(false);
 			const help = runCli(fixture.checkout, []).stderr;
-			expect(help).toContain("Branches default to preserve");
+			expect(help).toContain("Plain named finish archives the record and deletes verified merged owned branches by default");
+			expect(help).toContain("Flagged cleanup modes default to preserving branches");
 			expect(help).toContain("branches=preserve|delete");
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
@@ -4202,9 +4242,9 @@ describe("safe cleanup branch defaults", () => {
 			expect(preview.status).toBe(0); expect(JSON.parse(preview.stdout).plan.keepBranch).toBe(false);
 			const kept = runCli(fixture.checkout, ["human", "finish", "--keep-branch", "--dry-run", "--json"], fixture.env);
 			expect(kept.status).toBe(0); expect(JSON.parse(kept.stdout).plan.keepBranch).toBe(true);
-			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "human", "finish"], "yes\n", "", fixture.env);
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "human", "finish"], "yes\n", "", { ...fixture.env, TERM: "dumb", NO_COLOR: "1" });
 			expect(result.status).toBe(0); expect(result.output.split("[y/N]").length).toBe(2);
-			expect(result.output).toContain("Would delete");
+			expect(result.output).toMatch(/agent\/human\s+Local branch\s+Ready\s+Delete · merged/);
 			expect(git(fixture.checkout, "branch", "--list", "agent/human")).toBe("");
 			expect(readFileSync(fixture.path, "utf8")).toBe(original);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
@@ -4252,7 +4292,7 @@ describe("safe cleanup branch defaults", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
-	it("preserves the local branch by default in preview and after terminal approval", () => {
+	it("preserves the local branch by default in a flagged preview but deletes it after plain finish approval", () => {
 		const fixture = createHumanFinishFixture();
 		try {
 			const env = { XDG_CONFIG_HOME: join(fixture.root, "personal-config"), NO_COLOR: "", NODE_OPTIONS: "" };
@@ -4261,12 +4301,11 @@ describe("safe cleanup branch defaults", () => {
 			const plan = JSON.parse(preview.stdout).plan;
 			expect(plan.keepBranch).toBe(true);
 			expect(plan.receipt.length).toBe(64);
-			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "human", "finish"], "yes\n", "", env);
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "human", "finish"], "yes\n", "", { ...env, TERM: "dumb", NO_COLOR: "1" });
 			expect(result.status).toBe(0);
-			expect(result.output).toContain("Would preserve");
-			expect(result.output).toContain("Preserved");
+			expect(result.output).toMatch(/agent\/human\s+Local branch\s+Ready\s+Delete · merged/);
 			expect(existsSync(fixture.worktree)).toBe(false);
-			expect(git(fixture.checkout, "branch", "--list", "agent/human")).toContain("agent/human");
+			expect(git(fixture.checkout, "branch", "--list", "agent/human")).toBe("");
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 });
@@ -8635,9 +8674,13 @@ describe("explicit current-session targeting", () => {
 			const nested = join(worktree, "nested");
 			mkdirSync(nested);
 			for (const flags of [[], ["--dry-run", "--json"], ["--keep-branch", "--yes"], ["--force", "--keep-branch", "--yes"]]) {
-				const result = runCli(nested, [".", "finish", ...flags]);
+				const result = runCli(nested, [".", "finish", ...flags], { NO_COLOR: "1" });
 				expect(result.status).toBe(1);
-				expect(result.stderr).toContain("Cannot remove the worktree containing the current shell");
+				if (flags.length) expect(result.stderr).toContain("Cannot remove the worktree containing the current shell");
+				else {
+					expect(result.stdout).toMatch(/Worktree\s+Blocked\s+Current worktree/);
+					expect(result.stderr).toContain("Finish blocked. No local assets removed.");
+				}
 				expect(existsSync(worktree)).toBe(true);
 				expect(existsSync(sessionMetadataPath(fixture.checkout, "git-hygiene"))).toBe(true);
 			}
