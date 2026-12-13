@@ -9,6 +9,12 @@ let
   # across terminal crashes and reboots.
   tmuxDataDir = "${config.xdg.dataHome}/tmux";
   hubNotify = import ../notify/package.nix { inherit pkgs; };
+  herdr = config.hub.herdr;
+  workonHerdr = pkgs.writeShellApplication {
+    name = "workon-herdr";
+    runtimeInputs = [ herdr.package pkgs.jq pkgs.coreutils ];
+    text = builtins.readFile ./workon-herdr.sh;
+  };
   snapshot = pkgs.writeShellApplication {
     name = "tmux-snapshot";
     runtimeInputs = with pkgs;
@@ -24,7 +30,7 @@ let
   };
 in
 {
-  imports = [ ./bepo.nix ];
+  imports = [ ./bepo.nix ../herdr ];
 
   # Pin the socket dir off volatile /tmp. Interactive shells (where `workon`
   # runs) source this, so every `tmux`/`workon` invocation shares one server.
@@ -314,7 +320,7 @@ in
   home.file.".local/bin/workon-assistant" = {
     executable = true;
     text = ''
-      #!/usr/bin/env sh
+      #!${pkgs.runtimeShell}
       set -u
 
       export DEVENV_TUI="''${DEVENV_TUI:-false}"
@@ -367,8 +373,7 @@ in
   # Project discovery: looks for .workon-assistant or .workonrc up the tree
   home.file.".local/bin/workon" = {
     executable = true;
-    text = ''
-            #!/usr/bin/env sh
+    text = "#!${pkgs.runtimeShell}\n" + ''
             # workon: ensure a session, and on each call create a new two-pane window
             # Usage: workon [-a|--assistant CMD] [dir] [session-name] [window-name]
             # Be POSIX-sh friendly; enable pipefail only when supported (bash/zsh)
@@ -395,6 +400,7 @@ in
       By default, assistant commands run via a completion wrapper that sends a
       desktop notification + bell when the process exits.
       Set WORKON_NOTIFY_ON_EXIT=0 to disable this behavior.
+      Set WORKON_BACKEND=tmux or WORKON_BACKEND=herdr to override the default.
       EOF
             }
 
@@ -472,8 +478,25 @@ in
               assist="$(resolve_default_assistant)"
             fi
 
+            notify_on_exit="''${WORKON_NOTIFY_ON_EXIT:-1}"
+            case "''${WORKON_BACKEND:-${if herdr.workon.enable then "herdr" else "tmux"}}" in
+              tmux) ;;
+              herdr)
+                ${if herdr.enable then ''
+                  exec ${workonHerdr}/bin/workon-herdr "$dir" "$name" "$wname" "$assist" "$notify_on_exit"
+                '' else ''
+                  echo 'workon: Herdr is not enabled (set hub.herdr.enable).' >&2
+                  exit 1
+                ''}
+                ;;
+              *)
+                echo 'workon: WORKON_BACKEND must be tmux or herdr.' >&2
+                exit 2
+                ;;
+            esac
+
             launch_cmd="$assist"
-            if [ "''${WORKON_NOTIFY_ON_EXIT:-1}" = "1" ]; then
+            if [ "$notify_on_exit" = "1" ]; then
               launch_cmd="$HOME/.local/bin/workon-assistant \"$assist\""
             fi
 

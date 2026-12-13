@@ -1,4 +1,39 @@
-# workon prompt tags
+# workon
+
+## Choose a terminal backend
+
+`workon` defaults to tmux. With `hub.herdr.enable = true;` in Home Manager,
+try Herdr for one launch with `WORKON_BACKEND=herdr workon <directory>`.
+Set `hub.herdr.workon.enable = true;` to make it the default, and use
+`WORKON_BACKEND=tmux workon <directory>` for an occasional tmux launch.
+
+Both backends use the same assistant selection (`-a`, `ASSIST_CMD`, project
+configuration, then Pi) and start it on the left with a shell on the right.
+In Herdr the session name identifies a workspace and each `workon` call adds
+one tab. It switches tabs if you're already inside Herdr, attaches from an
+interactive terminal otherwise, and leaves the server running without attaching
+when called noninteractively. It doesn't create or retire Git worktrees; use
+`as` for that.
+
+For Pi status reporting and conversation restore, optionally run
+`herdr integration install pi`. This writes a Pi extension into your active
+agent directory; it is not installed automatically by Home Manager.
+
+### BÉPO navigation in Herdr
+
+With `hub.herdr.bepo.enable = true;`, `Ctrl-b` stays the prefix. Use
+`Meta+c/t/s/r` to focus left/down/up/right, `Meta+Shift+c/r` for the
+previous/next tab, and `Meta+Shift+t/s` for the next/previous workspace.
+The same pane direction keys work after the prefix and in
+Navigate mode; `Ctrl-b`, then `Ctrl+c/t/s/r`, resizes the pane directly.
+Herdr 0.9.5 doesn't expose the internal Copy or Resize mode motion keys as
+configuration; use arrows in those modes.
+
+On macOS, Ghostty forwards Option and Command for these Meta shortcuts.
+Home Manager owns `~/.config/herdr/config.toml` when settings are configured;
+make lasting changes via `hub.herdr.settings` rather than Herdr's settings UI.
+
+## Prompt tags
 
 `workon` projects can opt into prompt context with a project-local `.workonrc`.
 The prompt renders tags as `:tag1:tag2:` on the first line.
