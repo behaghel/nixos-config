@@ -1782,7 +1782,8 @@ It dispatches to modules with explicit imports and no initialization side effect
 | `sessions.ts` | Configuration, session records, locks, discovery, and path validation |
 | `git.ts` | Git execution, repository roots, refs, and worktree registration |
 | `github.ts` | GitHub PR resolution, source-head verification, and review push safeguards |
-| `inspection.ts` | Local session state, creator-tree inventory, branch ownership, and status reporting |
+| `inspection.ts` | Local session state, creator activity, branch ownership, and live status reporting |
+| `inventory.ts` | Read-only recorded inventory output and the interactive **Finish marked** review handoff |
 | `creator.ts` | Bounded Pi header validation and creator-context capture |
 | `ownership.ts` | Explicitly reviewed legacy identity and ancestry mapping |
 | `doctor.ts` | Read-only configuration, integration, binding, local-link, and lock diagnostics |

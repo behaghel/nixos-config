@@ -3,7 +3,8 @@ import { CliError, styleText, withInspection, cleanupDiagnostic } from "./runtim
 import { primaryRoot, repositoryRoot } from "./git.ts";
 import { sessionDirectory, resolveSessionTarget } from "./sessions.ts";
 import { create, createBranch, runInSession, launch, resume, start, repair } from "./lifecycle.ts";
-import { browseInventory, showInventory, showStatus, showExactStatus } from "./inspection.ts";
+import { browseInventory, showInventory } from "./inventory.ts";
+import { showStatus, showExactStatus } from "./inspection.ts";
 import { doctor } from "./doctor.ts";
 import { finish } from "./finish.ts";
 import { finishBulk } from "./finish-bulk.ts";
