@@ -1,7 +1,7 @@
 import { relative } from "node:path";
 import { cleanupDiagnostic, cleanupReason } from "./batch-output.ts";
 import { InteractiveTable, interactiveTableAvailable, observableTerminal } from "./interactive-table.ts";
-import type { MarkedFinishReview } from "./inspection.ts";
+import type { MarkedFinishReview } from "./inventory.ts";
 import { scopedFinishDefaults } from "./preferences.ts";
 import { CliError, confirm, formatStateTable, withInspection } from "./runtime.ts";
 import { sessionRecordExists } from "./sessions.ts";
