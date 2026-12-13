@@ -72,6 +72,8 @@ in
 
   # Collect private, unverified evidence for uncovered YubiKey touch requests.
   home-manager.users.hubertbehaghel.hub.yknotify.diagnostics.enable = true;
+  # Install Herdr for the pilot; workon still defaults to tmux.
+  home-manager.users.hubertbehaghel.hub.herdr.enable = true;
 
   # Make Home Manager share the system pkgs (avoids rebuilding stdenv/toolchain twice).
   home-manager.backupFileExtension = "backup";

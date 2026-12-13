@@ -86,6 +86,7 @@
       '';
     };
     checks.tmux-recovery = import ../../tests/tmux-recovery.nix { inherit pkgs lib inputs; };
+    checks.workon-herdr = import ../../tests/workon-herdr.nix { inherit pkgs lib inputs; };
     checks.zsh-direnv-completion = pkgs.runCommand "zsh-direnv-completion-test"
       {
         nativeBuildInputs = [ pkgs.bash pkgs.direnv pkgs.zsh ];

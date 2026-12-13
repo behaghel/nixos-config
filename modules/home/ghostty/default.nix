@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   isDarwin = pkgs.stdenv.isDarwin;
@@ -40,8 +40,14 @@ in
           keybind = alt+KeyC=esc:x
           keybind = alt+shift+c=esc:C
           keybind = alt+shift+r=esc:R
+          ${lib.optionalString ((config.hub.herdr.enable or false) && (config.hub.herdr.bepo.enable or false)) ''
+            # Herdr BÉPO workspace navigation: shifted J/K positions.
+            keybind = alt+shift+t=esc:T
+            keybind = alt+shift+s=esc:S
+            keybind = super+shift+t=esc:T
+            keybind = super+shift+s=esc:S
+          ''}
 
-          # Avoid consuming Cmd+Shift+C/T for tmux; keep paste bindings below.
           # Ensure paste is always available via Cmd+V
           keybind = super+v=paste_from_clipboard
           keybind = super+shift+v=paste_from_selection
