@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { inspectIgnoredData, ignoredDataProblem } from "./artifacts.ts";
-import { inspectCandidate, rootKey, type Candidate } from "./batch.ts";
+import { inspectCandidate, rootKey, type Candidate } from "./retirement.ts";
 import { assertLocalWorktreeAbsent, assertNoWorktreeActivity, assertNotInvokingWorktree, runCleanupGit } from "./finish-guards.ts";
 import { assertBranchRefsUnchanged, assertPrimaryCheckout, deleteBranchRef, ensureClean, git, gitRaw } from "./git.ts";
 import { sessionBaseBranch, sharedBranchClaims, snapshotExactResources } from "./inspection.ts";
@@ -10,11 +10,7 @@ import { scopedFinishDefaults } from "./preferences.ts";
 import { CliError, run, type InspectionProgress } from "./runtime.ts";
 import { archiveMetadata, metadataPath, readMetadata, readMetadataInventory, unrecordedWorktree, withOperationLock } from "./sessions.ts";
 import { assertTreeBranchUnchanged, deleteTreeBranch, inspectTreeBranches, type TreeBranch } from "./tree-branches.ts";
-import type { BatchFinishOptions, ProgressReporter, SessionMetadata } from "./types.ts";
-
-const scopedInspectionOptions: BatchFinishOptions = {
-	inactiveFor: "explicit-tree", inactiveMs: 0, exclusions: [], json: false, dryRun: true, yes: false,
-};
+import type { ProgressReporter, SessionMetadata } from "./types.ts";
 
 function assertNoWorktreeGitOperation(gitDirectory: string): void {
 	if (["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_START"].some((name) => existsSync(join(gitDirectory, name)))) {
@@ -49,8 +45,7 @@ export function inspectScopedFinish(root: string, invocationRoot: string, slug: 
 	assertPrimaryCheckout(root);
 	ensureClean(root);
 	const context = snapshotExactResources(root);
-	const candidate = inspectCandidate(root, invocationRoot, slug, scopedInspectionOptions,
-		Date.now(), undefined, report, context, false, "worktree-history", reviewDirty, true);
+	const candidate = inspectCandidate(root, invocationRoot, slug, { report, context, branchScope: "worktree-history", reviewDirty, allowInterrupted: true });
 	const target = candidate.snapshot;
 	const changes = candidate.git?.changes ?? [];
 	let dirtyEvidence: string | undefined, dirtyProblem: string | undefined;

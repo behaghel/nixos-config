@@ -1787,8 +1787,11 @@ It dispatches to modules with explicit imports and no initialization side effect
 | `ownership.ts` | Explicitly reviewed legacy identity and ancestry mapping |
 | `doctor.ts` | Read-only configuration, integration, binding, local-link, and lock diagnostics |
 | `lifecycle.ts` | Creation, preparation, launch/resume, repair, and one-off execution |
-| `finish.ts` | Explicit single-session inspection and removal, plus recursive finish |
+| `finish.ts` | Explicit single-session inspection, approval, and removal |
 | `finish-bulk.ts` | Repository-wide finish selection, review, and reporting; reuses explicit single-session inspection and removal |
+| `finish-tree.ts` | Recorded descendant selection, recursive review, and tree receipt verification |
+| `batch.ts` | Inactivity selection and inactive-batch receipt verification |
+| `retirement.ts` | Shared worktree evidence, removal journaling, and confirmation of native removal |
 | `scoped-finish-review.ts` | Plain named finish and **Finish marked** review, selection, and progress display |
 | `scoped-finish.ts` | Scoped cleanup inspection, rechecks under the operation lock, and local removal |
 | `finish-guards.ts` | Shared worktree safeguards and native Git cleanup errors |

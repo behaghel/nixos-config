@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs";
-import { inspectWorktreeActivity } from "./batch.ts";
+import { inspectWorktreeActivity } from "./retirement.ts";
 import { gitRaw } from "./git.ts";
 import { CliError, run } from "./runtime.ts";
 import type { SessionMetadata } from "./types.ts";

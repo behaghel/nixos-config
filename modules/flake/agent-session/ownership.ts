@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { git, assertPrimaryCheckout } from "./git.ts";
-import { rootKey } from "./batch.ts";
+import { rootKey } from "./retirement.ts";
 import { inspectExactResource, snapshotExactResources, sharedBranchClaims } from "./inspection.ts";
 import { branchCreationMessage, metadataPath, withOperationLock, writeMetadata } from "./sessions.ts";
 import { CliError, writeCommandResult, resourceResult, type InspectionProgress } from "./runtime.ts";

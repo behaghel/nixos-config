@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import { ignoredDataProblem, type IgnoredDataInspection } from "./artifacts.ts";
 import { BatchOutput, cleanupDiagnostic, type CleanupOutcome } from "./batch-output.ts";
-import { rootKey } from "./batch.ts";
+import { rootKey } from "./retirement.ts";
 import { CleanupPreview, type CleanupProposal } from "./cleanup-preview.ts";
 import { FinishOutput, type CleanupScope } from "./finish-output.ts";
 import { finishUnlocked, forceFinishUnlocked, inspectExplicitFinish, inspectForcedFinish, previewFinish, type CleanupOutput } from "./finish.ts";

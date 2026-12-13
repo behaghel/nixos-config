@@ -2,7 +2,7 @@ import { observableTerminal } from "./interactive-table.ts";
 import { confirm, formatLines, formatStateTable, styleText } from "./runtime.ts";
 import { ignoredDataProblem, type IgnoredDataInspection } from "./artifacts.ts";
 import type { PresentationOptions } from "./types.ts";
-import type { Outcome } from "./batch.ts";
+import type { Outcome } from "./retirement.ts";
 import { writeCleanupDiagnostics, type CleanupOutcome } from "./batch-output.ts";
 
 export interface CleanupScope {
