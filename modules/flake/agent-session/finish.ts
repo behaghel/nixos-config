@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { FinishOutput, type CleanupScope } from "./finish-output.ts";
 import { inspectReconciliation } from "./activity.ts";
 import { assertLocalWorktreeAbsent, assertNoWorktreeActivity, assertNotInvokingWorktree, runCleanupGit } from "./finish-guards.ts";
-import { BatchOutput, cleanupDiagnostic, cleanupReason, type CleanupOutcome } from "./batch-output.ts";
+import { BatchOutput, cleanupDiagnostic, cleanupReason } from "./batch-output.ts";
 import { CleanupPreview, type CleanupProposal } from "./cleanup-preview.ts";
 import { inspectTreeBranches, assertTreeBranchUnchanged, deleteTreeBranch, type TreeBranch } from "./tree-branches.ts";
 import { captureProcesses, inspectCandidate, rootKey, journalStore, residualRecord, completeRemoval, type Candidate, type Target, type Outcome } from "./batch.ts";
-import { existsSync, lstatSync, unlinkSync } from "node:fs";
+import { existsSync, unlinkSync } from "node:fs";
 import { sessionCommand } from "./arguments.ts";
 import { inspectIgnoredData, ignoredDataProblem, artifactSummary, type IgnoredDataInspection } from "./artifacts.ts";
 import {
@@ -16,7 +16,6 @@ import {
 	assertPrimaryCheckout,
 	ensureClean,
 	countRevisionRange,
-	branchUpstreamIsGone,
 } from "./git.ts";
 import {
 	validateSlug,
@@ -26,7 +25,6 @@ import {
 	assertConfiguredWorktreePath,
 	metadataPath,
 	withOperationLock,
-	metadataSlugs,
 	sessionRecordExists,
 	unrecordedWorktree,
 } from "./sessions.ts";
@@ -34,7 +32,6 @@ import {
 	inspectSession,
 	statusCannotOperate,
 	refreshMetadataRemote,
-	sessionRemotes,
 	sessionBaseBranch,
 	sessionBranchSets,
 	snapshotExactResources,
@@ -67,7 +64,7 @@ function previewUnrecordedFinish(root: string, invocationRoot: string, slug: str
 	};
 }
 
-type CleanupOutput = Pick<FinishOutput, "plan" | "confirm" | "begin" | "starting" | "removedWorktree" | "completed" | "finish">;
+export type CleanupOutput = Pick<FinishOutput, "plan" | "confirm" | "begin" | "starting" | "removedWorktree" | "completed" | "finish">;
 
 function cleanupGit(root: string, args: string[], problem: string, output?: CleanupOutput, verbose = false, capture = false): void {
 	runCleanupGit(root, args, problem, capture || Boolean(output && !verbose));
@@ -96,16 +93,7 @@ function forceFinishUnrecorded(root: string, invocationRoot: string, slug: strin
 	if (output) output.finish(summary); else process.stdout.write(`${summary}\n`);
 }
 
-function forceFinishUnlocked(
-	root: string,
-	invocationRoot: string,
-	slug: string,
-	yes: boolean,
-	keepBranch: boolean,
-	output?: CleanupOutput,
-	verbose = false,
-	reviewOnly = false,
-): void {
+export function inspectForcedFinish(root: string, invocationRoot: string, slug: string, keepBranch: boolean) {
 	validateSlug(slug);
 	assertPrimaryCheckout(root);
 	const config = loadConfig(root);
@@ -125,14 +113,28 @@ function forceFinishUnlocked(
 		currentBranch = status.currentBranch;
 	}
 
+	const scope: CleanupScope = { slug, worktreePath: metadata.worktreePath, metadataPath: metadataPath(root, slug), currentBranch, ownedBranches, keepBranch, force: true };
+	return { metadata, scope };
+}
+
+export function forceFinishUnlocked(
+	root: string,
+	invocationRoot: string,
+	slug: string,
+	yes: boolean,
+	keepBranch: boolean,
+	output?: CleanupOutput,
+	verbose = false,
+): void {
+	const { metadata, scope } = inspectForcedFinish(root, invocationRoot, slug, keepBranch);
+	const { ownedBranches } = scope;
 	const branchList = ownedBranches
 		.map((branch) => `  branch:   ${branch}${keepBranch ? " (preserved)" : ""}`)
 		.join("\n");
-	if (output) output.plan({ slug, worktreePath: metadata.worktreePath, metadataPath: metadataPath(root, slug), currentBranch, ownedBranches, keepBranch, force: true });
+	if (output) output.plan(scope);
 	else process.stderr.write(
 		`Force-remove local session assets, including uncommitted or unpublished work:\n  worktree: ${metadata.worktreePath}${branchList ? `\n${branchList}` : ""}\n`,
 	);
-	if (reviewOnly) return;
 	if (!yes) {
 		if (!process.stdin.isTTY) {
 			throw new CliError(
@@ -202,19 +204,9 @@ function inspectReleaseInterruption(root: string, metadata: SessionMetadata) {
 		({ id, pid, hostname, startedAt, state: "interrupted", outcome: "unknown" })) };
 }
 
-function finishUnlocked(
-	root: string,
-	invocationRoot: string,
-	slug: string,
-	yes: boolean,
-	keepBranch: boolean,
-	expected?: string,
-	report: ProgressReporter = () => {},
-	output?: CleanupOutput,
-	verbose = false,
-	reviewOnly = false,
-	jsonRelease = false,
-): void {
+export function inspectExplicitFinish(root: string, invocationRoot: string, slug: string, {
+	keepBranch, expected, report = () => {}, interactive = false, jsonRelease = false,
+}: { keepBranch: boolean; expected?: string; report?: ProgressReporter; interactive?: boolean; jsonRelease?: boolean }) {
 	validateSlug(slug);
 	assertPrimaryCheckout(root);
 	const config = loadConfig(root);
@@ -238,7 +230,6 @@ function finishUnlocked(
 	const metadataProgress = (path: string, entries: number) => report(`inspect-metadata-chunk:${slug}`, "completed", `${path}: ${entries} metadata entries scanned so far`);
 	const ignoredData = inspectIgnoredData(root, metadata.worktreePath, config.local_links, config.disposable_paths, metadataProgress, config.generated_links);
 	if (!ignoredData.safe) throw new CliError(`Non-forced cleanup refused: ${ignoredDataProblem(ignoredData)}`);
-	const interactive = !yes && Boolean(process.stdin.isTTY);
 	if (ignoredData.approvedArtifacts.length && !expected && !interactive) throw new CliError("Artifact disposal requires terminal confirmation or a matching preview receipt: use finish --keep-branch --dry-run --json, then --keep-branch --expected <receipt> --yes.");
 	const approval = interactive ? finishApprovalFingerprint(root, metadata, status, ignoredData) : undefined;
 	if (expected && previewFinish(root, invocationRoot, slug, false, keepBranch, () => {}, null, ignoredData, jsonRelease).receipt !== expected) throw new CliError("Finish target changed; obtain a fresh preview before cleanup.");
@@ -282,15 +273,32 @@ function finishUnlocked(
 		}
 	}
 
+	const scope: CleanupScope = { slug, worktreePath: metadata.worktreePath, metadataPath: metadataPath(root, slug), currentBranch: status.currentBranch, ownedBranches: status.ownedBranches, keepBranch, ignoredData };
+	report.flush?.();
+	return { scope, metadata, defaultBranch, status, interruption, ignoredData, metadataProgress, approval, mergedDefault, branchChecks };
+}
+
+export function finishUnlocked(
+	root: string,
+	invocationRoot: string,
+	slug: string,
+	yes: boolean,
+	keepBranch: boolean,
+	expected?: string,
+	report: ProgressReporter = () => {},
+	output?: CleanupOutput,
+	verbose = false,
+	jsonRelease = false,
+): void {
+	const { scope, metadata, defaultBranch, status, interruption, ignoredData, metadataProgress, approval, mergedDefault, branchChecks } =
+		inspectExplicitFinish(root, invocationRoot, slug, { keepBranch, expected, report, interactive: !yes && Boolean(process.stdin.isTTY), jsonRelease });
 	const branchList = status.ownedBranches
 		.map((branch) => `  branch:   ${branch} (${keepBranch ? "preserved" : "delete"})`)
 		.join("\n");
-	report.flush?.();
-	if (output) output.plan({ slug, worktreePath: metadata.worktreePath, metadataPath: metadataPath(root, slug), currentBranch: status.currentBranch, ownedBranches: status.ownedBranches, keepBranch, ignoredData });
+	if (output) output.plan(scope);
 	else if (!jsonRelease) process.stderr.write(
 		`Ready to remove local session assets:\n  worktree: ${metadata.worktreePath}\n${branchList}\n${artifactSummary(ignoredData)}`,
 	);
-	if (reviewOnly) return;
 	if (!yes) {
 		if (!process.stdin.isTTY) {
 			throw new CliError(
@@ -361,7 +369,7 @@ function finishUnlocked(
 	else if (output) output.finish(summary); else process.stdout.write(`${summary}\nProject root: ${root}\n`);
 }
 
-function previewFinish(
+export function previewFinish(
 	root: string,
 	invocationRoot: string,
 	slug: string,
@@ -468,7 +476,7 @@ export function finish(
 					if (expected && previewFinish(root, invocationRoot, slug, force, keepBranch, report, null).receipt !== expected) throw new CliError("Finish target changed; obtain a fresh preview before cleanup.");
 					return forceFinishUnlocked(root, invocationRoot, slug, yes, keepBranch, output, options.verbose);
 				}
-				return finishUnlocked(root, invocationRoot, slug, yes, keepBranch, expected, report, output, options.verbose, false, json);
+				return finishUnlocked(root, invocationRoot, slug, yes, keepBranch, expected, report, output, options.verbose, json);
 			}));
 		} catch (error) { progress.flush(); output?.abort(); throw error; }
 	});
@@ -859,248 +867,4 @@ function applySessionTree(root: string, invocationRoot: string, slug: string, to
 		branchesModified: branchResources.some((branch) => branch.outcome === "deleted"), remoteAssetsModified: false, success, partial, resources, branchResources }, json,
 		treeOutput?.finishTree(resources, branchResources) ?? display?.finish(resources) ?? `${resources.map((resource) => `${resource.slug}: ${resource.outcome} (${resource.reason})${resource.problem ? `: ${resource.problem}` : ""}`).join("\n")}\n${branchResources.map((branch) => `${branch.name}: ${branch.outcome}${branch.problem ? `: ${branch.problem}` : ""}\n`).join("")}`);
 	return success ? 0 : 1;
-}
-
-function confirmBulkFinish(mode: "all" | "gone", count: number, yes: boolean, keepBranch: boolean) {
-	if (yes || count === 0) return;
-	if (!process.stdin.isTTY) {
-		throw new CliError(
-			`Confirmation required. Re-run: agent-session finish --${mode} ${keepBranch ? "--keep-branch" : "--delete-branches"} --yes`,
-		);
-	}
-	if (!confirm(`Finish ${count} local session(s)? [y/N]`)) {
-		throw new CliError("Finish cancelled.");
-	}
-}
-
-/** Observe existing cleanup callbacks without selecting scope or approving work. */
-function observeBulkCleanup(slug: string, worktreePath: string | undefined, display: BatchOutput | undefined, deleted: () => void, assets?: FinishOutput) {
-	let started = false, worktreeRemoved = false;
-	const output: CleanupOutput = {
-		plan(scope: CleanupScope) { worktreePath = scope.worktreePath; },
-		confirm: () => false,
-		begin: () => {},
-		starting(id, state) { started = true; display?.removing(slug); assets?.starting(id, state, slug); },
-		removedWorktree() { worktreeRemoved = true; assets?.removedWorktree(slug); },
-		completed(id, state) { if (id.startsWith("branch:") && state === "Deleted") deleted(); assets?.completed(id, state, slug); },
-		finish: () => {},
-	};
-	return { output, result(error?: unknown): CleanupOutcome {
-		return { slug, worktreePath, outcome: error ? started ? "uncertain" : "refused" : "finished",
-			reason: error ? worktreeRemoved ? "partial-cleanup" : started ? "cleanup-not-confirmed" : "bulk-refused" : "confirmed-removal",
-			...(error ? { problem: error instanceof Error ? error.message : String(error) } : {}) };
-	} };
-}
-
-function bulkScopeSnapshot(root: string, invocationRoot: string, slug: string, force: boolean, keepBranch: boolean, report: ProgressReporter) {
-	const plan = previewFinish(root, invocationRoot, slug, force, keepBranch, report, null);
-	const metadata = readMetadata(root, slug);
-	const names = [...new Set([...(plan.ownedBranches as string[]), ...(plan.currentBranch ? [String(plan.currentBranch)] : [])])].sort();
-	const refs = names.map((name) => [name, git(root, ["rev-parse", "--verify", `refs/heads/${name}`])]);
-	const head = existsSync(metadata.worktreePath) ? git(metadata.worktreePath, ["rev-parse", "HEAD"]) : null;
-	const physical = existsSync(metadata.worktreePath) ? lstatSync(metadata.worktreePath, { bigint: true }) : undefined;
-	const fingerprint = createHash("sha256").update(JSON.stringify([rootKey(root), metadata, plan, refs, head,
-		physical ? [physical.dev.toString(), physical.ino.toString(), physical.mode.toString()] : null])).digest("hex");
-	const scope: CleanupScope = { slug, worktreePath: String(plan.worktreePath), metadataPath: String(plan.metadataPath),
-		currentBranch: plan.currentBranch as string | null, ownedBranches: plan.ownedBranches as string[], keepBranch, force,
-		ignoredData: plan.ignoredData as IgnoredDataInspection | undefined };
-	return { fingerprint, scope };
-}
-
-function reviewBulkScope(root: string, invocationRoot: string, slug: string, force: boolean, keepBranch: boolean, report: ProgressReporter): { slug: string; scope?: CleanupScope; fingerprint?: string; problem?: string } {
-	let scope: CleanupScope | undefined;
-	try {
-		const observer: CleanupOutput = { plan(reviewed) { scope = reviewed; }, confirm: () => false, begin() {}, starting() {}, removedWorktree() {}, completed() {}, finish() {} };
-		// Run the existing guards, then stop before consent/native effects. Keep
-		// yes=true: bulk review must not become artifact-disposal authority.
-		if (force) forceFinishUnlocked(root, invocationRoot, slug, true, keepBranch, observer, false, true);
-		else finishUnlocked(root, invocationRoot, slug, true, keepBranch, undefined, report, observer, false, true);
-		return { slug, ...bulkScopeSnapshot(root, invocationRoot, slug, force, keepBranch, report) };
-	} catch (error) {
-		if (!scope) { try { scope = bulkScopeSnapshot(root, invocationRoot, slug, force, keepBranch, report).scope; } catch { /* No approved physical scope: keep a blocked binding row. */ } }
-		return { slug, scope, problem: error instanceof Error ? error.message : String(error) };
-	}
-}
-
-function bulkPreviewProposal(slug: string, plan: Record<string, unknown>): CleanupProposal {
-	const ignored = plan.ignoredData as IgnoredDataInspection | undefined;
-	const force = plan.force === true;
-	const ready = ["ready", "stale"].includes(String(plan.state));
-	const forceBinding = force && (!existsSync(String(plan.worktreePath)) || !["broken", "orphaned", "unrecorded", "conflict"].includes(String(plan.state)));
-	const remove = forceBinding || !force && ready && plan.clean === true && ignored?.safe !== false && !ignored?.approvedArtifacts.length;
-	const reason = force ? forceBinding ? "Force proposal; apply rechecks" : "Binding needs inspection" : plan.clean === false ? "Uncommitted changes" : !ready ? "Binding needs inspection"
-		: plan.clean !== true ? "Cleanliness unknown" : ignored?.safe === false ? "Ignored data needs review" : ignored?.approvedArtifacts.length ? "Artifact approval required"
-		: plan.keepBranch === true ? "Clean; branches preserved" : "Clean; apply checks branch safety";
-	return { slug, remove, reason, details: [String(plan.worktreePath), `State: ${String(plan.state)}`,
-		`Recorded owned branches: ${(plan.ownedBranches as string[]).join(", ") || "none"}`,
-		...(ignored && !ignored.safe ? [ignoredDataProblem(ignored)] : []),
-		...(ignored?.approvedArtifacts.map((path) => `Artifact scope: ${path}; bulk disposal requires a separate supported approval`) ?? [])] };
-}
-
-function inspectBulkPreview(root: string, invocationRoot: string, mode: "all" | "gone", force: boolean, keepBranch: boolean, report: ProgressReporter,
-	observer?: { start(slugs: string[]): void; checking(slug: string): void; complete(result: CleanupProposal): void }) {
-	const plans: Record<string, unknown>[] = [], skipped: string[] = [];
-	runPhase(report, "inspect-bulk-finish", () => {
-		const slugs = metadataSlugs(root); observer?.start(slugs);
-		for (const slug of slugs) {
-			observer?.checking(slug);
-			try {
-				const metadata = readMetadata(root, slug);
-				if (mode === "gone" && !branchUpstreamIsGone(root, metadata.branch)) {
-					observer?.complete({ slug, remove: false, reason: "Upstream not gone", details: [metadata.worktreePath, "Based on local refs; no fetch performed"] });
-					continue;
-				}
-				const plan = previewFinish(root, invocationRoot, slug, force, keepBranch, report, null);
-				plans.push(plan); observer?.complete(bulkPreviewProposal(slug, plan));
-			} catch (error) {
-				const detail = error instanceof Error ? error.message : String(error);
-				const problem = `${slug}: ${detail}`; skipped.push(problem);
-				report(`inspect-finish:${slug}`, "skipped", problem);
-				observer?.complete({ slug, remove: false, reason: detail.includes("current shell") ? "Current worktree" : detail.startsWith("Non-forced cleanup blocked.") ? "Activity blocks cleanup" : "Inspection incomplete", details: [detail] });
-			}
-		}
-	});
-	return { plans, skipped };
-}
-
-export function finishBulk(
-	root: string,
-	invocationRoot: string,
-	mode: "all" | "gone",
-	yes: boolean,
-	force: boolean,
-	keepBranch: boolean,
-	dryRun: boolean,
-	json: boolean,
-	options: PresentationOptions = {},
-): void {
-	const stateFirst = !dryRun;
-	const report: ProgressReporter = !stateFirst || options.verbose ? progressReporter("finish", json) : () => {};
-	if (dryRun) {
-		const inspect = (progress?: InspectionProgress) => {
-			if (options.verbose) progress?.flush();
-			let display: CleanupPreview | undefined;
-			const observer = json ? undefined : {
-				start(slugs: string[]) {
-					progress?.flush();
-					display = new CleanupPreview(slugs, options, mode === "gone" ? "gone-upstream cleanup" : "repository-wide cleanup", [
-						keepBranch ? "Branches preserved" : "Branch deletion requested; apply rechecks eligibility",
-						...(mode === "gone" ? ["Based on local refs; no fetch performed"] : []),
-						...(force ? ["Force proposal discards uncommitted and ignored data; deleting branches may discard unpublished work"] : []),
-					]); display.start();
-				},
-				checking(slug: string) { display?.checking(slug); },
-				complete(result: CleanupProposal) { display?.complete(result); },
-			};
-			try {
-				const previewReport: ProgressReporter = json ? report : options.verbose
-					? (phase, status, detail) => report(phase, status, detail === undefined ? undefined : cleanupDiagnostic(detail)) : () => {};
-				const { plans, skipped } = inspectBulkPreview(root, invocationRoot, mode, force, keepBranch, previewReport, observer);
-				writeCommandResult({ version: 1, command: "finish", dryRun: true, mode, plans, skipped, basedOnLocalRefs: mode === "gone" }, json, display?.finish() ?? "");
-			} catch (error) {
-				display?.abort();
-				if (json) throw error;
-				const failure = new CliError(cleanupDiagnostic(error instanceof Error ? error.message : String(error)), error instanceof CliError ? error.exitCode : 1);
-				failure.cause = error; failure.color = options.color;
-				throw failure;
-			}
-		};
-		if (json) inspect(); else withInspection("Inspecting cleanup preview", false, options, inspect);
-		return;
-	}
-	const apply = (progress?: InspectionProgress) => runPhase(report, "bulk-cleanup", () =>
-		withOperationLock(root, "finish", () => {
-			assertPrimaryCheckout(root);
-			const slugs = metadataSlugs(root);
-			let candidates = slugs;
-			const preflightSkipped: string[] = [];
-			const outcomes: CleanupOutcome[] = [];
-			if (mode === "gone") {
-				const records: SessionMetadata[] = [];
-				for (const slug of slugs) {
-					try {
-						records.push(readMetadata(root, slug));
-					} catch (error) {
-						if (stateFirst) outcomes.push({ slug, outcome: "refused", reason: "unresolved-evidence", problem: error instanceof Error ? error.message : String(error) });
-						preflightSkipped.push(
-							`${slug}: ${error instanceof Error ? error.message : String(error)}`,
-						);
-					}
-				}
-				for (const remote of new Set(records.flatMap(sessionRemotes))) {
-					const fetched = run(
-						"git",
-						["fetch", "--prune", remote],
-						root,
-						stateFirst && !options.verbose ? "pipe" : "inherit",
-					);
-					if (fetched.status !== 0) {
-						throw new CliError([`Could not fetch ${remote}.`, ...(stateFirst && !options.verbose ? [fetched.stdout, fetched.stderr, fetched.errorCode] : [])].filter(Boolean).join("\n"));
-					}
-				}
-				candidates = records
-					.filter((record) => branchUpstreamIsGone(root, record.branch))
-					.map((record) => record.slug);
-			}
-			if (!yes && !process.stdin.isTTY) confirmBulkFinish(mode, candidates.length, yes, keepBranch);
-			if (!yes && !candidates.length && !outcomes.length) {
-				progress?.flush();
-				process.stdout.write(new BatchOutput([], options, "Bulk cleanup", { emptyLabel: "No selected resources" }).finish([]));
-				return;
-			}
-			const reviews = !yes ? candidates.map((slug) => reviewBulkScope(root, invocationRoot, slug, force, keepBranch, report)) : [];
-			const assets = !yes ? new FinishOutput(options) : undefined;
-			if (assets) {
-				progress?.flush();
-				assets.planBulk(mode === "gone" ? "gone-upstream bulk" : "bulk", [...reviews, ...outcomes.filter((outcome) => !candidates.includes(outcome.slug)).map((outcome) => ({ slug: outcome.slug, problem: outcome.problem }))], force);
-				if (candidates.length && !assets.confirm(force)) throw new CliError("Finish cancelled.");
-				assets.begin();
-				for (const outcome of outcomes) assets.bulkResource(outcome);
-			}
-			const entries = stateFirst ? slugs.filter((slug) => candidates.includes(slug) || outcomes.some((outcome) => outcome.slug === slug)).map((slug) => {
-				try { return { slug, worktreePath: readMetadata(root, slug).worktreePath }; } catch { return { slug }; }
-			}) : [];
-			let deletedBranches = 0;
-			const display = yes ? new BatchOutput(entries, options, `Bulk ${mode === "gone" ? "gone-upstream " : ""}cleanup`, {
-				disposition: () => keepBranch ? "branches preserved" : `${deletedBranches} branch deletion${deletedBranches === 1 ? "" : "s"} confirmed`, emptyLabel: "No selected resources",
-			}) : undefined;
-			progress?.flush(); display?.start();
-			for (const outcome of outcomes) display?.complete(outcome);
-			let finished = 0;
-			const skipped = [...preflightSkipped];
-			for (const slug of candidates) {
-				display?.checking(slug);
-				const observer = observeBulkCleanup(slug, entries.find((entry) => entry.slug === slug)?.worktreePath, display, () => deletedBranches++, assets);
-				try {
-					if (assets) {
-						const reviewed = reviews.find((review) => review.slug === slug)!;
-						if (reviewed.problem) throw new CliError(reviewed.problem);
-						if (bulkScopeSnapshot(root, invocationRoot, slug, force, keepBranch, report).fingerprint !== reviewed.fingerprint) throw new CliError("Bulk target changed; review a fresh plan. No resources changed for this target.");
-					}
-					if (force) {
-						forceFinishUnlocked(root, invocationRoot, slug, true, keepBranch, observer?.output, options.verbose);
-					} else {
-						finishUnlocked(root, invocationRoot, slug, true, keepBranch, undefined, report, observer?.output, options.verbose);
-					}
-					finished += 1;
-					if (observer) { const outcome = observer.result(); outcomes.push(outcome); display?.complete(outcome); assets?.bulkResource(outcome); }
-				} catch (error) {
-					if (observer) { const outcome = observer.result(error); outcomes.push(outcome); display?.complete(outcome); assets?.bulkResource(outcome); }
-					skipped.push(
-						`${slug}: ${error instanceof Error ? error.message : String(error)}`,
-					);
-				}
-			}
-			if (assets) { process.stdout.write(assets.finishBulk(outcomes)); return; }
-			if (display) { process.stdout.write(display.finish(outcomes)); return; }
-			for (const problem of skipped) {
-				process.stderr.write(`[agent-session] SKIPPED ${problem}\n`);
-			}
-			process.stdout.write(
-				`Finished ${finished} session(s); skipped ${skipped.length}.\n`,
-			);
-		}),
-	);
-	if (stateFirst) withInspection("Inspecting bulk cleanup", false, options, (progress) => { if (options.verbose) progress.flush(); apply(progress); });
-	else apply();
 }
