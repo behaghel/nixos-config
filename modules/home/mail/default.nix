@@ -36,6 +36,9 @@ let
 
   syncArtefacts = import ./sync.nix {
     inherit pkgs lib config maildir;
+    accountGroups = lib.unique (lib.concatMap
+      (account: builtins.attrNames account.mbsync.groups)
+      (builtins.attrValues mailAccounts));
     stampFile = cfg.stampFile;
     statusFile = cfg.statusFile;
   };

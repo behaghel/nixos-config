@@ -20,6 +20,21 @@ Adding or rotating a mail secret requires updating `pass` and running Home Manag
 
 Gmail Inbox and Starred channels synchronize independently. Inbox flag propagation carries the IMAP `Flagged` marker used by Gmail Starred; local synchronization of Gmail All Mail is intentionally disabled.
 
+## Sync freshness
+
+The scheduled wrapper runs each account group separately. Check
+`~/.cache/mail-sync/accounts/<account>.json` (or the equivalent under the XDG
+cache home) for the account's last attempt, last success, and latest result.
+Timestamps are Unix seconds. A failed or timed-out account does not stop the
+remaining groups. A password error calls for checking that account's stored
+app password; an interrupted IMAP connection can be retried on the next run.
+The wrapper gives each mbsync attempt five minutes before timing it out.
+
+The existing `status.json` and `last` still report aggregate health: `last`
+advances only when every group succeeds. A successful account sync does not
+mean mu has indexed the new mail. Check `mu info store` for the default index
+and `mu info --muhome <other-index> store` for an independent index.
+
 ## Work Maildir recovery
 
 Maildir holds the original messages; mu indexes are rebuildable. Back up the
