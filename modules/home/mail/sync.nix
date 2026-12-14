@@ -1,11 +1,11 @@
-{ pkgs, lib, config, maildir, stampFile, statusFile }:
+{ pkgs, lib, config, maildir, stampFile, statusFile, accountGroups ? [ ] }:
 let
   gpgBin = "${config.programs.gpg.package}/bin";
   expectSmartcard = config.programs.gpg.expectSmartcard;
   isDarwin = pkgs.stdenv.isDarwin;
   runtimeInputs =
-    [ pkgs.isync pkgs.mu pkgs.coreutils pkgs.gawk ]
-    ++ lib.optionals (!isDarwin) [ pkgs.pass config.programs.gpg.package pkgs.util-linux ];
+    [ pkgs.isync pkgs.mu pkgs.coreutils pkgs.gawk pkgs.jq ]
+    ++ (if isDarwin then [ pkgs.flock ] else [ pkgs.util-linux pkgs.pass config.programs.gpg.package ]);
   # macOS credentials come from Keychain, not the smartcard-backed pass store.
   smartcardGuard = lib.optionalString (!isDarwin && expectSmartcard) ''
     if [ "''${MAIL_SYNC_SKIP_SMARTCARD:-0}" != 1 ]; then
@@ -32,6 +32,8 @@ let
     MAILDIR="''${MAIL_SYNC_MAILDIR-$MAILDIR_DEFAULT}"
     STAMP_FILE="''${MAIL_SYNC_STAMP_FILE-$STAMP_DEFAULT}"
     STATUS_FILE="''${MAIL_SYNC_STATUS_FILE-$STATUS_DEFAULT}"
+    SYNC_TIMEOUT="''${MAIL_SYNC_TIMEOUT:-5m}"
+    ACCOUNT_GROUPS=(${lib.escapeShellArgs accountGroups})
     AUTOCORRECT_BIN="''${MAIL_SYNC_AUTOCORRECT_BIN-${mailSyncAutocorrectScript}/bin/mail-sync-autocorrect}"
     AUTOCORRECT_FLAG="''${MAIL_SYNC_AUTOCORRECT:-0}"
     AUTOCORRECT_DRY_RUN="''${MAIL_SYNC_AUTOCORRECT_DRY_RUN:-0}"
@@ -69,34 +71,30 @@ USAGE
       local message="$2"
       local success_ts="$3"
       local attempt_ts="$4"
-      local target="$STATUS_FILE"
-      local dir
-      dir="$(dirname "$target")"
-      mkdir -p "$dir"
-      cat >"$target.tmp" <<EOF
+      local target="''${5:-$STATUS_FILE}"
+      local tmp
+      mkdir -p "$(dirname "$target")"
+      tmp=$(mktemp "$target.XXXXXX")
+      cat >"$tmp" <<EOF
 {"status":"$status","message":"$message","last_attempt":$attempt_ts,"last_success":$success_ts}
 EOF
-      mv "$target.tmp" "$target"
+      mv "$tmp" "$target"
     }
 
     LOCKFILE_DEFAULT="${config.xdg.runtimeDir or (config.home.homeDirectory + "/.cache")}/mail-sync.lock"
     LOCKFILE="''${MAIL_SYNC_LOCKFILE-$LOCKFILE_DEFAULT}"
     mkdir -p "$(dirname "$LOCKFILE")"
-    if command -v flock >/dev/null 2>&1 && [ "''${MAIL_SYNC_LOCKED:-0}" != 1 ]; then
-      wait_mode="''${MAIL_SYNC_WAIT:-0}"
-      if [ "$wait_mode" = 1 ]; then
-        exec env MAIL_SYNC_LOCKED=1 flock "$LOCKFILE" "$0" "$@"
-      else
-        if env MAIL_SYNC_LOCKED=1 flock -n "$LOCKFILE" "$0" "$@"; then
-          exit 0
-        else
-          [ "$VERBOSE" = 1 ] && echo "mail-sync: another sync is already running, skipping" >&2 || true
-          exit 0
-        fi
+    if [ "''${MAIL_SYNC_LOCKED:-0}" != 1 ]; then
+      if [ "''${MAIL_SYNC_WAIT:-0}" = 1 ]; then
+        exec env MAIL_SYNC_LOCKED=1 flock -o "$LOCKFILE" "$0" "$@"
       fi
-    fi
-    if [ "''${MAIL_SYNC_LOCKED:-0}" = 1 ]; then
-      export MAIL_SYNC_LOCKED=1
+      lock_result=0
+      env MAIL_SYNC_LOCKED=1 flock -o -n -E 75 "$LOCKFILE" "$0" "$@" || lock_result=$?
+      if [ "$lock_result" -eq 75 ]; then
+        [ "$VERBOSE" = 1 ] && echo "mail-sync: another sync is already running, skipping" >&2 || true
+        exit 0
+      fi
+      exit "$lock_result"
     fi
 
     while [ "$#" -gt 0 ]; do
@@ -187,58 +185,77 @@ EOF
       env MAIL_SYNC_ROOT="$MAILDIR" "$AUTOCORRECT_BIN" --force "''${scope_arg[@]}"
     fi
 
-    run_mbsync() {
-      "$MBSYNC_BIN" -a 2>&1
-    }
-
-    autocorrect_attempts=0
-    max_autocorrect_attempts="''${MAIL_SYNC_AUTOCORRECT_MAX:-0}"
-    case "$max_autocorrect_attempts" in
-      ""|*[!0-9]*) max_autocorrect_attempts=0 ;;
-    esac
-    previous_sync_log=""
-    while true; do
-      if sync_log="$(run_mbsync)"; then
-        break
-      fi
-      if [ "$AUTOCORRECT_FLAG" = 1 ]; then
-        if [ "$max_autocorrect_attempts" -gt 0 ] && [ "$autocorrect_attempts" -ge "$max_autocorrect_attempts" ]; then
-          echo "mail-sync: reached autocorrect attempt limit ($max_autocorrect_attempts)" >&2
-          printf '%s\n' "$sync_log" >&2
-          if command -v notify-send >/dev/null 2>&1; then
-            notify-send "📭 Mail sync failed after autocorrect limit" "$(printf '%s\n' "$sync_log" | tail -n 20)" -i dialog-error || true
-          fi
-          exit 1
+    sync_target() {
+      local group="$1" code attempts=0 previous_log=""
+      local max_attempts="''${MAIL_SYNC_AUTOCORRECT_MAX:-2}"
+      case "$max_attempts" in
+        ""|*[!0-9]*) max_attempts=2 ;;
+      esac
+      while true; do
+        if target_log="$(timeout --kill-after=10s "$SYNC_TIMEOUT" "$MBSYNC_BIN" "$group" 2>&1)"; then
+          return 0
+        else
+          code=$?
         fi
-        if [ "$sync_log" = "$previous_sync_log" ]; then
-          echo "mail-sync: duplicate UID errors unchanged after autocorrect; aborting" >&2
-          printf '%s\n' "$sync_log" >&2
-          if command -v notify-send >/dev/null 2>&1; then
-            notify-send "📭 Mail sync failed after autocorrect" "$(printf '%s\n' "$sync_log" | tail -n 20)" -i dialog-error || true
-          fi
-          exit 1
-        fi
-        if autocorrect_log "$sync_log"; then
-          autocorrect_attempts=$((autocorrect_attempts + 1))
-          previous_sync_log="$sync_log"
-          if [ "$max_autocorrect_attempts" -gt 0 ]; then
-            echo "mail-sync: UID conflicts corrected; retrying mbsync ($autocorrect_attempts/$max_autocorrect_attempts)" >&2
-          else
-            echo "mail-sync: UID conflicts corrected; retrying mbsync ($autocorrect_attempts)" >&2
-          fi
+        case "$code:$target_log" in
+          124:*|137:*) target_error="sync timed out" ;;
+          *"Application-specific password required"*) target_error="application-specific password required" ;;
+          *"No space left on device"*) target_error="no space left on device" ;;
+          *"unexpected EOF"*|*"unexpected eof"*|*"timed out"*) target_error="IMAP connection interrupted" ;;
+          *) target_error="sync failed" ;;
+        esac
+        # Retry only failures for which the existing UID repair can help.
+        if [ "$target_error" = "sync failed" ] && [ "$AUTOCORRECT_FLAG" = 1 ] \
+          && [ "$attempts" -lt "$max_attempts" ] && [ "$target_log" != "$previous_log" ] \
+          && autocorrect_log "$target_log"; then
+          attempts=$((attempts + 1))
+          previous_log="$target_log"
+          echo "mail-sync [$group]: UID conflicts corrected; retrying ($attempts/$max_attempts)" >&2
           continue
         fi
+        printf 'mail-sync [%s]: %s\n%s\n' "$group" "$target_error" "$target_log" >&2
+        return 1
+      done
+    }
+
+    sync_log=""
+    failures=""
+    if [ "''${#ACCOUNT_GROUPS[@]}" -eq 0 ]; then
+      ACCOUNT_GROUPS=(-a)
+    fi
+    for group in "''${ACCOUNT_GROUPS[@]}"; do
+      if [ "$group" = -a ]; then
+        if sync_target "$group"; then
+          sync_log="$target_log"
+        else
+          failures="$target_error"
+        fi
+        continue
       fi
-      printf '%s\n' "$sync_log" >&2
-      # Notify on failure: Linux via notify-send; macOS via hub-notify.
-      if command -v hub-notify >/dev/null 2>&1; then
-        hub-notify "Mail sync failed" "$(printf '%s' "$sync_log" | tail -n 5)" || true
-      elif command -v notify-send >/dev/null 2>&1; then
-        notify-send "📭 Mail sync failed" "$(printf '%s\n' "$sync_log" | tail -n 20)" -i dialog-error || true
+      account_status="$(dirname "$STATUS_FILE")/accounts/$group.json"
+      account_attempt=$(date +%s)
+      account_success=0
+      if [ -f "$account_status" ]; then
+        account_success=$(jq -er '.last_success | numbers' "$account_status" 2>/dev/null) || account_success=0
       fi
-      write_status "failed" "sync failed" "$last_success" "$last_attempt"
-      exit 1
+      write_status running starting "$account_success" "$account_attempt" "$account_status"
+      if sync_target "$group"; then
+        write_status ok synced "$(date +%s)" "$account_attempt" "$account_status"
+        sync_log="$sync_log"$'\n'"$target_log"
+      else
+        write_status failed "$target_error" "$account_success" "$account_attempt" "$account_status"
+        failures="''${failures:+$failures$'\n'}$group: $target_error"
+      fi
     done
+    if [ -n "$failures" ]; then
+      write_status failed "sync failed" "$last_success" "$last_attempt"
+      if command -v hub-notify >/dev/null 2>&1; then
+        hub-notify "Mail sync failed" "$failures" || true
+      elif command -v notify-send >/dev/null 2>&1; then
+        notify-send "📭 Mail sync failed" "$failures" -i dialog-error || true
+      fi
+      exit 1
+    fi
     if [ "$VERBOSE" = 1 ] || [ "''${MAIL_SYNC_DEBUG-}" = 1 ]; then
       printf '%s\n' "$sync_log"
     fi

@@ -73,8 +73,8 @@ export PASS_KEYCHAIN_BIN="$(nix build --no-link --print-out-paths --impure --exp
     pkgs = flake.inputs.nixpkgs.legacyPackages.${system};
   }")/bin/pass-keychain"
 
-# Exercise both platform branches with native executables and fake GPG.  The
-# Linux fixture substitutes coreutils for util-linux; tests bypass file locking.
+# Exercise both platform branches with native executables and fake GPG. Use
+# the portable flock implementation in place of Linux util-linux on the host.
 platform_expr=$(cat <<'EOF'
 let
   flake = builtins.getFlake ("git+file://" + toString ./.);
@@ -97,13 +97,14 @@ let
   makeSync = isDarwin: (import ./modules/home/mail/sync.nix {
     pkgs = pkgs // {
       stdenv = pkgs.stdenv // { inherit isDarwin; };
-      util-linux = pkgs.coreutils;
+      util-linux = pkgs.flock;
     };
     lib = pkgs.lib;
     config = {
       programs.gpg = { package = gpg; expectSmartcard = true; };
       home.homeDirectory = "/tmp/mail-sync-platform-tests";
     };
+    accountGroups = [ "gmail" "work" ];
     maildir = "/tmp/mail-sync-platform-tests/mail";
     stampFile = "/tmp/mail-sync-platform-tests/stamp";
     statusFile = "/tmp/mail-sync-platform-tests/status.json";
