@@ -20,6 +20,71 @@ Adding or rotating a mail secret requires updating `pass` and running Home Manag
 
 Gmail Inbox and Starred channels synchronize independently. Inbox flag propagation carries the IMAP `Flagged` marker used by Gmail Starred; local synchronization of Gmail All Mail is intentionally disabled.
 
+## Work Maildir recovery
+
+Maildir holds the original messages; mu indexes are rebuildable. Back up the
+whole `~/Mail/work` subtree, including local archives, `T`-flagged files, and
+hidden mbsync state. Do not send personal accounts or mu caches to the work
+Drive. This runbook is manual; it does not change mail sync or set up a timer.
+
+1. From the repository, open a shell with the pinned backup tools:
+
+   ```sh
+   nix shell --inputs-from . --no-write-lock-file nixpkgs#restic nixpkgs#rclone
+   ```
+
+2. In `rclone config`, create a Google Drive remote named `mail-work-drive`
+   with the work account, a reusable OAuth client, and the `drive.file`
+   scope. Keep the rclone config private and OAuth client details recoverable
+   off this Mac. Recovery needs the same client and account access. Do not use
+   the Finder-mounted Drive folder as the repository: it can stage data on
+   this disk, and a local write does not prove a remote commit.
+3. Set the repository and initialize it once. Enter a unique restic password
+   interactively and save it somewhere recoverable after disk loss, separate
+   from the repository. Never put it in Git or in command arguments.
+
+   ```sh
+   export RESTIC_REPOSITORY=rclone:mail-work-drive:nixos-config-work-mail
+   restic --no-cache init
+   ```
+
+4. Before taking a migration baseline, use a stable source: pause scheduled
+   sync (including health-triggered sync and IMAP notifications, if enabled),
+   wait for active syncs to finish, and stop client actions that write Maildir.
+   Run the backup, record its snapshot ID, then resume normal operation. Treat
+   a nonzero backup exit as incomplete, even if a snapshot was created.
+
+   ```sh
+   restic --no-cache backup "$HOME/Mail/work"
+   restic --no-cache snapshots
+   ```
+
+5. Set `snapshot_id` to the recorded ID. Restore into an empty temporary
+   directory, never into `~/Mail`. If disk space is tight, verify an Inbox
+   sample as below. Omit `--include` for a full restore on a volume with enough
+   space. After a successful restore, disconnect the network and build a fresh
+   index. The restore reproduces the backed-up absolute path under the target.
+
+   ```sh
+   umask 077
+   restore=$(mktemp -d "${TMPDIR:-/tmp}/work-mail-restore.XXXXXX")
+   restic --no-cache restore "$snapshot_id" --verify --target "$restore" \
+     --include "$HOME/Mail/work/inbox"
+   ```
+
+   ```sh
+   mu init --muhome "$restore/mu" --maildir "$restore$HOME/Mail" &&
+   mu index --muhome "$restore/mu" &&
+   mu find --muhome "$restore/mu" --maxnum 1 --fields g \
+     'maildir:/work/inbox AND flag:trashed AND flag:attach'
+   ```
+
+   A result containing `T` confirms the index can find a deleted-flagged
+   message that has an attachment. You can also open a known message and its
+   attachment. Keep the restore private and remove the test copy when finished.
+   Do not let mbsync operate on restored state until it is reconciled with the
+   provider. No automatic snapshot expiry is configured by this runbook.
+
 ## Mail tray prerequisites (Ubuntu)
 
 For the mail tray icon to work on Ubuntu with the real AppIndicator/GTK backend, install:
