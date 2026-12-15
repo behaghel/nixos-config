@@ -44,6 +44,8 @@ EOF
 
 runpath=$(nix build --no-link --print-out-paths --impure --expr "$run_expr")
 export MAIL_SYNC_RUN_BIN="$runpath/bin/mail-sync-run"
+isync_path=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#isync)
+export MAIL_SYNC_TEST_MBSYNC="$isync_path/bin/mbsync"
 
 keychain_expr=$(cat <<EOF
 let

@@ -123,6 +123,64 @@ EOF
   [ -f "$autocorrect_marker" ]
 }
 
+@test "work history retains complete mail without pushing or following deletions" {
+  # Only extract the generated policy. Neither production store is accessible
+  # to the mbsync process: both ends of this test are disposable Maildirs.
+  local policy fixture far near original saved
+  local rendered
+  rendered=$(set -o pipefail; nix --extra-experimental-features dynamic-derivations eval --raw '.#homeConfigurations.hubertbehaghel.config.xdg.configFile."isyncrc".text' |
+    awk '/^Channel work-history-all$/ {active=1; next} /^$/ {active=0} active {print}')
+  if [[ "$OSTYPE" == linux* ]]; then
+    [ -z "$rendered" ]
+    return
+  fi
+  policy=$rendered
+  grep -Fxq 'Far ":work-remote:[Gmail]/All Mail"' <<<"$policy"
+  grep -Fxq 'Near :work-local:history' <<<"$policy"
+  grep -Fxq 'Sync PullNew' <<<"$policy"
+  grep -Fxq 'Expunge None' <<<"$policy"
+  grep -Fxq 'Create Near' <<<"$policy"
+  grep -Fxq 'CopyArrivalDate yes' <<<"$policy"
+  fixture="$MAIL_SYNC_TEST_ROOT/fixture.conf"
+  far="$MAIL_SYNC_TEST_ROOT/far"
+  near="$MAIL_SYNC_TEST_ROOT/near"
+  mkdir -p "$far/all/"{cur,new,tmp} "$near"
+  cat >"$fixture" <<EOF
+SyncState *
+MaildirStore source
+Path $far/
+SubFolders Verbatim
+
+MaildirStore dest
+Path $near/
+SubFolders Verbatim
+
+Channel test
+Far :source:all
+Near :dest:history
+EOF
+  grep -E '^(Sync|Create|Remove|Expunge|CopyArrivalDate|MaxMessages|MaxSize) ' <<<"$policy" >>"$fixture"
+  original="$MAIL_SYNC_TEST_ROOT/original"
+  printf 'From: a@example.invalid\nMessage-ID: <retained@example.invalid>\nSubject: fixture\n\nOriginal body.\n' >"$original"
+  cp "$original" "$far/all/new/synthetic"
+  "$MAIL_SYNC_TEST_MBSYNC" -c "$fixture" test
+  saved=$(find "$near/history/cur" "$near/history/new" -type f)
+  # isync adds its own transfer header; retain and compare every other byte.
+  grep -v '^X-TUID: ' "$saved" | cmp "$original" -
+  cp "$saved" "$MAIL_SYNC_TEST_ROOT/captured"
+  local remote
+  remote=$(find "$far/all/cur" "$far/all/new" -type f)
+  mv "$remote" "$far/all/cur/$(basename "${remote%:2,*}"):2,T"
+  cp "$original" "$near/history/new/local-only"
+  "$MAIL_SYNC_TEST_MBSYNC" -c "$fixture" test
+  cmp "$MAIL_SYNC_TEST_ROOT/captured" "$saved"
+  [ "$(find "$far/all/cur" "$far/all/new" -type f | wc -l)" -eq 1 ]
+  rm "$far/all/cur/$(basename "${remote%:2,*}"):2,T"
+  "$MAIL_SYNC_TEST_MBSYNC" -c "$fixture" test
+  cmp "$MAIL_SYNC_TEST_ROOT/captured" "$saved"
+  [ -z "$(find "$far/all/cur" "$far/all/new" -type f)" ]
+}
+
 @test "force uid resync scrubs entire maildir" {
   local maildir="$MAIL_SYNC_TEST_ROOT/force"
   mkdir -p "$maildir/work/archive/cur"
