@@ -64,6 +64,7 @@ in
   imports = [ ./imapnotify.nix ];
 
   options.hub.mail = {
+    workHistory = mkEnableOption "a manual All Mail download for the work account";
     enable = mkOption {
       description = "Enable mails";
       type = types.bool;
@@ -150,7 +151,24 @@ in
 
     accounts.email = {
       maildirBasePath = maildir;
-      accounts = mailAccounts;
+      accounts = mkMerge [
+        mailAccounts
+        # Keep the initial import outside both the scheduled account groups
+        # and the ordinary `mbsync work` path used by mail clients.
+        (mkIf cfg.workHistory {
+          work.mbsync.groups.work-history.channels.all = {
+            farPattern = "[Gmail]/All Mail";
+            nearPattern = "history";
+            extraConfig = {
+              Sync = "PullNew";
+              Create = "Near";
+              Remove = "None";
+              Expunge = "None";
+              CopyArrivalDate = "yes";
+            };
+          };
+        })
+      ];
     };
 
     systemd.user.services.mail-sync = lib.mkIf pkgs.stdenv.isLinux {

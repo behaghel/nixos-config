@@ -18,7 +18,37 @@ Adding or rotating a mail secret requires updating `pass` and running Home Manag
 
 ## Mailbox scope
 
-Gmail Inbox and Starred channels synchronize independently. Inbox flag propagation carries the IMAP `Flagged` marker used by Gmail Starred; local synchronization of Gmail All Mail is intentionally disabled.
+Gmail Inbox and Starred channels synchronize independently. Inbox flag propagation carries the IMAP `Flagged` marker used by Gmail Starred.
+
+### Work history pilot (macOS)
+
+`hub.mail.workHistory` adds a separate `work-history` group for the work
+account. The ordinary `work` group and scheduled wrapper do not run it.
+**Avoid `mbsync -a`**: it runs all channels, including this import and the
+ordinary bidirectional channels.
+
+After activation, confirm `~/Mail/work/history` is unused before the first
+import. With a verified backup and enough disk space for messages and both
+indexes, run `mbsync work-history` in a terminal. The first run downloads all
+messages exposed by Gmail All Mail, including copies of some working-folder
+messages. If interrupted or throttled, let the provider recover and rerun the
+same command. Keep the Maildir and its state together; do not reset UIDs,
+expunge or use the UID repair tools to restart the import.
+
+`Sync PullNew` copies new messages with their initial flags, not later flag
+changes or disappearances. It never pushes local changes. Maildir stores MIME
+messages, not exact IMAP wire bytes: isync can normalize line endings and add
+`X-TUID`. Treat `/work/history` as read-only in clients. It is not immutable;
+local deletions are not automatically repaired. Keep using `/work/archive`
+for ordinary refile actions. A retained copy can still appear after trashing
+another copy. History flags do not describe current Inbox or Trash membership.
+
+Check a known old message offline after refreshing each index. For example,
+`mu find --fields g --maxnum 1 'maildir:/work/history'` should return flags
+if indexed mail has flags. Compare the number of files under `history/cur`
+and `history/new` with the provider inventory, allowing for intervening mail.
+Take a new work backup after verification: older snapshots predate history.
+The pilot needs another manual pull to capture subsequent arrivals.
 
 ## Sync freshness
 

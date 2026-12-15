@@ -30,7 +30,6 @@ let
       farSent = if lang == "fr" then "[Gmail]/Messages envoyés" else "[Gmail]/Sent Mail";
       farTrash = if lang == "fr" then "[Gmail]/Corbeille" else "[Gmail]/Trash";
       farStarred = if lang == "fr" then "[Gmail]/Important" else "[Gmail]/Starred";
-      farAll = if lang == "fr" then "[Gmail]/Tous les messages" else "[Gmail]/All Mail";
       farSpam = "[Gmail]/Spam";
       base = mkBaseAccount { address = email; userName = email; inherit authMechs passwordCommand; };
     in
@@ -49,7 +48,6 @@ let
         expunge = "both";
         groups.${name}.channels = {
           inbox = { patterns = [ "INBOX" ]; extraConfig = { CopyArrivalDate = "yes"; Sync = "All"; }; };
-          # all    = { farPattern = farAll;      nearPattern = "archive"; extraConfig = { CopyArrivalDate = "yes"; Create = "Near"; Sync = "Push"; }; };
           starred = { farPattern = farStarred; nearPattern = "starred"; extraConfig = { CopyArrivalDate = "yes"; Create = "Near"; Sync = "All"; }; };
           trash = { farPattern = farTrash; nearPattern = "trash"; extraConfig = { CopyArrivalDate = "yes"; Create = "Near"; Sync = "All"; }; };
           sent = { farPattern = farSent; nearPattern = "sent"; extraConfig = { CopyArrivalDate = "yes"; Create = "Near"; Sync = "Pull"; }; };
