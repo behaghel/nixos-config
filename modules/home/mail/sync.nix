@@ -46,8 +46,10 @@ let
     usage() {
       cat <<'USAGE'
 mail-sync-run [--autocorrect-mbsync] [--force-uid-resync[=PATH]]
+mail-sync-run --work-history
 
 Options:
+  --work-history         Pull only initialized work history; never repair UIDs.
   --autocorrect-mbsync   Attempt to fix duplicate UID errors by running mail-sync-autocorrect, then rerun mbsync.
   --force-uid-resync[=PATH]
                          Scrub all ,U=<n> markers before syncing. Optional PATH limits the scrub to a subdirectory.
@@ -83,6 +85,13 @@ EOF
 
     LOCKFILE_DEFAULT="${config.xdg.runtimeDir or (config.home.homeDirectory + "/.cache")}/mail-sync.lock"
     LOCKFILE="''${MAIL_SYNC_LOCKFILE-$LOCKFILE_DEFAULT}"
+    history_only=0
+    if [ "$#" -eq 1 ] && [ "$1" = --work-history ]; then
+      history_only=1
+      LOCKFILE="$LOCKFILE.history"
+      ACCOUNT_GROUPS=(work-history)
+      AUTOCORRECT_FLAG=0
+    fi
     mkdir -p "$(dirname "$LOCKFILE")"
     if [ "''${MAIL_SYNC_LOCKED:-0}" != 1 ]; then
       if [ "''${MAIL_SYNC_WAIT:-0}" = 1 ]; then
@@ -97,6 +106,9 @@ EOF
       exit "$lock_result"
     fi
 
+    # Keep the argument through the flock re-exec. History cannot be mixed
+    # with repair options, which are parsed only for ordinary syncs.
+    if [ "$history_only" = 1 ]; then shift; fi
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --autocorrect-mbsync)
@@ -160,10 +172,11 @@ EOF
     last_attempt=$(date +%s)
     last_success=0
     [ -f "$STAMP_FILE" ] && last_success=$(cat "$STAMP_FILE" 2>/dev/null || echo 0)
-    write_status "running" "starting" "$last_success" "$last_attempt"
-    ${smartcardGuard}
-
-    mkdir -p "$MAILDIR"
+    if [ "$history_only" = 0 ]; then
+      write_status "running" "starting" "$last_success" "$last_attempt"
+      ${smartcardGuard}
+      mkdir -p "$MAILDIR"
+    fi
 
     if [ "$FORCE_UID_RESYNC" = 1 ]; then
       scope_arg=()
@@ -191,6 +204,15 @@ EOF
       case "$max_attempts" in
         ""|*[!0-9]*) max_attempts=2 ;;
       esac
+      if [ "$history_only" = 1 ]; then
+        local baseline="$MAILDIR/work/history"
+        if [ ! -s "$baseline/.mbsyncstate" ] || [ ! -s "$baseline/.uidvalidity" ] \
+          || [ ! -d "$baseline/cur" ] || [ ! -d "$baseline/new" ]; then
+          target_error="history baseline missing"
+          echo "mail-sync [$group]: $target_error; check the Maildir and restore sync state before retrying" >&2
+          return 1
+        fi
+      fi
       while true; do
         if target_log="$(timeout --kill-after=10s "$SYNC_TIMEOUT" "$MBSYNC_BIN" "$group" 2>&1)"; then
           return 0
@@ -199,6 +221,7 @@ EOF
         fi
         case "$code:$target_log" in
           124:*|137:*) target_error="sync timed out" ;;
+          *"[OVERQUOTA]"*) target_error="provider quota exceeded" ;;
           *"Application-specific password required"*) target_error="application-specific password required" ;;
           *"No space left on device"*) target_error="no space left on device" ;;
           *"unexpected EOF"*|*"unexpected eof"*|*"timed out"*) target_error="IMAP connection interrupted" ;;
@@ -248,7 +271,9 @@ EOF
       fi
     done
     if [ -n "$failures" ]; then
-      write_status failed "sync failed" "$last_success" "$last_attempt"
+      if [ "$history_only" = 0 ]; then
+        write_status failed "sync failed" "$last_success" "$last_attempt"
+      fi
       if command -v hub-notify >/dev/null 2>&1; then
         hub-notify "Mail sync failed" "$failures" || true
       elif command -v notify-send >/dev/null 2>&1; then
@@ -256,6 +281,8 @@ EOF
       fi
       exit 1
     fi
+    # The independent history report was committed in the group loop.
+    if [ "$history_only" = 1 ]; then exit 0; fi
     if [ "$VERBOSE" = 1 ] || [ "''${MAIL_SYNC_DEBUG-}" = 1 ]; then
       printf '%s\n' "$sync_log"
     fi

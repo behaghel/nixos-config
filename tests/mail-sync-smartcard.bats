@@ -17,6 +17,10 @@ setup() {
   cat >"$MAIL_SYNC_MBSYNC_BIN" <<'SCRIPT'
 #!/usr/bin/env bash
 printf 'mbsync %s\n' "$*" >>"$MAIL_SYNC_TEST_LOG"
+if [ "$*" = work-history ] && [ "${MAIL_SYNC_TEST_FAILURE-}" = quota ]; then
+  echo 'IMAP error: unexpected BYE response: [OVERQUOTA] Account exceeded command or bandwidth limits.' >&2
+  exit 1
+fi
 if [ "$*" = gmail ]; then
   case "${MAIL_SYNC_TEST_FAILURE-}" in
     auth) echo '[ALERT] Application-specific password required' >&2; exit 1 ;;
@@ -72,6 +76,40 @@ SCRIPT
   [ "$(<"$MAIL_SYNC_STAMP_FILE")" = 456 ]
   jq -e '.status == "failed" and .message == "application-specific password required" and .last_success == 123 and .last_attempt > 123' "$BATS_TEST_TMPDIR/accounts/gmail.json"
   jq -e '.status == "ok" and .last_success >= .last_attempt and .last_attempt > 0' "$BATS_TEST_TMPDIR/accounts/work.json"
+}
+
+@test "scheduled history refuses an uninitialized Maildir without touching ordinary sync" {
+  run "$MAIL_SYNC_DARWIN_BIN" --work-history
+  [ "$status" -eq 1 ]
+  [ ! -e "$MAIL_SYNC_TEST_LOG" ]
+  [ ! -e "$MAIL_SYNC_STATUS_FILE" ]
+  [ ! -e "$MAIL_SYNC_STAMP_FILE" ]
+  jq -e '.status == "failed" and .message == "history baseline missing"' "$BATS_TEST_TMPDIR/accounts/work-history.json"
+}
+
+@test "history runs only its own group and preserves its last success on quota failure" {
+  local history="$MAIL_SYNC_MAILDIR/work/history"
+  mkdir -p "$history/cur" "$history/new" "$history/tmp"
+  printf 'FarUidValidity 1\nNearUidValidity 2\nMaxPulledUid 1\n\n1 1 S\n' >"$history/.mbsyncstate"
+  printf '2\n1\n' >"$history/.uidvalidity"
+  printf 'ordinary\n' >"$MAIL_SYNC_STATUS_FILE"
+  printf '123\n' >"$MAIL_SYNC_STAMP_FILE"
+  unset MAIL_SYNC_LOCKED
+  run "$MAIL_SYNC_DARWIN_BIN" --work-history
+  [ "$status" -eq 0 ]
+  [ "$(<"$MAIL_SYNC_TEST_LOG")" = 'mbsync work-history' ]
+  [ ! -e "$MAIL_SYNC_LOCKFILE" ]
+  local report="$BATS_TEST_TMPDIR/accounts/work-history.json"
+  local success
+  success=$(jq -er 'select(.status == "ok") | .last_success' "$report")
+  [ "$success" -gt 0 ]
+  export MAIL_SYNC_TEST_FAILURE=quota
+  run "$MAIL_SYNC_DARWIN_BIN" --work-history
+  [ "$status" -eq 1 ]
+  jq -e --argjson last "$success" '.status == "failed" and .last_success == $last and .message == "provider quota exceeded"' "$report"
+  [ "$(<"$MAIL_SYNC_STATUS_FILE")" = ordinary ]
+  [ "$(<"$MAIL_SYNC_STAMP_FILE")" = 123 ]
+  [ ! -e "$BATS_TEST_TMPDIR/accounts/work.json" ]
 }
 
 @test "a timed-out account does not block the rest of the run" {

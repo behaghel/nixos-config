@@ -20,16 +20,16 @@ Adding or rotating a mail secret requires updating `pass` and running Home Manag
 
 Gmail Inbox and Starred channels synchronize independently. Inbox flag propagation carries the IMAP `Flagged` marker used by Gmail Starred.
 
-### Work history pilot (macOS)
+### Work history (macOS)
 
-`hub.mail.workHistory` adds a separate `work-history` group for the work
-account. The ordinary `work` group and scheduled wrapper do not run it.
+`hub.mail.workHistory` adds a separate `work-history` group and LaunchAgent
+`org.nixos.mail-sync-history`. Ordinary `work` sync does not run this group.
 **Avoid `mbsync -a`**: it runs all channels, including this import and the
 ordinary bidirectional channels.
 
-After activation, confirm `~/Mail/work/history` is unused before the first
+On a new machine, confirm `~/Mail/work/history` is unused before the first
 import. With a verified backup and enough disk space for messages and both
-indexes, run `mbsync work-history` in a terminal. The first run downloads all
+indexes, pause the history agent and run `mbsync work-history` in a terminal. The first run downloads all
 messages exposed by Gmail All Mail, including copies of some working-folder
 messages. If interrupted or throttled, let the provider recover and rerun the
 same command. Keep the Maildir and its state together; do not reset UIDs,
@@ -48,7 +48,18 @@ Check a known old message offline after refreshing each index. For example,
 if indexed mail has flags. Compare the number of files under `history/cur`
 and `history/new` with the provider inventory, allowing for intervening mail.
 Take a new work backup after verification: older snapshots predate history.
-The pilot needs another manual pull to capture subsequent arrivals.
+
+Once the initial import succeeds, resume the history agent. It runs on load
+and at the configured mail interval (default ten minutes). It checks for
+nonempty `.mbsyncstate` and `.uidvalidity` files and the `cur` and `new`
+directories before calling mbsync. A missing baseline requires investigation,
+not an automatic full download. Do not run a manual import concurrently.
+
+Check `~/.cache/mail-sync/accounts/work-history.json` for the latest pull
+and `~/Library/Logs/mail-sync-history.log` for details. History has its own
+lock, five-minute timeout, and success timestamp. It never uses automatic UID
+repair. Its errors do not change ordinary `work.json` or aggregate sync status.
+Provider quotas can still affect both jobs.
 
 ## Sync freshness
 
@@ -94,7 +105,7 @@ Drive. This runbook is manual; it does not change mail sync or set up a timer.
    ```
 
 4. Before taking a migration baseline, use a stable source: pause scheduled
-   sync (including health-triggered sync and IMAP notifications, if enabled),
+   sync (including the history agent, health-triggered sync and IMAP notifications, if enabled),
    wait for active syncs to finish, and stop client actions that write Maildir.
    Run the backup, record its snapshot ID, then resume normal operation. Treat
    a nonzero backup exit as incomplete, even if a snapshot was created.
