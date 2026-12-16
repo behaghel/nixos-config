@@ -64,7 +64,7 @@ in
   imports = [ ./imapnotify.nix ];
 
   options.hub.mail = {
-    workHistory = mkEnableOption "a manual All Mail download for the work account";
+    workHistory = mkEnableOption "work All Mail with separate incremental pulls after initial import";
     enable = mkOption {
       description = "Enable mails";
       type = types.bool;
@@ -349,6 +349,17 @@ in
             StartInterval = intervalSec;
             StandardOutPath = "${config.home.homeDirectory}/Library/Logs/mail-sync.log";
             StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/mail-sync.log";
+          };
+        };
+        "mail-sync-history" = mkIf cfg.workHistory {
+          enable = true;
+          config = {
+            Label = "org.nixos.mail-sync-history";
+            ProgramArguments = [ "${mailSyncScript}/bin/mail-sync-run" "--work-history" ];
+            RunAtLoad = true;
+            StartInterval = intervalSec;
+            StandardOutPath = "${config.home.homeDirectory}/Library/Logs/mail-sync-history.log";
+            StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/mail-sync-history.log";
           };
         };
         "mail-sync-health" = {
