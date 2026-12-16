@@ -141,6 +141,27 @@ Drive. This runbook is manual; it does not change mail sync or set up a timer.
    Do not let mbsync operate on restored state until it is reconciled with the
    provider. No automatic snapshot expiry is configured by this runbook.
 
+## One-time recovery of unmatched work Inbox files
+
+After importing All Mail, pause mail writers and take a verified work snapshot
+as above. From the repository, preview with
+`devenv -q shell -- python3 modules/home/mail/recover.py`. This only reports
+counts, bytes and a digest of the proposed source filenames and content.
+Review the counts. To publish, rerun with `--apply PLAN`, replacing `PLAN`
+with the reviewed digest. A changed plan requires a fresh review.
+
+This targets `T`-flagged work Inbox files whose Message-ID has no non-`T`
+counterpart in the work account's top-level Maildirs. A matching ID is a
+conservative reason to skip a file, not proof of identical content. Missing
+IDs are reported and skipped. Nothing is removed from the Inbox. The tool
+publishes a new `~/Mail/work/recovered` Maildir with private, byte-verified
+copies, preserving timestamps and other flags but not filename UID markers.
+It refuses to merge into an existing destination. No channel targets this
+folder. Resume the jobs and refresh the indexes. Confirm that the expected
+count is searchable using `maildir:/work/recovered AND NOT flag:trashed`
+without duplicate suppression. Include the recovered folder in the next
+work snapshot. This is not an ongoing retention policy or permission to expunge.
+
 ## Mail tray prerequisites (Ubuntu)
 
 For the mail tray icon to work on Ubuntu with the real AppIndicator/GTK backend, install:
