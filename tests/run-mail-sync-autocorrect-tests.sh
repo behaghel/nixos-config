@@ -118,4 +118,5 @@ export MAIL_SYNC_DARWIN_BIN="$(nix build --no-link --print-out-paths --impure --
 export MAIL_SYNC_LINUX_BIN="$(nix build --no-link --print-out-paths --impure --expr "($platform_expr).linux")/bin/mail-sync-run"
 export MAIL_SYNC_TEST_GPG_DIR="$(nix build --no-link --print-out-paths --impure --expr "($platform_expr).gpg")/bin"
 
+PYTHONDONTWRITEBYTECODE=1 pytest -q tests/test_mail_backup.py
 exec bats "$@" tests/mail-sync-autocorrect.bats tests/mail-keychain.bats tests/mail-sync-smartcard.bats

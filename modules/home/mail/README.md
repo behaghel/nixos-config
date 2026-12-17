@@ -81,7 +81,40 @@ and `mu info --muhome <other-index> store` for an independent index.
 Maildir holds the original messages; mu indexes are rebuildable. Back up the
 whole `~/Mail/work` subtree, including local archives, `T`-flagged files, and
 hidden mbsync state. Do not send personal accounts or mu caches to the work
-Drive. This runbook is manual; it does not change mail sync or set up a timer.
+Drive. Use the manual procedure below for initialization and migration baselines.
+
+### Daily backups on Hubert's Mac
+
+`hub.mail.workBackup` uses the existing repository, not a new one. Before
+activation, configure rclone as below and keep the repository password on the
+first line of `pass` entry `veriff/mail-backup/restic`. Home Manager promotes
+it to Login Keychain on activation. Keep an independently recoverable copy.
+Changing the pass entry alone does not rotate a restic repository password.
+
+`org.nixos.work-mail-backup` checks at login/load and about hourly (3,700 s).
+The first eligible check takes a snapshot; subsequent snapshots are due 24 h
+after success. It requires the inbox, archive, history, recovered and history
+state baseline. It defers if either sync lock is busy. During a backup the two
+scheduled syncs can be delayed for up to 30 minutes. This does not freeze
+mu4e, other clients or manual mbsync commands. These are rolling file backups,
+not atomic migration baselines. No automatic expiry, pruning or restore.
+
+Check the agent and last result without retrieving the password:
+
+```sh
+launchctl print "gui/$(id -u)/org.nixos.work-mail-backup" | grep -E 'state =|last exit code'
+jq . "${XDG_STATE_HOME:-$HOME/.local/state}/work-mail-backup/status.json"
+```
+
+`ok` records the snapshot ID and Unix completion time. `sync-busy` defers;
+`partial`, `timeout`, `source-incomplete`, `missing-summary` and
+`restic-error-<code>` preserve the previous success and trigger a notification
+on transition. Check `~/Library/Logs/work-mail-backup.log` for status changes.
+If no recent success, check the source, Keychain and rclone access. A partial
+snapshot is not a successful backup. For first acceptance, use the restore
+procedure below with the reported snapshot and include `work/recovered`.
+
+### Manual baseline and recovery
 
 1. From the repository, open a shell with the pinned backup tools:
 

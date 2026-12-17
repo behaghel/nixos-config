@@ -36,7 +36,9 @@ in
   hub.mail = {
     enable = true;
     workHistory = !isLinux;
-    keychainPassEntries = import ./mail-pass-entries.nix;
+    workBackup = !isLinux;
+    keychainPassEntries = (import ./mail-pass-entries.nix)
+      ++ lib.optional (!isLinux) "veriff/mail-backup/restic";
   } // lib.optionalAttrs isLinux {
     imapnotify = {
       enable = true;
