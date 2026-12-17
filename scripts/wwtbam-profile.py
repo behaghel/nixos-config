@@ -64,6 +64,8 @@ def launcher(name, mode):
         out.write('#!/bin/zsh\n')
         out.write(f'export PATH={shlex.quote(":".join(paths))}:"$PATH"\n')
         out.write('export WWTBAM_PACK="${0:A:h}"\n')
+        if mode == 'live' and os.getenv('WWTBAM_MEET_CLOSE') == '1':
+            out.write('export WWTBAM_MEET_CLOSE=1\n')
         out.write(f'node "$WWTBAM_PACK/controller/wwtbam-show.mjs" {mode}\n')
         out.write('if (( $? )); then read "?Show stopped. Press Return."; fi\n')
     path.chmod(0o700)
@@ -73,7 +75,8 @@ def bundle():
     # The performance must not depend on the lifetime of the Git worktree.
     dest = ROOT / 'controller'
     dest.mkdir(mode=0o700)
-    for name in ('wwtbam-show.mjs', 'wwtbam.mjs', 'obs-background.py'):
+    for name in ('wwtbam-show.mjs', 'wwtbam.mjs', 'obs-background.py',
+                 'meet-close.py'):
         shutil.copyfile(SOURCE / name, dest / name)
 
 

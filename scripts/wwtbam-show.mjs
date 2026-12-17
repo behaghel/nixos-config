@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { accessSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { emitKeypressEvents } from 'node:readline';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -93,6 +94,17 @@ export async function run(obs, cue, fade = 300) {
     await wait(fade + 150);
     background('off');
     await change(obs, meeting);
+    if (process.env.WWTBAM_MEET_CLOSE === '1') {
+      await wait(fade + 150);
+      try {
+        check(await current(obs) === meeting && (await obs('GetVirtualCamStatus')).outputActive,
+          'Expected Scene CPTO and an active OBS Virtual Camera');
+        const helper = fileURLToPath(new URL('./meet-close.py', import.meta.url));
+        execFileSync('python3', [helper, 'close'], {stdio: 'inherit', timeout: 15000});
+      } catch (error) {
+        console.warn(`OBS restored. Check Meet camera and sharing manually: ${error.message}`);
+      }
+    }
     return;
   }
   if (cue.file) {
