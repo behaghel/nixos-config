@@ -132,7 +132,9 @@ export function controller(obs) {
   };
 }
 
-export async function entrance(rig, fade, cue) {
+const defaultSeconds = 5;
+
+export async function entrance(rig, fade, cue = defaultSeconds * 1000) {
   await rig.stage();
   await rig.music();
   const deadline = rig.clock() + cue;
@@ -145,7 +147,7 @@ export async function entrance(rig, fade, cue) {
   await rig.reveal();
 }
 
-async function main([command, seconds = '3']) {
+async function main([command, seconds = defaultSeconds]) {
   requireState(['check', 'start', 'reveal'].includes(command), 'Usage: node scripts/wwtbam.mjs check | start [seconds] | reveal');
   const cue = Number(seconds) * 1000;
   requireState(cue >= 2000 && cue <= 60000, 'Cue must be 2–60 seconds');

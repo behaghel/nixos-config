@@ -19,8 +19,8 @@ function rehearsal(ready = true) {
 
 test('hold the stage through the opening fade; reveal on the music cue', async () => {
   const {rig, events} = rehearsal();
-  await entrance(rig, 300, 3000);
-  assert.deepEqual(events, ['stage', 'music', 'green', ['reveal', 3000]]);
+  await entrance(rig, 300);
+  assert.deepEqual(events, ['stage', 'music', 'green', ['reveal', 5000]]);
 });
 
 test('no automatic reveal on missing key or background error', async () => {

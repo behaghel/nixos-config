@@ -87,7 +87,7 @@ async function setCard(obs, file) {
 
 export async function run(obs, cue, fade = 300) {
   await stopMusic(obs);
-  if (cue.sound === 'Entrance') return entrance(controller(obs), fade, 3000);
+  if (cue.sound === 'Entrance') return entrance(controller(obs), fade);
   if (!cue.sound) {
     await change(obs, stage);
     await wait(fade + 150);
