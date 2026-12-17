@@ -4,7 +4,7 @@ import runpy
 import unittest
 from pathlib import Path
 
-handoff = runpy.run_path(str(Path(__file__).parents[1] / 'scripts/meet-close.py'))['handoff']
+handoff = runpy.run_path(str(Path(__file__).parents[1] / 'scripts/show-control/meet-close.py'))['handoff']
 
 
 class HandoffTest(unittest.TestCase):

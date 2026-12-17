@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { entrance, keyed } from '../scripts/wwtbam.mjs';
+import { entrance } from '../scripts/show-control/wwtbam.mjs';
+import { keyed } from '../scripts/show-control/obs.mjs';
 
 function rehearsal(ready = true) {
   const events = [];

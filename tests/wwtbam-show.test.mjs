@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cues, run, stopMusic, guard, cards, readPack, nextIndex } from '../scripts/wwtbam-show.mjs';
-import { presenter } from '../scripts/wwtbam.mjs';
+import { cues, run, stopMusic, cards, presenter, prepare } from '../scripts/show-control/wwtbam.mjs';
+import { readPack } from '../scripts/show-control/scorecard.mjs';
+import { guard, nextIndex, createRunner } from '../scripts/show-control/runner.mjs';
 
 const questions = [true, false].map((correct, i) => ({slug: `q${i}`, correct}));
 const files = ['a', 'b', 'c', 'd', 'e', 'f'];
@@ -95,6 +96,42 @@ test('a failed card update must not trigger the answer sound', async () => {
 test('back from ready never starts the show; back from entrance never replays it', () => {
   assert.equal(nextIndex(plan, -1, 'back'), -1);
   assert.equal(nextIndex(plan, 0, 'back'), -1);
+});
+
+test('a different flow can use the runner without OBS, question arithmetic or the Deck', async () => {
+  const steps = [{label:'welcome'}, {label:'talk', jump:'1'}, {label:'bye', jump:'end'}];
+  const taken = [];
+  let now = 0;
+  const send = createRunner(steps, {take: async cue => taken.push(cue.label)}, () => {}, () => now);
+  await send('1');
+  now += 1000;
+  await send('end');
+  assert.deepEqual(taken, ['talk', 'bye']);
+});
+
+test('numeric and finale shortcuts follow their cues even if the flow changes', () => {
+  const longer = [{label:'intro'}, ...plan];
+  assert.equal(nextIndex(longer, -1, '2'), 8);
+  assert.equal(nextIndex(longer, -1, '3'), -1);
+  assert.equal(nextIndex(longer, -1, 'end'), longer.length - 2);
+});
+
+test('offline rollover loads the new opening card without rebuilding the scene', async () => {
+  const writes = [];
+  const obs = async (type, data) => {
+    if (type === 'GetSceneList') return {scenes:[{sceneName:cards}]};
+    if (type === 'GetVideoSettings') return {baseWidth:1920,baseHeight:1080};
+    if (type === 'GetSceneItemList') return {sceneItems:[presenter, 'WWTBAM Card'].map(sourceName => ({sourceName,sceneItemEnabled:true}))};
+    if (type === 'GetInputSettings') return {inputKind:'image_source',inputSettings:{file:'last-year.png'}};
+    if (type === 'GetSourceActive') return {videoActive:false,videoShowing:false};
+    if (type.endsWith('Status')) return {outputActive:false};
+    writes.push({type,...data});
+  };
+  await prepare(obs, {files:['new-year.png']});
+  assert.deepEqual(writes.map(w => w.type), ['SetInputSettings']);
+  assert.equal(writes[0].inputSettings.file, 'new-year.png');
+  await assert.rejects(prepare((t,d) => t === 'GetVirtualCamStatus' ? {outputActive:true} : obs(t,d), {files:['other.png']}), /offline/);
+  assert.equal(writes.length, 1);
 });
 
 test('an incomplete pack fails before OBS is contacted', () => {
