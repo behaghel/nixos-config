@@ -7,7 +7,7 @@ description: "Collect and revalidate requirements separately from design choices
 
 ## Core Shift
 
-The spec records agreed product requirements. Agree what to build before implementation; formally accept the working slice afterward. Specification approval is not product acceptance.
+The spec records agreed product requirements. Agree what to build before implementation; accept the working slice afterward. Specification approval is not product acceptance. Use the shortest record that resolves material uncertainty: an existing issue or a brief acceptance example in the conversation may already be enough.
 
 When `domains.yaml` exists, default to the owning **domain specification**. Use an iteration spec only for temporary delivery concerns, or a system spec for durable RFC 2119 requirements that subsidiarity cannot assign to one domain.
 
@@ -40,7 +40,9 @@ Keep slice descriptions, acceptance procedures, results and progress in the conv
 | Design choice | How does the implementation meet that requirement? | Use an atomic database claim. | Code; an ADR when a significant choice needs explanation |
 | Delivery plan | How do we deliver this change? | Replace the reservation workflow in two steps. | Issue or temporary iteration spec |
 
-A real technical contract can be a requirement: a consumer may depend on a protocol, schema, or exact identity guarantee. Do not remove it merely because it is technical. Ask who depends on it and what would break if it changed. Conversely, an existing implementation, passing test, or normative “must” does not establish that the human requested that mechanism.
+A real technical contract can be a requirement: a consumer may depend on a protocol, schema, or exact identity guarantee. Ask who depends on it and what would break if it changed. An existing implementation, passing test, or normative “must” does not establish that the human requested that mechanism.
+
+**What needs to hold across cases, and what is just one good answer to this case?** Agreement on a sensible answer is not a reason to require it. For an LLM-based agent, make authority, confidentiality, and integrity guarantees explicit, along with user-specific intent the agent cannot reasonably infer. Keep useful expertise or contrasting examples as guidance; use scenarios to evaluate ordinary judgment without turning them into instructions. If neither would improve the outcome, leave the case unspecified. Use `grill-me` for consequential uncertainty, not to ratify reasonable defaults.
 
 ## Revalidate requirements as you go
 
@@ -56,11 +58,7 @@ Do not treat silence as approval or rewrite uncertain intent as an agreed requir
 
 ## When to Collect a Spec
 
-- Before writing any code for a new feature, fix, or refactor
-- When an AI agent will implement the work
-- When multiple people need to agree on what "done" means
-- When the blast radius of a change is unclear
-- When current user intent or implementation evidence calls an inherited requirement into question
+Collect or revise a spec when an unresolved outcome, contract, or boundary could change what gets built or what counts as success. For a routine fix with an agreed outcome, the existing issue or a reproduction and expected result can suffice. An AI implementor alone is not a reason to add process.
 
 ## Choose the mode
 
@@ -72,9 +70,9 @@ Do not treat silence as approval or rewrite uncertain intent as an agreed requir
 
 ## Iteration and standalone collection
 
-Iteration and standalone collection use a 6-phase conversation that moves from fuzzy intent to verifiable contract. Each phase builds on the previous. The agent reads the codebase between phases to ask informed questions.
+The six topics below are prompts, not phases to complete. Read the relevant code and existing decisions first. Skip what is already clear, combine related topics, and ask only about gaps that affect the outcome.
 
-| Phase | What | Who drives |
+| Topic | What | Who drives |
 |-------|------|------------|
 | 1. Problem | Why does this need to exist? | Human |
 | 2. Context | What code, patterns, and systems are relevant? | Agent (reads codebase) |
@@ -83,12 +81,12 @@ Iteration and standalone collection use a 6-phase conversation that moves from f
 | 5. Boundaries | What can be touched? What must not break? | Collaborative |
 | 6. Verification | How do we prove each criterion is met? | Agent proposes, human approves |
 
-→ Full framework with phase details and question banks: `references/collection-framework.md`
+→ Optional question bank: `references/collection-framework.md`
 → Patterns for writing testable acceptance criteria: `references/criteria-patterns.md`
 
 ## Iteration and standalone output format
 
-Temporary iteration and conventional standalone development specs follow this structure:
+Use this outline only when the work needs a fuller record. Omit sections that add nothing, and link to existing evidence or decisions instead of repeating them:
 
 ```
 # Spec: [Name]
@@ -140,7 +138,7 @@ Write under a path declared by `system-specs`, with `system` and `status` frontm
 2. **Decisions with rationale** — the simplest viable choices and evidence for any additional machinery; link later material amendments to ADRs
 3. **Acceptance criteria** — observable, testable outcomes (Given/When/Then)
 4. **Invariants** — what must never break
-5. **Scope boundaries** — what the implementor may and may not touch
+5. **Scope boundaries** — limits that matter, not a file inventory by default
 6. **Verification plan** — how to prove each criterion is met
 7. **Reference links** — point to docs, don't restate them
 
@@ -171,5 +169,5 @@ Before finalizing:
 
 - **"Does every acceptance criterion have a verification method?"** → If not, add one.
 - **"Can an implementor distinguish agreed requirements, design choices, and open assumptions?"** → If not, clarify; do not invent more requirements.
-- **"Could an AI agent implement from this spec and its linked contracts?"** → If not, what's missing?
+- **"Is anything missing that would change the outcome or violate a real boundary?"** → If so, clarify that gap; leave ordinary implementation choices open.
 - **"Is the scope explicit enough to prevent unintended changes?"** → If not, tighten it.

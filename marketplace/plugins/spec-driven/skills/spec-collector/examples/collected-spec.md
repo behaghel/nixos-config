@@ -1,6 +1,8 @@
-# Example: Well-Collected Spec
+# Two sizes of specification
 
-This example shows a complete spec produced by the 6-phase collection process. Each section traces back to a specific collection phase.
+**Routine fix:** “An export containing one row downloads with no data. Export a one-row fixture and check that the CSV contains its header and that row.” If that's agreed and existing contracts cover the rest, the issue can be the whole spec.
+
+The fuller example below shows a change with security, compatibility, and integration decisions worth recording. Its headings are not required for smaller changes.
 
 ---
 
@@ -39,8 +41,7 @@ Users are forced to re-authenticate every 15 minutes when their access token exp
 
 ## Invariants
 
-- All 47 existing tests in `src/auth/__tests__/` pass unchanged
-- Access token validation logic in `authenticate.ts` middleware is unchanged for non-expired tokens
+- Non-expired access tokens continue to be accepted under the existing validation contract
 - No changes to the public API response shapes of any existing endpoints
 - No new runtime dependencies
 
@@ -75,6 +76,6 @@ Users are forced to re-authenticate every 15 minutes when their access token exp
 - **Problem is concrete:** States why AND quantifies impact
 - **Decisions have rationale:** Each choice explains WHY, not just WHAT was chosen
 - **Criteria are testable:** Every AC uses Given/When/Then with observable outcomes
-- **Scope is file-level:** Clear boundaries, explicit exclusions
+- **Scope protects a real boundary:** The change stays in authentication without altering unrelated APIs or CI
 - **Verification is mapped:** Every criterion has a specific test type
-- **No implementation details:** Says what the system does, not how the code works
+- **Requirements and choices are distinct:** Storage choices are recorded separately from observable guarantees

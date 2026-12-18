@@ -20,7 +20,7 @@ Use these checks in every mode, including when reviewing an existing spec during
 - Check that agreed changes reach the owning spec in plain language. Significant design choices belong in code/linked ADRs, delivery plans in issues or iteration specs, and discussion history outside normative pages. Do not require new documents or a repository-wide backfill.
 - Preserve tests for required behavior, not tests whose only purpose is to enforce a rejected mechanism.
 
-Report only uncertainties relevant to the current work. An unresolved requirement makes dependent work not ready; it need not block unrelated work or trigger rewriting untouched specs. Do not call a spec ready merely because its sections are complete while disputed requirements are presented as agreed facts.
+Report only consequential gaps. An unresolved requirement makes dependent work not ready; it need not block unrelated work or trigger rewriting untouched specs. Do not promote examples or evaluation scenarios into requirements just to make the spec feel complete.
 
 ## Classify before verifying
 
@@ -52,17 +52,7 @@ Without a manifest, use conventional development-spec verification.
 
 ### 1. Completeness
 
-Does the spec have all required sections?
-
-| Section | Required? | Purpose |
-|---------|-----------|---------|
-| Problem | Yes | Why this work exists |
-| Decisions | If any were made | Architectural choices with rationale |
-| Acceptance Criteria | Yes | What "done" looks like |
-| Invariants | Yes | What must not break |
-| Scope | Yes | What can be touched |
-| Verification Plan | Yes | How to prove each criterion |
-| References | If external docs exist | Links to relevant specs/docs |
+Is the agreed outcome clear, can it be checked, and are the boundaries that matter protected? A short issue or acceptance example can be ready without separate sections. Ask for omitted information only if its absence could change the result, violate a boundary, or leave a material requirement unverified.
 
 ### 2. Criteria Quality
 
@@ -70,8 +60,8 @@ Every acceptance criterion must pass these checks:
 
 - **Observable:** Describes an externally visible behavior, not an internal state
 - **Testable:** Can be verified with a concrete test or check
-- **Independent:** Testable in isolation from other criteria
-- **Unambiguous:** One reasonable interpretation, not multiple
+- **Focused:** Does not bundle unrelated behaviors
+- **Clear:** Defines what counts as success without excluding other valid responses
 
 Red flags:
 
@@ -81,23 +71,15 @@ Red flags:
 
 ### 3. Scope Clarity
 
-- Are modified files/modules explicitly listed?
-- Are exclusions stated?
-- Could the implementor accidentally break something not covered by invariants?
-- Is the scope narrow enough for a single implementation pass?
+- Are consequential limits clear? Ask for file-level scope only if crossing that boundary matters.
 
 ### 4. Decision Completeness
 
-- Are all non-obvious architectural choices documented?
-- Does each decision include rationale (not just the choice)?
-- Are there implicit decisions that should be explicit?
-- Do any decisions contradict each other?
+- Are decisions that affect a requirement or real boundary clear and consistent? Leave ordinary implementation choices open.
 
 ### 5. Verification Coverage
 
-- Does every acceptance criterion have a verification method?
-- Are verification methods concrete (not "check that it works")?
-- Is the verification achievable with the stated scope?
+- Is there a credible way to check each agreed outcome? It can be inline, refer to an existing test, or use a manual check or evaluation scenario.
 
 → Full checklist with specific questions: `references/verification-checklist.md`
 
