@@ -33,7 +33,7 @@ def job(tmp_path, tools):
     fake = tmp_path / 'restic'
     fake.write_text('''#!/bin/sh
 printf '%s\\n' "$RESTIC_PASSWORD_COMMAND" "$@" >> "$HOME/calls"
-echo 'private diagnostic' >&2
+echo "private diagnostic ${DETAIL:-}" >&2
 echo '{"message_type":"summary","snapshot_id":"0123456789abcdef"}'
 exit "${RESULT:-0}"
 ''')
@@ -71,6 +71,22 @@ def test_scope_and_daily_gate(job):
     assert json.loads(report.read_text())['last_success'] == 1
     assert run() == 0
     assert log.read_text().splitlines() == args * 3
+
+
+@pytest.mark.parametrize(('detail', 'category'), [
+    ('dial tcp: no such host', 'network'),
+    ('wrong password or no key found', 'credentials'),
+    ('repository is already locked', 'locked'),
+    ('unknown failure', 'unknown'),
+])
+def test_redacted_failure(job, detail, category):
+    run, _, report, _ = job
+    assert run(RESULT='1', DETAIL=detail) != 0
+    status = json.loads(report.read_text())
+    assert status['status'] == 'restic-error-1'
+    assert status['diagnostic'] == category
+    assert 'private diagnostic' not in report.read_text()
+    assert status['last_success'] == 0
 
 
 def test_real_encrypted_restore(job, tools, tmp_path):

@@ -76,6 +76,32 @@ advances only when every group succeeds. A successful account sync does not
 mean mu has indexed the new mail. Check `mu info store` for the default index
 and `mu info --muhome <other-index> store` for an independent index.
 
+## Work mail integrity on macOS
+
+`work-mail-audit` prints a fresh aggregate JSON preview without writing a
+baseline or notifying. With `workBackup` enabled, `org.nixos.work-mail-audit`
+checks at load and about hourly, scanning when due daily. Scheduled results
+are saved privately in `~/.local/state/work-mail-audit/status.json`.
+The first scan reports existing issues, including any known unmarked files
+and corresponding missing UIDs. Subsequent scans notify on new or worsening
+issues or a changed set of missing UIDs. These two counts can describe the
+same messages; do not infer content loss or reset synchronization state.
+
+The audit compares local history UID associations against `.mbsyncstate`,
+checks for empty files and stranded Inbox originals using the recovery
+preview, and tracks recovered count, UID validity and the highest pulled UID.
+The first valid state establishes a digest of the mapping. New pairs may
+append; a rewrite or regression is reported without replacing that baseline.
+A journal or changing state makes the scan incomplete; it retries on the
+next check. No mail, index or sync state is repaired or refreshed.
+
+Both mu indexes are queried for history, archive and recovered file paths.
+Recent unindexed mail is informational. Persistent lag with files older than
+48 hours warrants refreshing the affected index. History sync older than
+24 hours or a successful backup older than 48 hours warrants checking the
+corresponding job. Quiet periods need not advance the pulled UID. This local
+audit cannot prove Gmail completeness or verify remote snapshot contents.
+
 ## Work Maildir recovery
 
 Maildir holds the original messages; mu indexes are rebuildable. Back up the
@@ -109,7 +135,10 @@ jq . "${XDG_STATE_HOME:-$HOME/.local/state}/work-mail-backup/status.json"
 `ok` records the snapshot ID and Unix completion time. `sync-busy` defers;
 `partial`, `timeout`, `source-incomplete`, `missing-summary` and
 `restic-error-<code>` preserve the previous success and trigger a notification
-on transition. Check `~/Library/Logs/work-mail-backup.log` for status changes.
+on transition. The `diagnostic` field classifies recognized failures as
+`network`, `credentials`, `storage` or `locked`, otherwise `unknown` for
+unclassified command errors. Raw backend errors and mail paths are not logged.
+Check `~/Library/Logs/work-mail-backup.log` for status changes.
 If no recent success, check the source, Keychain and rclone access. A partial
 snapshot is not a successful backup. For first acceptance, use the restore
 procedure below with the reported snapshot and include `work/recovered`.
