@@ -16,12 +16,13 @@ if (( now >= last && now - last < 86400 )); then
   exit 0
 fi
 
+diagnostic=none
 record() {
-  jq -n --arg status "$1" --arg snapshot_id "$snapshot" \
+  jq -n --arg status "$1" --arg snapshot_id "$snapshot" --arg diagnostic "$diagnostic" \
     --argjson last_attempt "$now" --argjson last_success "$last" \
-    '{$status,$last_attempt,$last_success,$snapshot_id}' > "$report.tmp"
+    '{$status,$last_attempt,$last_success,$snapshot_id,$diagnostic}' > "$report.tmp"
   mv "$report.tmp" "$report"
-  printf 'work-mail-backup: %s\n' "$1"
+  printf 'work-mail-backup: %s (%s)\n' "$1" "$diagnostic"
 }
 
 failed() {
@@ -42,17 +43,30 @@ done
 unset RESTIC_PASSWORD RESTIC_PASSWORD_FILE RESTIC_REPOSITORY_FILE
 export RESTIC_PASSWORD_COMMAND="$reader veriff/mail-backup/restic"
 result=0
-summary=$(flock -o -n -E 75 "$sync_lock" \
+# Keep only fixed diagnostic categories, never mail paths or backend output.
+# Parse stdout separately so stderr can never supply a snapshot ID.
+summary_file=$(mktemp "$state_dir/summary.XXXXXXXX")
+trap 'rm -f "$summary_file"' EXIT
+reason=$({ flock -o -n -E 75 "$sync_lock" \
   flock -o -n -E 75 "$sync_lock.history" \
   timeout --kill-after=30s 30m restic --no-cache \
   --repo rclone:mail-work-drive:nixos-config-work-mail \
-  backup --json "$source_dir" 2>/dev/null |
-  jq -r 'select(.message_type == "summary") | .snapshot_id' 2>/dev/null) || result=$?
+  backup --json "$source_dir" 2>&3 |
+  jq -r 'select(.message_type == "summary") | .snapshot_id' >"$summary_file" 2>/dev/null; } 3>&1 |
+  jq -Rn -r 'reduce inputs as $line ("unknown";
+    if . != "unknown" then .
+    elif ($line | test("wrong password|no key found|password command|keychain|invalid_grant"; "i")) then "credentials"
+    elif ($line | test("already locked|unable to create lock"; "i")) then "locked"
+    elif ($line | test("no space left|quota exceeded|storageQuotaExceeded"; "i")) then "storage"
+    elif ($line | test("no such host|dial tcp|connection refused|network is unreachable|i/o timeout"; "i")) then "network"
+    else . end)') || result=$?
+if (( result != 0 && result != 75 )); then diagnostic=$reason; fi
 case "$result" in
   75) record sync-busy; exit 0 ;;
   3) failed partial ;;
   124|137) failed timeout ;;
-  0) [[ "$summary" =~ ^[0-9a-f]{8,64}$ ]] || failed missing-summary ;;
+  0) summary=$(<"$summary_file")
+     [[ "$summary" =~ ^[0-9a-f]{8,64}$ ]] || failed missing-summary ;;
   *) failed "restic-error-$result" ;;
 esac
 snapshot=$summary

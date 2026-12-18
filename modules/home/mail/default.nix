@@ -34,6 +34,19 @@ let
 
   maildir = "${config.home.homeDirectory}/Mail";
 
+  auditSources = pkgs.linkFarm "work-mail-audit-sources" [
+    { name = "audit.py"; path = ./audit.py; }
+    { name = "recover.py"; path = ./recover.py; }
+  ];
+  workAudit = pkgs.writeShellApplication {
+    name = "work-mail-audit";
+    runtimeInputs = [ pkgs.mu ];
+    text = ''
+      unset MUHOME
+      exec ${pkgs.python3}/bin/python3 -IB ${auditSources}/audit.py "$@"
+    '';
+  };
+
   workBackup = pkgs.writeShellApplication {
     name = "work-mail-backup";
     runtimeInputs = with pkgs; [ coreutils flock jq restic rclone ];
@@ -151,6 +164,7 @@ in
 
     home.packages = with pkgs;
       [ mu gmailOAuthHelper ]
+      ++ lib.optionals cfg.workBackup [ workAudit ]
       ++ lib.optionals pkgs.stdenv.isLinux [ mailTrayScript ];
 
     programs = {
@@ -367,6 +381,16 @@ in
             StartInterval = intervalSec;
             StandardOutPath = "${config.home.homeDirectory}/Library/Logs/mail-sync.log";
             StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/mail-sync.log";
+          };
+        };
+        "work-mail-audit" = mkIf cfg.workBackup {
+          enable = true;
+          config = {
+            Label = "org.nixos.work-mail-audit";
+            ProgramArguments = [ "${workAudit}/bin/work-mail-audit" "--scheduled" ];
+            RunAtLoad = true;
+            StartInterval = 3700;
+            StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/work-mail-audit.log";
           };
         };
         "work-mail-backup" = mkIf cfg.workBackup {
