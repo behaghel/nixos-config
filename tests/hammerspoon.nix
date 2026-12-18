@@ -8,6 +8,7 @@ pkgs.runCommand "hammerspoon-tests"
       ../modules/home/hammerspoon
       ./test-hammerspoon-fellow.lua
       ./test-hammerspoon-vpn.lua
+      ./test-hammerspoon-windows.lua
     ];
   };
 }
@@ -16,5 +17,6 @@ pkgs.runCommand "hammerspoon-tests"
   for file in modules/home/hammerspoon/*.lua; do luac -p "$file"; done
   lua tests/test-hammerspoon-fellow.lua
   lua tests/test-hammerspoon-vpn.lua
+  lua tests/test-hammerspoon-windows.lua
   touch "$out"
 ''

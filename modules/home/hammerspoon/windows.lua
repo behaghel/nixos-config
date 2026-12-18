@@ -131,24 +131,24 @@ function M.setup()
     end
   end
 
-  -- Bind symbol and keycodes for bépo on both ISO (external) and ANSI (built-in) keyboards.
-  hs.hotkey.bind({ "cmd" }, "$", cycleWindowsSameApp)
-  hs.hotkey.bind({ "cmd" }, 10, cycleWindowsSameApp)
-  hs.hotkey.bind({ "cmd" }, 50, cycleWindowsSameApp)
+  -- Hammerspoon indexes hotkeys by display name. Bépo codes 10 and 50 can
+  -- both display as ⌘$, so registering both disables the first one.
+  local dollarCode = hs.keycodes.map["$"] or 10
+  local dollarHotkey = hs.hotkey.bind({ "cmd" }, dollarCode, cycleWindowsSameApp)
 
-  -- Fallback: intercept Cmd + "$" by character to catch any layout/hardware quirk.
-  local cmdDollarTap = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, function(ev)
+  -- Keep the ISO/ANSI fallback alive after setup, without intercepting the hotkey.
+  M.cmdDollarTap = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, function(ev)
     local flags = ev:getFlags()
-    local cmdOnly = flags.cmd and not (flags.alt or flags.ctrl or flags.fn or flags.hyper)
-    if not cmdOnly then return false end
-    local ch = ev:getCharacters(true)
-    if ch == "$" then
+    if not flags.cmd or flags.alt or flags.ctrl or flags.shift or flags.fn then return false end
+    local code = ev:getKeyCode()
+    if dollarHotkey and code == dollarCode then return false end
+    if code == 10 or code == 50 or ev:getCharacters(true) == "$" then
       cycleWindowsSameApp()
       return true
     end
     return false
   end)
-  cmdDollarTap:start()
+  M.cmdDollarTap:start()
 
   -- WINDOW SWITCHER (Alt+Tab style behavior)
   local switcher = hs.window.switcher.new(hs.window.filter.new())
