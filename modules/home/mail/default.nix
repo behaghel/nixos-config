@@ -34,6 +34,19 @@ let
 
   maildir = "${config.home.homeDirectory}/Mail";
 
+  workBackup = pkgs.writeShellApplication {
+    name = "work-mail-backup";
+    runtimeInputs = with pkgs; [ coreutils flock jq restic rclone ];
+    text = ''
+      source_dir=${lib.escapeShellArg "${maildir}/work"}
+      sync_lock=${lib.escapeShellArg "${config.xdg.runtimeDir or (config.home.homeDirectory + "/.cache")}/mail-sync.lock"}
+      state_dir=${lib.escapeShellArg "${config.xdg.stateHome}/work-mail-backup"}
+      reader=${lib.escapeShellArg credentialCommand}
+      notifier=/usr/bin/osascript
+      ${builtins.readFile ./backup.sh}
+    '';
+  };
+
   syncArtefacts = import ./sync.nix {
     inherit pkgs lib config maildir;
     accountGroups = lib.unique (lib.concatMap
@@ -64,6 +77,7 @@ in
   imports = [ ./imapnotify.nix ];
 
   options.hub.mail = {
+    workBackup = mkEnableOption "daily encrypted Work Maildir snapshots on macOS";
     workHistory = mkEnableOption "work All Mail with separate incremental pulls after initial import";
     enable = mkOption {
       description = "Enable mails";
@@ -114,6 +128,10 @@ in
 
   config = mkIf cfg.enable {
     assertions = [
+      {
+        assertion = !cfg.workBackup || (isDarwin && cfg.workHistory && builtins.elem "veriff/mail-backup/restic" cfg.keychainPassEntries);
+        message = "Work backups require Darwin, workHistory and the restic Keychain entry.";
+      }
       {
         assertion = !isDarwin || cfg.keychainPassEntries != [ ];
         message = "hub.mail.keychainPassEntries must declare mail credentials on macOS.";
@@ -349,6 +367,18 @@ in
             StartInterval = intervalSec;
             StandardOutPath = "${config.home.homeDirectory}/Library/Logs/mail-sync.log";
             StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/mail-sync.log";
+          };
+        };
+        "work-mail-backup" = mkIf cfg.workBackup {
+          enable = true;
+          config = {
+            Label = "org.nixos.work-mail-backup";
+            ProgramArguments = [ "${workBackup}/bin/work-mail-backup" ];
+            RunAtLoad = true;
+            # Offset retries from both periodic syncs to avoid lock starvation.
+            StartInterval = 3700;
+            StandardOutPath = "${config.home.homeDirectory}/Library/Logs/work-mail-backup.log";
+            StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/work-mail-backup.log";
           };
         };
         "mail-sync-history" = mkIf cfg.workHistory {
