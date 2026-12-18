@@ -4,7 +4,7 @@ Patterns for writing acceptance criteria that are observable, testable, and unam
 
 ## The Given/When/Then Pattern
 
-The primary pattern for behavioral criteria:
+One useful pattern for behavioral criteria; a plain reproduction and expected result can be enough:
 
 ```
 Given [a precondition or context],
@@ -49,8 +49,8 @@ Behavior when dependencies fail or errors occur.
 ```
 Given the payment service is unavailable,
 when a user attempts checkout,
-then display "Payment temporarily unavailable, please try again"
-and retry up to 3 times with exponential backoff before failing.
+then checkout does not claim success or create a duplicate order,
+and the customer is told whether they can safely retry.
 ```
 
 ### 4. State Transition
@@ -131,7 +131,7 @@ then v1 responses are unchanged (verified by existing v1 contract tests).
 | Prescriptive (don't write this) | Behavioral (write this) |
 |---------------------------------|------------------------|
 | "Use Redis for caching" | "Repeated identical requests within 60s return cached results" |
-| "Add a try-catch around the API call" | "When the external API returns 5xx, retry 3 times then return a user-friendly error" |
+| "Retry the external API call exactly 3 times" | "If the API remains unavailable, report the failure without confirming the operation" |
 | "Create a UserService class" | Not a criterion — this is implementation, not behavior |
 
 ### Compound criteria
@@ -142,12 +142,8 @@ Split these — each criterion should be independently testable.
 
 **Good:** Three separate criteria, each testable in isolation.
 
-## Calibrating Criteria Count
+## Choose cases that matter
 
-There's no magic number, but calibrate:
+Add a case when it protects a real contract, catches a material failure, or distinguishes meaningfully different outcomes. Do not aim for a count or require an error case when it would teach nothing. Specify exact wording, limits, or retries only when they are part of the actual contract.
 
-- **Simple bug fix:** 1–3 criteria (the fix + edge cases)
-- **New endpoint/feature:** 5–10 criteria (happy path, errors, validation, edge cases)
-- **System-level change:** 10–20 criteria (interaction points, migration, backward compat)
-
-If you have 30+ criteria, the scope is probably too large — split into multiple specs.
+For an LLM agent, a rollout-readiness evaluation can check whether it identifies an unmet contractual condition and explains why that blocks rollout. It need not demand particular wording or a suggestion to adopt the condition as a strategic metric. Compare with a case where approval is genuinely required to test that the agent asks when it should.
