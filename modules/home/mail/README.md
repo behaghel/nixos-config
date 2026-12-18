@@ -224,6 +224,34 @@ count is searchable using `maildir:/work/recovered AND NOT flag:trashed`
 without duplicate suppression. Include the recovered folder in the next
 work snapshot. This is not an ongoing retention policy or permission to expunge.
 
+## One-time Work flag reconciliation
+
+`modules/home/mail/reconcile.py` treats the current non-deleted Work Inbox
+as authoritative. It does not consult Gmail or either index. For a retained
+copy with a matching live Inbox message, mirror Seen and Flagged. Otherwise
+mark it read and unflag it, including previously recovered originals. Only
+`archive`, `history` and `recovered` are targets. Skip deleted copies,
+ambiguous IDs and mismatched message bytes (ignoring line endings and the
+isync X-TUID header for comparison). No MIME or synchronization state edits.
+
+1. Let provider changes settle and confirm both Work syncs succeeded afterward.
+   Check the live Inbox reflects outstanding actions. Pause sync, automatic
+   retries, backups and client writes (including Herbert) for the maintenance
+   window. Take and verify a fresh Work snapshot as above. Keep writers paused.
+2. Preview from this checkout:
+   `devenv -q shell -- python3 modules/home/mail/reconcile.py`.
+   Review counts and skips. `complete` and `mirror` count physical copies,
+   not distinct messages. No options means no writes.
+3. Only after approving the preview, rerun with `--apply PLAN --backup ID`,
+   using the full reviewed plan digest and the fresh snapshot ID. The ID is
+   your confirmation, not a remote verification by the script. A changed
+   inventory requires a new preview. Each rename preserves the UID basename,
+   verifies content and refuses to overwrite another file. The batch is not
+   atomic: if interrupted, stop and inspect before previewing again.
+4. Preview again while paused; expect zero proposed changes. Resume jobs,
+   refresh both indexes and check `work-mail-audit`. Do not reset UIDs or
+   change the pull-only history policy. This is not a recurring job.
+
 ## Mail tray prerequisites (Ubuntu)
 
 For the mail tray icon to work on Ubuntu with the real AppIndicator/GTK backend, install:
