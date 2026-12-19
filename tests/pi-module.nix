@@ -14,18 +14,35 @@ let
       inherit pkgs;
       modules = [
         ../modules/home/pass-launchers.nix
+        ../modules/home/herdr
         ../modules/home/pi/default.nix
         {
           home.username = "tester";
           home.homeDirectory = "/tmp/tester";
           home.stateVersion = "24.11";
           hub.pi = attrs;
+          hub.herdr.enable = attrs.prWake.enable or false;
         }
       ];
     }).config;
 
   disabledCfg = evalCfg { enable = false; };
   plainCfg = evalCfg { enable = true; };
+  prWakeCheck =
+    let
+      enabled = evalCfg { enable = true; prWake.enable = true; };
+      extension = ".pi/agent/extensions/goto-pr";
+      source = enabled.home.file.${extension}.source;
+      job = enabled.launchd.agents.pi-pr-wake.config;
+    in
+    assert' "PR wake is opt-in and runs the same code as interactive Pi"
+      (!(builtins.hasAttr extension plainCfg.home.file)
+        && (!pkgs.stdenv.isDarwin || (
+        builtins.attrNames (builtins.readDir source) == [ "index.ts" "park.ts" "wake.mjs" ]
+          && job.ProgramArguments == [ "${pkgs.nodejs_24}/bin/node" "${source}/wake.mjs" ]
+          && job.StartInterval == 60
+          && job.Label == "local.pi.pr-wake"
+      )));
   legacyNpmCfg = evalCfg {
     enable = true;
     npm.enable = true;
@@ -144,7 +161,8 @@ in
 pkgs.runCommand "pi-module-tests" { } ''
   cat <<'RESULTS'
   ── Pi Home Manager module ──
-  ${disabledCheck}${plainCheck}${selfManagedCheck}${legacyNpmCheck}${piAttentionCheck}${relativePathsCheck}${tmuxAttentionCheck}${localCheck}${ds4Check}RESULTS
+  ${disabledCheck}${plainCheck}${selfManagedCheck}${legacyNpmCheck}${piAttentionCheck}${prWakeCheck}${relativePathsCheck}${tmuxAttentionCheck}${localCheck}${ds4Check}RESULTS
+  (cd ${../modules/home/pi/goto-pr} && ${pkgs.nodejs_24}/bin/node --test navigation.test.ts wake.test.mjs)
   # Exercise the generated launcher without pass, network access, or real credentials.
   sh=${pkgs.dash}/bin/dash
   "$sh" -n ${ds4Wrapper}

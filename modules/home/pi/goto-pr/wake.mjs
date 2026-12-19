@@ -1,0 +1,178 @@
+// One launchd invocation at a time. Never start a model, deliver PR text or
+// acknowledge feedback here. The original interactive pi-prs does all three.
+import { execFile, execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { dirname, join, basename } from "node:path";
+import { pathToFileURL } from "node:url";
+import { checkout, identity, root, version } from "./park.ts";
+
+export function loadPrs() {
+  const agent = dirname(root),
+    install = join(agent, "install");
+  const release = readFileSync(join(install, "current-version"), "utf8").trim();
+  const require = createRequire(import.meta.url);
+  const jiti = require(join(install, "releases", release, "node_modules/jiti")).createJiti(
+    import.meta.url,
+  );
+  const pkg = join(agent, "npm/node_modules/pi-prs");
+  if (require(join(pkg, "package.json")).version !== "0.7.1")
+    throw Error("Check pi-prs watch compatibility before enabling a new version");
+  return Object.assign(
+    {},
+    ...["feedback", "ci", "discovery"].map((n) => jiti(join(pkg, "src", `${n}.ts`))),
+  );
+}
+const pi = {
+  exec: (command, args, options) =>
+    new Promise((resolve) =>
+      execFile(command, args, options, (err, stdout, stderr) =>
+        resolve({ code: err?.code ?? (err ? -1 : 0), stdout, stderr }),
+      ),
+    ),
+};
+export function fresh(task, feedback, ci) {
+  const seen = new Set(task.seen);
+  return (
+    ci.failures.some((f) => !seen.has(f.id)) ||
+    feedback.openFeedback.some(
+      (f) => !seen.has(f.id) && (!feedback.viewerLogin || f.author !== feedback.viewerLogin),
+    )
+  );
+}
+export async function check(task, ops) {
+  if (!ops.unchanged() || !ops.matching()) return "changed";
+  if (ops.occupied()) return "busy";
+  const { ci, feedback } = await ops.observe();
+  if (!ci) throw Error("Could not read GitHub checks");
+  if (!ci.open) return "closed";
+  if (ci.headRefOid !== task.head) return "head differs";
+  if (!feedback) throw Error("Could not read GitHub feedback");
+  if (!fresh(task, feedback, ci)) return "waiting";
+  if (!(await ops.samePR())) return "PR differs";
+  if (!ops.unchanged() || !ops.matching() || ops.occupied() || !ops.claim()) return "cancelled";
+  await ops.launch(task);
+  return "launched";
+}
+function herdr(task, ...args) {
+  if (identity(task.socket) !== task.server) throw Error("Herdr server changed");
+  const stdout = execFileSync("herdr", args, {
+    env: { ...process.env, HERDR_SOCKET_PATH: task.socket },
+    encoding: "utf8",
+    timeout: 45000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const response = JSON.parse(stdout);
+  if (!response.result) throw Error(response.error?.message || "Missing Herdr result");
+  return response.result;
+}
+export function occupied(task) {
+  return herdr(task, "agent", "list").agents.some((a) => {
+    const s = a.agent_session;
+    return (
+      a.cwd === task.cwd ||
+      a.foreground_cwd === task.cwd ||
+      (a.agent === "pi" && (s?.kind !== "path" || dirname(s.value) === dirname(task.file)))
+    );
+  });
+}
+export function launch(task, ready = () => true) {
+  const result = herdr(
+    task,
+    "tab",
+    "create",
+    "--no-focus",
+    "--workspace",
+    task.workspace,
+    "--cwd",
+    task.cwd,
+    "--label",
+    basename(task.cwd),
+  );
+  const pane = result.root_pane?.pane_id;
+  if (!pane || !ready()) throw Error("Background tab created but target no longer ready");
+  herdr(
+    task,
+    "agent",
+    "start",
+    `pr-${task.target.number}-${task.nonce.slice(0, 8)}`,
+    "--kind",
+    "pi",
+    "--pane",
+    pane,
+    "--",
+    "--session",
+    task.file,
+  );
+  const actual = herdr(task, "agent", "list").agents.find((a) => a.pane_id === pane);
+  if (actual?.agent_session?.value !== task.file)
+    throw Error("Could not confirm resumed session in Herdr");
+}
+function operations(path, task, prs) {
+  const { file, cwd, target, branch } = task;
+  const owns = (p) => existsSync(p) && JSON.parse(readFileSync(p, "utf8")).nonce === task.nonce;
+  const unchanged = () => version(file) === task.version;
+  const matching = () => Object.entries(checkout(cwd)).every(([k, v]) => v === task[k]);
+  const starting = path + ".starting";
+  return {
+    unchanged,
+    matching,
+    occupied: () => occupied(task),
+    async observe() {
+      const ci = (await prs.fetchCiSnapshot(pi, cwd, target)).value;
+      const feedback =
+        ci?.open && ci.headRefOid === task.head
+          ? (await prs.fetchFeedback(pi, cwd, target)).value
+          : undefined;
+      return { ci, feedback };
+    },
+    async samePR() {
+      const pr = (await prs.discoverPullRequest(pi, cwd, branch)).pullRequest;
+      return pr?.target.url === target.url && pr.lifecycle === "open" && pr.headRefOid === task.head;
+    },
+    claim() {
+      if (!owns(path) || existsSync(starting)) return false;
+      if (
+        execFileSync("git", ["--no-optional-locks", "status", "--porcelain"], { cwd, timeout: 5000 })
+          .length
+      )
+        return false;
+      renameSync(path, starting);
+      return owns(starting);
+    },
+    launch: () => launch(task, () => owns(starting) && unchanged() && matching() && !occupied(task)),
+    retire() {
+      if (owns(path)) rmSync(path);
+    },
+  };
+}
+export async function run() {
+  if (!existsSync(root)) return;
+  let prs;
+  for (const name of readdirSync(root).filter((n) => /^[a-f0-9]{64}\.json$/.test(n))) {
+    const path = join(root, name);
+    const log = (text) =>
+      appendFileSync(
+        join(root, "wake.log"),
+        `${new Date().toISOString()} ${name.slice(0, 10)} ${text}\n`,
+        { mode: 0o600 },
+      );
+    try {
+      const task = JSON.parse(readFileSync(path, "utf8"));
+      try {
+        process.kill(task.pid, 0);
+        continue;
+      } catch (e) {
+        if (e.code !== "ESRCH") throw e;
+      }
+      prs ??= loadPrs();
+      const ops = operations(path, task, prs);
+      const status = await check(task, ops);
+      if (["closed", "changed"].includes(status)) ops.retire();
+      if (status !== "waiting") log(status);
+    } catch (error) {
+      log(error.message);
+    }
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await run();

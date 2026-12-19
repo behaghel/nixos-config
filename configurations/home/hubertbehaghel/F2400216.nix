@@ -3,6 +3,7 @@
 {
   # Standalone Home Manager activation does not inherit nix-darwin settings.
   hub.yknotify.diagnostics.enable = true;
+  hub.pi.prWake.enable = pkgs.stdenv.isDarwin;
   hub.herdr = lib.mkIf pkgs.stdenv.isDarwin {
     enable = true;
     bepo.enable = true;
