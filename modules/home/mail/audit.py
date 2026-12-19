@@ -31,15 +31,28 @@ def indexed(home, name):
     return set(os.fsdecode(result.stdout).splitlines())
 
 
-def inventory(work):
-    # Reuse the recovery preview, never its publishing entry point.
+def inventory(work, name, **kwargs):
+    # Reuse the read-only previews, never the tools' apply entry points.
     spec = importlib.util.spec_from_file_location(
-        'recover', Path(__file__).with_name('recover.py'))
+        name, Path(__file__).with_name(name + '.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.WORK = work
     module.DEST = work / 'recovered'
-    return module.inventory()
+    return module.inventory(**kwargs)
+
+
+def mailbox_stamp(work):
+    stamps = []
+    for box in ('inbox', 'history'):
+        folder = work / box
+        if (folder / '.mbsyncstate.journal').exists():
+            raise ValueError('sync in progress')
+        stamps.append((folder / '.mbsyncstate').stat().st_mtime_ns)
+    for box in ('inbox', 'history', 'archive', 'recovered'):
+        for part in ('cur', 'new'):
+            stamps.append((work / box / part).stat().st_mtime_ns)
+    return stamps
 
 
 def fingerprint(pairs):
@@ -113,6 +126,7 @@ def inspect(home, now, previous):
     report = dict(checked_at=now, baseline=previous.get('baseline', {}),
                   unindexed={}, lag_since={})
     for job, relative, limit in (
+            ('inbox', '.cache/mail-sync/accounts/work.json', DAY),
             ('history', '.cache/mail-sync/accounts/work-history.json', DAY),
             ('backup', '.local/state/work-mail-backup/status.json', 2 * DAY)):
         try:
@@ -123,11 +137,10 @@ def inspect(home, now, previous):
         if not last or not 0 <= now - last < limit:
             issues[job + '-stale'] = 1
     work = home / 'Mail/work'
-    state = work / 'history/.mbsyncstate'
     try:
-        stamp = state.stat().st_mtime_ns
+        stamp = mailbox_stamp(work)
         paths = history(work, report, issues)
-        copies, unidentified, _ = inventory(work)
+        copies, unidentified, _ = inventory(work, 'recover')
         issues['stranded'] = len(copies)
         issues['unidentified'] = unidentified
         for name in ('mu', 'herbert'):
@@ -143,9 +156,15 @@ def inspect(home, now, previous):
                 if (now - since >= 2 * DAY and
                         any(now - paths[p] >= 2 * DAY for p in missing)):
                     issues[name + '-lag'] = 1
-        if (stamp != state.stat().st_mtime_ns or
-                state.with_name('.mbsyncstate.journal').exists()):
-            raise ValueError('sync in progress')
+        drift = None
+        if not (issues['inbox-stale'] or issues['history-stale']):
+            _, drift = inventory(work, 'reconcile', recent_since=now - DAY)
+        if stamp != mailbox_stamp(work):
+            raise ValueError('mail changed during audit')
+        if drift is not None:
+            report['flag_drift'] = drift
+            issues['flag-drift'] = (drift['mirror'] + drift['complete']
+                                    - drift['recent_unmatched'])
     except (OSError, ValueError, KeyError, SystemExit):
         report['baseline'] = previous.get('baseline', {})
         issues['audit-incomplete'] = 1
@@ -168,6 +187,10 @@ def main():
     if not args.scheduled:
         print(json.dumps(result, sort_keys=True))
     else:
+        samples = previous.get('flag_history', [])
+        if 'flag_drift' in result:
+            samples.append({'checked_at': now, **result['flag_drift']})
+        result['flag_history'] = samples[-7:]
         status.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with NamedTemporaryFile('w', dir=status.parent, delete=False) as tmp:
             tmp.write(json.dumps(result) + '\n')
