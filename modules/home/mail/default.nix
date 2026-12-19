@@ -37,6 +37,7 @@ let
   auditSources = pkgs.linkFarm "work-mail-audit-sources" [
     { name = "audit.py"; path = ./audit.py; }
     { name = "recover.py"; path = ./recover.py; }
+    { name = "reconcile.py"; path = ./reconcile.py; }
   ];
   workAudit = pkgs.writeShellApplication {
     name = "work-mail-audit";

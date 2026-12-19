@@ -95,6 +95,20 @@ append; a rewrite or regression is reported without replacing that baseline.
 A journal or changing state makes the scan incomplete; it retries on the
 next check. No mail, index or sync state is repaired or refreshed.
 
+The read-only `flag_drift` section uses the same identity and content checks
+as the one-time reconciliation. Counts refer to retained files, not unique
+messages. `mirror` counts Seen or Flagged differences from a live Inbox
+copy. `complete` counts unread or flagged copies without an active Inbox
+match, including `recent_unmatched` (metadata changed within 24 hours).
+Recent unmatched copies are visible but excluded from `issues.flag-drift`:
+history may have arrived first. `skipped` counts unresolved candidates, not
+confirmed discrepancies. No flags are corrected, even after the grace period.
+
+If either sync has no success in 24 hours, or mail changes during the scan,
+a missing `flag_drift` section means unknown, not zero. The scheduled report
+keeps the last seven completed observations, without message identifiers:
+`jq .flag_history ~/.local/state/work-mail-audit/status.json`.
+
 Both mu indexes are queried for history, archive and recovered file paths.
 Recent unindexed mail is informational. Persistent lag with files older than
 48 hours warrants refreshing the affected index. History sync older than

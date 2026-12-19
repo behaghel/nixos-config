@@ -45,7 +45,7 @@ def digest(path):
     return hashlib.sha256(head + sep + body).digest(), hashlib.sha256(data).digest()
 
 
-def inventory():
+def inventory(*, recent_since=None):
     groups = defaultdict(list)
     plan = hashlib.sha256()
     for folder in (WORK.parent, WORK):
@@ -81,7 +81,7 @@ def inventory():
     changes = []
     destinations = set()
     counts = Counter()
-    skipped = mirror = complete = 0
+    skipped = mirror = complete = recent = 0
     for mid, group in groups.items():
         if not mid:
             skipped += len(group)
@@ -116,8 +116,15 @@ def inventory():
                 mirror += 1
             else:
                 complete += 1
-    return changes, dict(plan=plan.hexdigest(), complete=complete,
-                         mirror=mirror, folders=counts, skipped=skipped)
+                if recent_since is not None and path.stat().st_ctime > recent_since:
+                    recent += 1
+    summary = dict(complete=complete, mirror=mirror, folders=counts,
+                   skipped=skipped)
+    if recent_since is not None:
+        summary['recent_unmatched'] = recent
+    else:
+        summary['plan'] = plan.hexdigest()
+    return changes, summary
 
 
 def rename_exclusive(source, target):
