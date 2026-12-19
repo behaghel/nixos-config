@@ -30,7 +30,8 @@ def home(tmp_path, monkeypatch):
     (root / 'inbox/new/live:2,').write_text('Message-ID: <b>\n\ntwo')
     for path in ('.cache/mail-sync/accounts/work.json',
                  '.cache/mail-sync/accounts/work-history.json',
-                 '.local/state/work-mail-backup/status.json'):
+                 '.local/state/work-mail-backup/status.json',
+                 '.local/state/work-mail-backup/verification.json'):
         target = tmp_path / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps({'last_success': 999999}))
@@ -180,6 +181,25 @@ def test_keep_seven_scheduled_observations_without_identifiers(home, monkeypatch
     assert samples[0]['checked_at'] == 1000000 + audit.DAY
     assert samples[-1] == {'checked_at': now - audit.DAY, **status['flag_drift']}
     assert 'plan' not in samples[0]
+
+
+def test_verification_staleness_is_independent_of_daily_backups(home):
+    (home / '.local/state/work-mail-backup/verification.json').unlink()
+    first = audit.inspect(home, 1000000, {})
+    assert 'verification-stale' not in first['issues']
+    now = 1000000 + 2 * audit.DAY
+    backup = home / '.local/state/work-mail-backup'
+    (backup / 'status.json').write_text(json.dumps({'last_success': now}))
+    missing = audit.inspect(home, now, first)
+    assert 'verification-stale' in missing['issues']
+    assert 'backup-stale' not in missing['issues']
+    report = backup / 'verification.json'
+    report.write_text(json.dumps({'last_success': now, 'status': 'ok'}))
+    good = audit.inspect(home, now, missing)
+    assert good['verification_last_success'] == now
+    assert 'verification-stale' not in good['issues']
+    late = audit.inspect(home, now + 9 * audit.DAY, good)
+    assert 'verification-stale' in late['issues']
 
 
 def test_invalid_state_does_not_replace_baseline(home):

@@ -157,6 +157,42 @@ If no recent success, check the source, Keychain and rclone access. A partial
 snapshot is not a successful backup. For first acceptance, use the restore
 procedure below with the reported snapshot and include `work/recovered`.
 
+### Weekly verification of Work backups
+
+After the first successful backup (or an hourly wake with a current success),
+the same agent verifies the repository outside both sync locks. Verification
+is due again seven days after success. It does not expire snapshots or write
+restored files into Maildir. Restic takes its normal repository locks, so
+avoid overlapping manual repository maintenance.
+
+1. `restic check --read-data-subset=64M` checks repository structure and a
+   random sample of data packs. The size is approximate, not a transfer cap:
+   metadata, whole packs and recovery reads also use Drive bandwidth.
+2. From the exact automated snapshot in `status.json`, select one random
+   recovered message of at most 1 MiB. Require the Work-only snapshot root.
+   Stream the message with `restic dump` into memory and compare its SHA-256
+   with the digest in its original recovery filename. The live message is
+   not needed. This is a sample, not proof of complete coverage or a full
+   restore drill. Keep the independent recovery procedure below.
+
+```sh
+jq . "${XDG_STATE_HOME:-$HOME/.local/state}/work-mail-backup/verification.json"
+```
+
+`last_success` and `snapshot_id` describe the last verified snapshot, not
+necessarily today's backup. Check `status` and `last_attempt` separately.
+`locked` defers until the next wake. Other failures notify on transition and
+retry after a day. Each restic command has a 15-minute timeout. A verification
+failure can make the agent exit nonzero without invalidating backup success.
+`verification-stale` in the daily audit means no success after a two-day
+startup grace period, or a verification at least nine days old.
+
+For `check-failed`, check connectivity and repository health before assuming
+corruption. For `snapshot-failed`, check snapshot scope and eligible samples.
+For `sample-failed` or `content-mismatch`, preserve all snapshots and compare
+independent restores from earlier backups. Never auto-repair or overwrite the
+live files. The report and job logs exclude message names and contents.
+
 ### Manual baseline and recovery
 
 1. From the repository, open a shell with the pinned backup tools:
