@@ -128,12 +128,20 @@ def inspect(home, now, previous):
     for job, relative, limit in (
             ('inbox', '.cache/mail-sync/accounts/work.json', DAY),
             ('history', '.cache/mail-sync/accounts/work-history.json', DAY),
-            ('backup', '.local/state/work-mail-backup/status.json', 2 * DAY)):
+            ('backup', '.local/state/work-mail-backup/status.json', 2 * DAY),
+            ('verification', '.local/state/work-mail-backup/verification.json',
+             9 * DAY)):
         try:
             last = int(json.loads((home / relative).read_text())['last_success'])
         except (OSError, KeyError, ValueError, TypeError):
             last = 0
         report[job + '_last_success'] = last
+        if job == 'verification' and not last:
+            # Allow the first scheduled check time to run after activation.
+            since = previous.get('verification_missing_since', now)
+            report['verification_missing_since'] = since
+            if 0 <= now - since < 2 * DAY:
+                continue
         if not last or not 0 <= now - last < limit:
             issues[job + '-stale'] = 1
     work = home / 'Mail/work'

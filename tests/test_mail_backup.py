@@ -1,5 +1,6 @@
 """Exercise the daily work backup without real mail, Drive or Keychain."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -104,6 +105,10 @@ def test_real_encrypted_restore(job, tools, tmp_path):
                        env=env, check=True, timeout=30)
 
     restic('init')
+    mail = b'Message-ID: <private@example.invalid>\n\nprivate diagnostic'
+    digest = hashlib.sha256(mail).hexdigest()
+    sample = work / 'recovered/cur' / f'recovered-1-{digest}:2,S'
+    sample.write_bytes(mail)
     (tmp_path / 'restic').write_text('''#!/bin/sh
 set -eu
 [ "$3" = rclone:mail-work-drive:nixos-config-work-mail ] || exit 65
@@ -121,6 +126,43 @@ exec restic --no-cache --repo "$HOME/repo" "$@"
         if path.is_file():
             assert (restored / path.relative_to(work)).read_bytes() == path.read_bytes()
     assert not (restored.parent / 'personal').exists()
+
+    # Verify from the encrypted snapshot, not by reading the live message.
+    sample.unlink()
+    result = report.with_name('verification.json')
+    verify = SCRIPT.with_name('verify_backup.py')
+
+    def check(success=True):
+        proc = subprocess.run(
+            ['python3', '-IB', str(verify), str(work), str(report.parent),
+             'true'], env={**env, 'PATH': f'{tmp_path}:{tools}'},
+            capture_output=True, timeout=60)
+        assert (proc.returncode == 0) == success, proc.stderr
+        assert b'private' not in proc.stdout + proc.stderr
+        assert digest not in result.read_text()
+        return json.loads(result.read_text())
+
+    verified = check()
+    assert verified['status'] == 'ok' and verified['last_success'] > 0
+    assert verified['snapshot_id'] == json.loads(report.read_text())['snapshot_id']
+    assert not sample.exists()
+    assert check() == verified
+    # Restic can faithfully restore a file that was already damaged at backup.
+    sample.write_bytes(b'private diagnostic: damaged before backup')
+    report.unlink()
+    assert run(reader=str(reader)) == 0
+    verified['last_success'] = 1
+    result.write_text(json.dumps(verified))
+    mismatch = check(False)
+    assert mismatch['status'] == 'content-mismatch'
+    assert mismatch['snapshot_id'] == verified['snapshot_id']
+    assert check() == mismatch  # no hourly retries of a failed data check
+    # A missing pack must prevent a new success, even on an earlier good run.
+    result.write_text(json.dumps(verified))
+    pack = next(p for p in (repo / 'data').glob('*/*') if p.is_file())
+    pack.rename(tmp_path / 'missing-pack')
+    failed = check(False)
+    assert failed['status'] == 'check-failed' and failed['last_success'] == 1
 
 
 def test_incomplete_source(job):

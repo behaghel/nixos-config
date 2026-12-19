@@ -1,6 +1,11 @@
 # Sourced into a writeShellApplication with fixed paths from Home Manager.
 set -euo pipefail
 umask 077
+unset RESTIC_PASSWORD RESTIC_PASSWORD_FILE RESTIC_REPOSITORY_FILE
+export RESTIC_PASSWORD_COMMAND="$reader veriff/mail-backup/restic"
+# Keep early exits and the summary cleanup trap local to the backup.
+# Only successful or deferred runs reach the independent verification step.
+(
 mkdir -p "$state_dir" "$(dirname "$sync_lock")"
 report="$state_dir/status.json"
 now=$(date +%s)
@@ -40,8 +45,6 @@ done
 
 # The scheduled syncs use separate locks. Never wait for one while holding
 # the other, and bound the time a stalled remote can hold up mail delivery.
-unset RESTIC_PASSWORD RESTIC_PASSWORD_FILE RESTIC_REPOSITORY_FILE
-export RESTIC_PASSWORD_COMMAND="$reader veriff/mail-backup/restic"
 result=0
 # Keep only fixed diagnostic categories, never mail paths or backend output.
 # Parse stdout separately so stderr can never supply a snapshot ID.
@@ -72,3 +75,4 @@ esac
 snapshot=$summary
 last=$(date +%s)
 record ok
+)

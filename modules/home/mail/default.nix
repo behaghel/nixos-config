@@ -58,6 +58,8 @@ let
       reader=${lib.escapeShellArg credentialCommand}
       notifier=/usr/bin/osascript
       ${builtins.readFile ./backup.sh}
+      # Verify outside both mailbox sync locks, even on a not-yet-due wake.
+      exec ${pkgs.python3}/bin/python3 -IB ${./verify_backup.py} "$source_dir" "$state_dir" "$notifier"
     '';
   };
 
