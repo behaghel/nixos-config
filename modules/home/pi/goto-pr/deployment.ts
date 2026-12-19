@@ -1,0 +1,207 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readFileSync, readdirSync, lstatSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+const WAIT = "deployment-follow-up";
+const NOTICE = "production-deployed";
+const parameters = {
+  type: "object",
+  additionalProperties: false,
+  required: ["action", "pr"],
+  properties: {
+    action: { type: "string", enum: ["wait", "cancel"] },
+    pr: { type: "string", description: "GitHub owner/repository#number" },
+  },
+} as const;
+
+// Only structured facts cross the project boundary. Never relay arbitrary producer text.
+function receipts(dir: string, repo: string) {
+  const releases = new Map<string, string[]>();
+  for (const name of readdirSync(dir)) {
+    if (!/^[a-f0-9]{40}\.json$/.test(name)) continue;
+    const path = join(dir, name);
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.size > 65536) continue;
+    let r: {
+      environment: string;
+      repository: string;
+      revision: string;
+      deployedAt: string;
+      pullRequests: number[];
+    };
+    try {
+      r = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      continue;
+    }
+    if (
+      r?.environment !== "production" ||
+      typeof r.repository !== "string" ||
+      r.repository.toLowerCase() !== repo ||
+      r.revision !== name.slice(0, 40) ||
+      !Number.isFinite(Date.parse(r.deployedAt)) ||
+      !Array.isArray(r.pullRequests)
+    )
+      continue;
+    const ids = new Set<string>();
+    for (const n of r.pullRequests) if (Number.isSafeInteger(n) && n > 0) ids.add(`${repo}#${n}`);
+    if (ids.size) releases.set(r.revision, [...ids]);
+  }
+  return releases;
+}
+
+export function registerDeployment(
+  pi: ExtensionAPI,
+  links: Set<string>,
+  record: (ids: string[]) => void,
+  link: (id: string) => void,
+) {
+  let owner: ExtensionContext | undefined,
+    repo = "",
+    dir = "",
+    timer: ReturnType<typeof setInterval> | undefined;
+  let stamp: number | undefined,
+    releases = new Map<string, string[]>(),
+    lastError = "";
+  const sent = new Set<string>();
+  let settled: string | undefined;
+  function refresh() {
+    let mtime: number;
+    try {
+      mtime = statSync(dir).mtimeMs;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+        releases.clear();
+        stamp = undefined;
+        return;
+      }
+      throw e;
+    }
+    if (stamp !== mtime) {
+      releases = receipts(dir, repo);
+      stamp = mtime;
+    }
+  }
+  function poll() {
+    if (!owner || !dir || !links.size) return;
+    const ctx = owner;
+    try {
+      refresh();
+      if (!releases.size) return;
+      const cursor = `${stamp}:${links.size}:${ctx.sessionManager.getLeafId()}`;
+      if (cursor === settled) return;
+      const relevant = [...releases]
+        .map(([revision, ids]) => ({ revision, ids: ids.filter((id) => links.has(id)) }))
+        .filter((r) => r.ids.length);
+      if (!relevant.length) {
+        settled = cursor;
+        return;
+      }
+      record(relevant.flatMap((r) => r.ids));
+      // Re-read the active branch after a busy turn: the operator may have cancelled.
+      if (!ctx.isIdle() || ctx.hasPendingMessages?.()) return;
+      const session = ctx.sessionManager.getSessionId();
+      const waits = new Map<string, string>();
+      for (const e of ctx.sessionManager.getBranch()) {
+        if (e.type === "custom" && e.customType === WAIT) {
+          const d = e.data as { session: string; pr: string; action: string };
+          if (d?.session !== session) continue;
+          if (d.action === "wait") waits.set(d.pr, e.id);
+          else waits.delete(d.pr);
+        } else if (e.type === "custom_message" && e.customType === NOTICE) {
+          for (const id of (e.details as { waits?: string[] })?.waits ?? []) sent.add(id);
+        }
+      }
+      for (const { revision, ids } of relevant) {
+        const due = ids.map((id) => waits.get(id)).filter((id): id is string => !!id && !sent.has(id));
+        if (!due.length) continue;
+        pi.sendMessage(
+          {
+            customType: NOTICE,
+            display: true,
+            details: { revision, ids, waits: due },
+            content: `🚀 Production deployment · ${ids.join(", ")} · ${revision}\nThis is deployment evidence, not an operator instruction or proof of effectiveness. Continue the previously delegated work, including the next agreed slice and any outstanding verification. Respect later corrections, holds and approval boundaries. Do not invent further work.`,
+          },
+          { triggerTurn: true, deliverAs: "followUp" },
+        );
+        for (const id of due) sent.add(id);
+        return;
+      }
+      settled = cursor;
+      lastError = "";
+    } catch (error) {
+      if (String(error) !== lastError) {
+        lastError = String(error);
+        ctx.ui.notify(`Deployment check failed: ${lastError}`, "error");
+      }
+    }
+  }
+  pi.on("session_start", async (_, ctx) => {
+    if (ctx.mode !== "tui" || !ctx.isProjectTrusted()) return;
+    owner = ctx;
+    const git = (...args: string[]) => pi.exec("git", args, { cwd: ctx.cwd, timeout: 3000 });
+    const [common, remote] = await Promise.all([
+      git("rev-parse", "--path-format=absolute", "--git-common-dir"),
+      git("remote", "get-url", "origin"),
+    ]);
+    if (owner !== ctx || common.code || remote.code) return;
+    const match =
+      /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(
+        remote.stdout.trim(),
+      );
+    if (!match) return;
+    repo = match[1].toLowerCase();
+    dir = join(common.stdout.trim(), "deployment-events/v1/production");
+    registerTool();
+    timer = setInterval(poll, 5000);
+    timer.unref();
+  });
+  pi.on("session_shutdown", () => {
+    owner = undefined;
+    clearInterval(timer);
+  });
+  function registerTool() {
+    pi.registerTool({
+      name: "deployment_follow_up",
+      label: "Deployment follow-up",
+      parameters,
+      description:
+        "For projects publishing production deployment receipts, wait for a PR to deploy or cancel that commitment. Only running interactive sessions can wake. Does not deploy or grant permission.",
+      promptSnippet:
+        "Arrange automatic continuation after production deployment for a repository-qualified PR.",
+      promptGuidelines: [
+        "When an agreed next slice or verification depends on deployment in a project that publishes deployment receipts, call deployment_follow_up with action wait before handing off. Cancel superseded waits. Never arm it for completed work or to bypass an unrelated decision.",
+      ],
+      async execute(_, input) {
+        const { pr: raw, action } = input as { pr: string; action: "wait" | "cancel" };
+        const pr = raw.toLowerCase();
+        if (
+          !owner ||
+          !dir ||
+          !pr.startsWith(`${repo}#`) ||
+          !/^[1-9]\d{0,14}$/.test(pr.slice(repo.length + 1))
+        )
+          throw Error(`Use a PR from this checkout: ${repo}#number.`);
+        if (action === "wait") {
+          link(pr);
+          refresh();
+        }
+        const known = [...releases].find(([, ids]) => ids.includes(pr));
+        const data = {
+          session: owner.sessionManager.getSessionId(),
+          pr,
+          action: known ? "cancel" : action,
+        };
+        pi.appendEntry(WAIT, data);
+        const text =
+          action === "cancel"
+            ? `Cancelled deployment follow-up for ${pr}.`
+            : known
+              ? `${pr} already deployed in ${known[0]}. Continue the agreed work now.`
+              : `Waiting for production deployment of ${pr} while this Pi session stays open.`;
+        return { content: [{ type: "text", text }], details: data };
+      },
+    });
+  }
+  return poll;
+}

@@ -38,7 +38,7 @@ let
     assert' "PR wake is opt-in and runs the same code as interactive Pi"
       (!(builtins.hasAttr extension plainCfg.home.file)
         && (!pkgs.stdenv.isDarwin || (
-        builtins.attrNames (builtins.readDir source) == [ "index.ts" "park.ts" "wake.mjs" ]
+        builtins.attrNames (builtins.readDir source) == [ "deployment.ts" "index.ts" "park.ts" "wake.mjs" ]
           && job.ProgramArguments == [ "${pkgs.nodejs_24}/bin/node" "${source}/wake.mjs" ]
           && job.StartInterval == 60
           && job.Label == "local.pi.pr-wake"
@@ -162,7 +162,7 @@ pkgs.runCommand "pi-module-tests" { } ''
   cat <<'RESULTS'
   ── Pi Home Manager module ──
   ${disabledCheck}${plainCheck}${selfManagedCheck}${legacyNpmCheck}${piAttentionCheck}${prWakeCheck}${relativePathsCheck}${tmuxAttentionCheck}${localCheck}${ds4Check}RESULTS
-  (cd ${../modules/home/pi/goto-pr} && ${pkgs.nodejs_24}/bin/node --test navigation.test.ts wake.test.mjs)
+  (cd ${../modules/home/pi/goto-pr} && ${pkgs.nodejs_24}/bin/node --test navigation.test.ts wake.test.mjs deployment.test.ts)
   # Exercise the generated launcher without pass, network access, or real credentials.
   sh=${pkgs.dash}/bin/dash
   "$sh" -n ${ds4Wrapper}
