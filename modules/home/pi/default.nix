@@ -182,6 +182,12 @@ let
       type == "directory" || builtins.elem (baseNameOf path) [ "index.ts" "core.ts" ];
   };
 
+  prWakeExtension = builtins.path {
+    path = ./goto-pr;
+    name = "pi-goto-pr";
+    filter = path: _: builtins.elem (baseNameOf path) [ "index.ts" "park.ts" "wake.mjs" ];
+  };
+
   tmuxAttentionExtension = ''
     import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -198,6 +204,7 @@ in
 {
   options.hub.pi = {
     enable = lib.mkEnableOption "Pi coding agent";
+    prWake.enable = lib.mkEnableOption "PR navigation and background resumption in Herdr on macOS (requires managed Pi and pi-prs@0.7.1)";
 
     package = lib.mkOption {
       type = lib.types.package;
@@ -301,8 +308,28 @@ in
       ''
     );
 
+    assertions = [{
+      assertion = !cfg.prWake.enable || (pkgs.stdenv.isDarwin && (config.hub.herdr.enable or false) && !cfg.npm.enable && !cfg.installPackage);
+      message = "hub.pi.prWake requires macOS, hub.herdr and the upstream managed Pi installer.";
+    }];
+
+    launchd.agents.pi-pr-wake = lib.mkIf (pkgs.stdenv.isDarwin && cfg.prWake.enable) {
+      enable = true;
+      config = {
+        Label = "local.pi.pr-wake";
+        ProgramArguments = [ "${pkgs.nodejs_24}/bin/node" "${prWakeExtension}/wake.mjs" ];
+        EnvironmentVariables.PATH = "${lib.makeBinPath [ config.hub.herdr.package pkgs.gh pkgs.git ]}:/usr/bin:/bin:/usr/sbin:/sbin";
+        RunAtLoad = true;
+        StartInterval = 60;
+        ProcessType = "Background";
+        Umask = 63;
+        StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/pi-pr-wake.log";
+      };
+    };
+
     home.file = {
       ".pi/agent/extensions/tmux-attention.ts".text = tmuxAttentionExtension;
+      ".pi/agent/extensions/goto-pr" = lib.mkIf cfg.prWake.enable { source = prWakeExtension; };
       ".pi/agent/extensions/relative-paths".source = relativePathsExtension;
     } // lib.optionalAttrs cfg.local.enable {
       ".local/share/pi-local/agent/extensions/tmux-attention.ts".text = tmuxAttentionExtension;
