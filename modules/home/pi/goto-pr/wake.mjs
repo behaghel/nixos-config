@@ -56,8 +56,11 @@ async function reviewStatus(task, ops) {
   if (!ci.open) return task.deployments?.length ? "waiting" : "closed";
   if (ci.headRefOid !== task.head) return "head differs";
   if (!feedback) throw Error("Could not read GitHub feedback");
-  if (!fresh(task, feedback, ci)) return "waiting";
-  return (await ops.samePR()) ? "ready" : "PR differs";
+  const feedbackDue = fresh(task, feedback, ci);
+  if (!feedbackDue && task.conflictHead === task.head) return "waiting";
+  const { matches, conflicting } = await ops.samePR();
+  if (!matches) return "PR differs";
+  return feedbackDue || conflicting ? "ready" : "waiting";
 }
 export async function check(task, ops) {
   if (!ops.unchanged() || !ops.matching()) return "changed";
@@ -146,7 +149,10 @@ function operations(path, task, getPrs) {
     },
     async samePR() {
       const pr = (await getPrs().discoverPullRequest(pi, cwd, branch)).pullRequest;
-      return pr?.target.url === target.url && pr.lifecycle === "open" && pr.headRefOid === task.head;
+      return {
+        matches: pr?.target.url === target.url && pr.lifecycle === "open" && pr.headRefOid === task.head,
+        conflicting: pr?.mergeState === "conflicting",
+      };
     },
     claim() {
       if (!owns(path) || existsSync(starting)) return false;

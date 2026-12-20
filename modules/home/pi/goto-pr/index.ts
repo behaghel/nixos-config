@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { registerWake } from "./park.ts";
+import { registerBabysitting } from "./babysit.ts";
 import { registerDeployment } from "./deployment.ts";
 
 // One local navigation record per Pi session, never keyed by branch or pane.
@@ -46,6 +47,7 @@ export default function gotoPr(pi: ExtensionAPI) {
     process.env.HERDR_ENV === "1",
   );
   registerDeployment(pi, navigation.links, navigation.record, navigation.link);
+  registerBabysitting(pi, navigation.link);
 }
 
 export function install(pi: ExtensionAPI, dir: string, inside: boolean) {
