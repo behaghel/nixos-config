@@ -38,9 +38,8 @@ Use the `tdd-planner` skill as the canonical workflow.
    - Slice goal (one sentence)
    - User interaction path (how a human exercises it)
    - Acceptance test (setup, user actions, observable success; agree before coding, perform afterward for formal acceptance)
-   - Tests to write first (concrete names)
-   - Expected red signal (what failure looks like)
-   - Minimal green target (least code to pass)
+   - Deterministic work: tests to write first, expected red signal and minimal green target
+   - Where relevant, carry judgment and recovery cases into acceptance using the planner's evidence guidance
    - Feedback checkpoint (what to show, what to ask)
 
 ### Step 4: Present and approve

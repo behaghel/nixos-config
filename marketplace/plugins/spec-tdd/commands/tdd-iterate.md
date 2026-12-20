@@ -18,9 +18,11 @@ When this command is invoked:
 1. Find the iteration plan in the conversation, issue/PR discussion or user-agreed temporary delivery location; do not create plans in specifications or product documentation.
 2. Identify which iteration to execute:
    - If the user specified a number, use that.
-   - If the user said "next", find the first iteration not yet marked complete.
+   - For "next" or "continue", resume the first incomplete slice, including its evidence and any pending acceptance.
 3. Read the iteration's user-visible contribution, agreed acceptance test, tests to write, expected red signal and minimal green target. Agree missing acceptance setup, actions or observable success before coding.
 4. Confirm with the user: "Starting iteration [N]: [goal]. Ready?"
+
+Use steps 2–4 and the test-first rules for deterministic work. Carry the planner's judgment and recovery cases into step 5; do not treat a model sample as a red or green test.
 
 ### Step 2: Red — write tests first
 

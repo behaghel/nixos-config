@@ -1,5 +1,6 @@
 {
   "name": "spec-tdd",
+  "type": "module",
   "version": "0.2.0",
   "description": "Iterative vertical-slice TDD — plan implementation from specs, execute red-green-refactor iterations, and maintain test hygiene. Now with pi support.",
   "keywords": ["pi-package", "tdd", "spec-tdd", "testing", "iterations"],

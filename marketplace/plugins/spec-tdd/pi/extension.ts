@@ -13,16 +13,17 @@
  */
 
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { readFile } from "node:fs/promises";
 
 export default function specTddExtension(pi: ExtensionAPI) {
 	const tddExpertise = `
 ## Spec-TDD (Iterative Vertical-Slice TDD)
 
-Plan and execute implementation from specs using strict red-green-refactor discipline.
+Use strict red-green-refactor for deterministic behavior. Evaluate judgment separately.
 
 ### Workflow
 1. **Plan** — Identify acceptance criteria from spec, propose ordered vertical-slice iterations
-2. **Iterate** — One slice at a time: write failing test → make it pass → refactor
+2. **Iterate** — One approved slice at a time, carrying forward its checks and evaluation cases
 3. **Verify** — Human checkpoints at each iteration
 
 Each iteration starts with the smallest viable end-to-end slice (happy path) and adds complexity.
@@ -37,7 +38,14 @@ Each iteration starts with the smallest viable end-to-end slice (happy path) and
 		};
 	});
 
-	// Register commands
+	async function sendRequest(task: string) {
+		const evidence = await readFile(
+			new URL("../skills/tdd-planner/references/evidence.md", import.meta.url),
+			"utf8",
+		);
+		pi.sendUserMessage(`${task} Read the tdd-planner skill for the canonical workflow.\n\n${evidence.trim()}`);
+	}
+
 	pi.registerCommand("tdd-plan", {
 		description: "Plan vertical-slice iterations from a spec",
 		handler: async (args, ctx) => {
@@ -45,10 +53,10 @@ Each iteration starts with the smallest viable end-to-end slice (happy path) and
 				ctx.ui.notify("Usage: /tdd-plan <path-to-spec.md>", "info");
 				return;
 			}
-			pi.sendUserMessage(
+			await sendRequest(
 				`Plan vertical-slice iterations for the spec at ${args.trim()}. ` +
-				"Identify acceptance criteria, propose ordered iterations starting with the happy path, " +
-				"and define slice goals. Use the tdd-planner skill for detailed guidance."
+				"Identify acceptance criteria and order slices from the smallest useful happy path. " +
+				"Agree the first user-visible goal and acceptance check. Wait for explicit plan approval before coding."
 			);
 		},
 	});
@@ -60,12 +68,13 @@ Each iteration starts with the smallest viable end-to-end slice (happy path) and
 				ctx.ui.notify("Usage: /tdd-iterate <iteration-description or 'continue'>", "info");
 				return;
 			}
-			pi.sendUserMessage(
-				`Execute the TDD iteration: ${args.trim()}. ` +
-				"Use the tdd-planner skill as the canonical workflow. Follow strict red-green-refactor: " +
-				"start with the test, make it pass with minimal code, then refactor. " +
-				"At the end of the slice, surface checklist plan status, recommend the next iteration " +
-				"or learned refinement, provide acceptance-test guidance when useful, and ask for human feedback before proceeding."
+			const task = args.trim() === "continue"
+				? "Resume the approved plan from the delivery discussion or agreed record. " +
+					"Carry forward prior evidence and pending acceptance. Ask if the current slice is unclear."
+				: `Execute the TDD iteration: ${args.trim()}.`;
+			await sendRequest(
+				`${task} Work on one approved slice only. Report checklist status and recommend the next step. ` +
+				"Do not advance until the agreed acceptance test has been performed and the user accepts the slice."
 			);
 		},
 	});
