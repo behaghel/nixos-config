@@ -120,6 +120,7 @@ let
     node ${lib.escapeShellArg (toString ./agent-session-skill.test.mjs)} ${lib.escapeShellArg (toString ../.)}
     node --test ${marketplaceDir}/plugins/devenv-workflow/test/session-activity.test.mjs
     node --test ${marketplaceDir}/plugins/session-reflection/test/extension.test.mjs
+    node --test ${marketplaceDir}/plugins/spec-tdd/test/extension.test.mjs
     echo ok > "$out"
   '';
 

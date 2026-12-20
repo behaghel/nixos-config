@@ -6,7 +6,7 @@ description: |
 
 # Iterative Vertical-Slice TDD
 
-Plan implementation from specs, then execute strict red-green-refactor iterations with human feedback at every checkpoint.
+Use strict red-green-refactor for deterministic changes and human feedback at every checkpoint. Apply the [evidence guidance](references/evidence.md) supplied by the Pi commands, or read it here when using the skill directly. Apply test-first rules to code and repeatable checks, not to samples of model judgment.
 
 Load `references/templates.md` when drafting iteration plans or reviewing test value.
 
@@ -32,9 +32,8 @@ Keep slice plans, acceptance procedures, results and progress in the conversatio
    - **Slice goal** — one sentence describing the user-visible behavior
    - **User interaction path** — how a human exercises this (API call, UI flow, CLI command)
    - **Acceptance test** — setup, user actions and observable success, agreed before coding and performed afterward for formal user acceptance; automated checks support but do not replace it
-   - **Tests to write first** — concrete test names/descriptions
-   - **Expected red signal** — what failure looks like before implementation
-   - **Minimal green target** — the least code needed to pass
+   - **Deterministic checks** — tests to write first, expected failure signal and least code needed to pass
+   - **Where judgment or recovery matters** — agree contrasting cases and what evidence would distinguish useful, harmful or uncertain outcomes
    - **Feedback checkpoint** — what to show the user and what to ask
 
 #### The vertical-slice rule
@@ -50,7 +49,9 @@ Every iteration MUST deliver one small, **experientially meaningful, end-to-end*
 
 ### Phase 2: Execute one iteration at a time
 
-For each approved iteration:
+On continuation, recover the approved plan, current slice, evidence and acceptance decision from the delivery record. Resume unfinished work or pending acceptance; ask if unclear. Do not treat continuation as acceptance.
+
+For each approved iteration, use steps 1–3 for deterministic work. At the checkpoint compare any planned judgment and recovery cases with what actually happened, including what remains unknown.
 
 1. **Red** — Write tests first.
    - Use the repository's idiomatic test location (e.g., `*_test.go` for Go, colocated tests for Kotlin/Swift).
@@ -118,13 +119,13 @@ Throughout execution, evaluate tests for ongoing value:
 - Do NOT write broad test suites up front — grow coverage iteration by iteration.
 - Do NOT implement beyond what the current iteration's failing tests require.
 - Do NOT call an iteration complete unless a human can exercise the behavior end-to-end.
-- Do NOT skip the red step — if tests don't fail first, the iteration has no signal.
+- Do NOT skip red for deterministic changes or manufacture a failing test from one model response.
 - Do NOT keep tests that add maintenance cost without decision-making value.
-- Do NOT move to the next iteration until the current one is green, its agreed acceptance test has been performed, and the user has accepted it.
+- Do NOT move to the next iteration until applicable deterministic checks are green, the agreed acceptance test has been performed, and the user has accepted it.
 
 ## Completion checklist
 
-- [ ] Every planned iteration executed red → green → refactor.
+- [ ] Every deterministic change followed red → green → refactor.
 - [ ] Every iteration delivered a user-interactive end-to-end increment.
 - [ ] Owning specs reflect agreed durable behavior, without slice plans or acceptance records.
 - [ ] Agreed acceptance test performed and formal user acceptance recorded for each iteration.

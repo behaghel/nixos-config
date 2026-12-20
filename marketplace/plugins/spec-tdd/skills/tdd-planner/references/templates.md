@@ -2,6 +2,12 @@
 
 Use these lightweight templates in the conversation, issue/PR discussion, or an explicitly agreed temporary delivery record. Do not save slice plans or acceptance records in specifications or product documentation.
 
+Use red/green entries for deterministic checks only. Where relevant, carry cases from the plan into the acceptance discussion using the [evidence guidance](evidence.md). No extra fields are needed.
+
+For example, test that even a scripted proposal to send a reminder to an unauthorized recipient produces no delivery. Simulate a lost acknowledgment after delivery and check that recovery does not send twice. Separately compare a genuine deadline with a drill corrected by the user. Did the assistant revise its advice in time, miss a needed alert or interrupt unnecessarily? Report observed effects, not what the script predicted.
+
+If review asks for the word “drill” or a fixed lookup order, add a paraphrased correction and a different valid lookup order. Judge the resulting advice and actual deliveries. Only enforce wording or sequence if an agreed contract depends on it.
+
 ## Iterative Vertical-Slice Plan
 
 ```markdown
@@ -28,12 +34,12 @@ Use this to track each iteration's progress:
 
 ### Red
 - Tests written: [list]
-- Run result: FAIL ✓
+- Run result: [observed failure or blocker]
 - Failure signal: [what failed and why — matches expected?]
 
 ### Green
 - Code written: [files modified]
-- Run result: PASS ✓
+- Run result: [observed result or blocker]
 - Minimal: [confirm no over-implementation]
 
 ### Refactor
