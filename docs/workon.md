@@ -19,9 +19,9 @@ For Pi status reporting and conversation restore, optionally run
 `herdr integration install pi`. This writes a Pi extension into your active
 agent directory; it is not installed automatically by Home Manager.
 
-To ask a bounded question across two interactive Pi sessions, see the
-[one-shot peer workflow](../modules/home/pi/peer/README.md). It uses explicit
-opt-in on both sides, not Herdr terminal input or a background PR watch.
+For a second session to investigate part of an assignment while the first
+keeps working, see [independent peer investigation](../modules/home/pi/peer/README.md).
+Both operators opt in. Herdr presents the sessions; it doesn't relay messages.
 
 ### BÉPO navigation in Herdr
 

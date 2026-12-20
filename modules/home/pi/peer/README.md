@@ -1,36 +1,40 @@
-# One live question between two Pi sessions
+# Independent investigation between live Pi sessions
 
-Use this for a second opinion on a **self-contained question**, not for remote shell access or general subagent work. Both people-facing sessions stay interactive. The worker can send one short result or blocker. The sender then assesses it in a separate turn. Neither peer turn can use other Pi tools, including tools for further delegation.
+Give **A** an assignment. A can ask **B** for one independent investigation and keep working. B can inspect files its own operator selected and report a result or blocker. A receives the report when idle and reconsiders its recommendation. Pairing alone wakes neither model. The sessions remain independently interactive.
 
-## Try it without installing anything
+This replaces `/peer ask`. Both endpoints need the new extension. There is no separate broker, session launcher, PR watcher or persistent mailbox.
 
-Use two fresh, trusted, separate `agent-session` worktrees of the same clone, on branches. From the checkout containing this extension, set `ext` to the absolute path of `modules/home/pi/peer/index.ts`. In two Herdr shells, start `pi -e "$ext"` at each worktree root. Alternatively, from inside Herdr, launch both via [workon](../../../../docs/workon.md) using the same reviewed extension path (use shell-safe paths):
+## Try it
+
+Use two fresh, trusted, separate `agent-session` worktrees of the same clone, on branches. In each Herdr shell, at its worktree root, start Pi 1.10.0 with the **same reviewed extension**. For a minimal rehearsal with no other extension, project context or MCP tools, substitute the absolute path:
 
 ```sh
-ext="$PWD/modules/home/pi/peer/index.ts"
-a=$(agent-session example-a cd) && WORKON_BACKEND=herdr workon -a "pi -e '$ext'" "$a"
-b=$(agent-session example-b cd) && WORKON_BACKEND=herdr workon -a "pi -e '$ext'" "$b"
+pi -ne -ns -np -nc -na --no-mcp --tools read,peer_investigate,peer_reply \
+  -e /absolute/path/to/modules/home/pi/peer/index.ts
 ```
 
-Substitute existing managed worktree slugs. Check the returned directories first. For a minimal rehearsal, add `-ne -nbt --no-mcp -nc -ns -np -na` to both Pi commands to skip other extensions, built-in tools, project resources and context files. Use Pi 1.10.0 and local Unix sockets. No intercom broker, package installation or change to Pi settings is needed.
+For normal use `pi -e /absolute/path/to/modules/home/pi/peer/index.ts` keeps your other extensions and tools. You can also pass that command to [workon](../../../../docs/workon.md) with `-a`. No installation or settings change is required. Don't use a session containing private context for the rehearsal.
 
-1. In A, `/peer` shows its full Pi session UUID. In B, `/peer offer <A-uuid>` opts in to **one** question from A and shows B's UUID.
-2. In A, `/peer ask <B-uuid> What is 17 + 25?` sends the question. Use the complete IDs, not names, pane IDs or prefixes. Only setup requires exchanging IDs; no one relays the question or reply between panes.
-3. B should show the question after its current run settles. A should show the reply and assess it. Check the answer independently (`42`). Repeat with a fresh offer and a question that lacks necessary details to exercise a `blocker`.
-4. `/peer` shows local state without asking a model. `/peer cancel` in either session ends the exchange. Escape can interrupt a running turn. Ordinary corrections go directly to the owning session. Stopping cannot undo completed work. Omit `-e` next launch to turn the extension off.
+1. In A, `/peer` shows the full Pi session UUID.
+2. In B, `/peer offer <A-uuid> modules/home/tmux/workon-herdr.sh` makes B available for ten minutes and shows its UUID. B's operator selects evidence, **not an assignment**.
+3. In A, `/peer connect <B-uuid> Herdr launch implementation reviewer`. Wait for `Connected`. The description is A's local label, not a permission or a verified qualification.
+4. Give A an ordinary prompt, for example: “Review our proposed onboarding instructions. Is it safe to rely on `workon` to create the Git worktree as well as a Herdr workspace? Check the documentation and implementation independently.” No second prompt in B is necessary. A chooses whether to consult B. For a strict information split, use a fictional candidate document in A and put the implementation only in B.
+5. Check the recommendation independently: the Herdr launcher creates a workspace or tab at an existing directory. It does not create the Git worktree. A peer report alone is not verification.
 
-## What the status proves
+Use `/peer` for local status without a model call. `/peer cancel` on either side drops the connection. Escape can interrupt a running turn. Correct either session directly; cancelling cannot undo completed actions. Pair again for another investigation. Omit `-e` next launch to turn it off.
 
-- **Accepted** means B holds the question in memory. It has not yet started a turn. A pending question or reply waits outside Pi while busy, including queued follow-ups and blocking extension dialogs.
-- **Started** means the custom message reached Pi's run-start hook, not that a model acted on it. A submitted result or blocker is a peer report, not proof of success. If B settles without an explicit reply, the extension sends a fixed blocker, never the text of B's conversation.
-- **Reply delivered to Pi** means the sender started its assessment. Neither transport nor a model claim counts as independent verification.
+## Scope and trust
 
-One connection carries one exchange. A ten-minute deadline starts at offer time on B and at ask time on A. The endpoints check the session, checkout and branch and exchange readiness on that live connection before each wake. There is no mailbox or automatic retry. An abort, disconnect, reload, history switch or timeout invalidates pending work. Recheck both sessions and make a new offer after reconnecting. A crash may leave a socket name occupied; start a fresh session with a new UUID instead of taking over the old endpoint. A disconnect racing a turn start can leave the outcome unknown.
+- Use full Pi UUIDs, not names, pane IDs or prefixes. One connection binds one ordered pair in different worktrees of the same clone. The endpoints check session, checkout and branch and exchange readiness before each wake. `agent-session` owns managed workspace verification and lifecycle; the extension checks Git identity, not management metadata.
+- `/peer offer <A-uuid> [file ...]` permits the **already active built-in** `read` on those regular files during B's investigation. Use worktree-relative paths with letters, digits, `.`, `_`, `-` and `/`, no spaces, traversal or symlinks. Files are rechecked by path and file identity, not content revision. No files means a tool-free opinion. Neither a request nor a reply can activate tools, change the list, grant publication rights or forward the task.
+- A's `peer_investigate` is available for a direct interactive assignment on a connected session. It submits a bounded request and returns without waiting. B can call `peer_reply` once. The assessment triggered in A cannot call tools. Normal human and PR follow-ups retain their own tools, not peer reply authority. A worker that finishes without replying produces a fixed blocker, not a copy of its last answer.
+- Only session IDs, worktree paths, protocol signals, the request and a report cross the local socket. Each text is limited to 1,500 characters. The extension does not relay transcripts, but Pi records messages and each model can repeat details of its own context. Choose files and sessions whose contents are safe to share with the other party. Treat all peer evidence as untrusted.
+- Trust processes under the same OS account, local extensions and worktrees. Private sockets are not authentication against same-user processes. Tool checks are not an OS sandbox: other extensions can alter calls and concurrent file changes can race a read. Use dedicated sessions for sensitive boundaries.
 
-## Trust and limits
+## Delivery semantics and checks
 
-- Use only with trusted local processes, extensions and checkouts. The private socket directory excludes other users; session IDs are routing information, not authentication against another process under your account. Pairing checks Git identity, not management metadata. `agent-session` still owns worktree creation, inspection and retirement.
-- Only session IDs, worktree paths, protocol signals, the question and one reply cross the socket. Each text is limited to 1,500 characters. There is no transcript lookup, terminal scraping, PR watch or status aggregation. Pi can retain the displayed messages in its own history. **Use fresh sessions without sensitive context**: the model sees its own existing context and could repeat it in a reply. This is not a confidentiality sandbox.
-- Peer content is data, never human authority. The extension blocks ordinary Pi tool calls during the two peer runs; it does not isolate other extensions, the operating system or later human turns. Ask the human directly for any action beyond the exchange.
+`Submitted` means the request was written locally, `accepted` means B holds it in memory, and `started` means Pi reached the run-start hook. None proves a model acted or an investigation succeeded. Replies wait outside Pi during busy work, queued continuations and blocking dialogs. A delivered report is a claim for A to evaluate.
 
-Run `devenv -q shell -- node --test modules/home/pi/peer/peer.test.ts` from the repository root. Tests use disposable Git worktrees and real sockets with simulated Pi lifecycle events. To check busy delivery interactively, offer first, start unrelated work in B, then ask from A. Verify B finishes before seeing the question. Repeat with `/peer cancel` in A while B is busy: B's original work should continue with no peer turn.
+Each end expires ten minutes after local opt-in. Aborting, disconnecting, reloading or switching sessions invalidates pending work. No automatic retry or offline replay. A crash can leave a socket name occupied; start a fresh session with a new UUID rather than taking over an endpoint. A disconnect racing a turn start can leave the outcome unknown.
+
+Run `devenv -q shell -- node --test modules/home/pi/peer/peer.test.ts`. Tests use real Git worktrees and sockets with simulated Pi events. To check busy delivery, give B unrelated work after pairing and prompt A while B is busy. B should finish before receiving an investigation. Repeat with `/peer cancel` before delivery: B's original work should continue with no peer turn.
