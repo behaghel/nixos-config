@@ -69,6 +69,14 @@ async function domainManifestState(start: string): Promise<{
 }
 
 export default function specDrivenExtension(pi: ExtensionAPI) {
+	async function sendSpecRequest(prompt: string, skill: string) {
+		const review = await readFile(
+			new URL("../skills/spec-collector/references/contract-review.md", import.meta.url),
+			"utf8",
+		);
+		pi.sendUserMessage(`${prompt}\n\nRead the ${skill} skill. Apply this contract review:\n\n${review.trim()}`);
+	}
+
 	const specExpertise = `
 ## Spec-Driven Development
 
@@ -78,7 +86,7 @@ This project supports three specification modes when a domain manifest is presen
 2. **Iteration specification** — temporary, non-normative delivery scope, acceptance criteria, and verification.
 3. **System specification** — durable RFC 2119 requirements that subsidiarity cannot assign to one domain.
 
-Without \`domains.yaml\`, collect the conventional six-phase development specification. Never put iteration concerns into normative domain or system corpora.
+Without \`domains.yaml\`, collect a standalone development specification. Never put iteration concerns into normative domain or system corpora.
 
 **Key commands:** /spec-collect, /spec-verify
 **Skills:** spec-collector, spec-verifier
@@ -105,10 +113,7 @@ Without \`domains.yaml\`, collect the conventional six-phase development specifi
 				return;
 			}
 			ctx.ui.notify(`Starting ${selection.mode} specification collection.`, "info");
-			pi.sendUserMessage(
-				buildSpecCollectionPrompt(selection) +
-				"\n\nUse the spec-collector skill for detailed guidance.",
-			);
+			await sendSpecRequest(buildSpecCollectionPrompt(selection), "spec-collector");
 		},
 	});
 
@@ -136,10 +141,7 @@ Without \`domains.yaml\`, collect the conventional six-phase development specifi
 				return;
 			}
 			const mode = classifySpecContent(content, manifest.valid);
-			pi.sendUserMessage(
-				buildSpecVerificationPrompt(mode, specPath) +
-				" Use the spec-verifier skill for the full checklist.",
-			);
+			await sendSpecRequest(buildSpecVerificationPrompt(mode, specPath), "spec-verifier");
 		},
 	});
 

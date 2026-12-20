@@ -11,7 +11,7 @@ Verify a specification against the rules of its corpus. Catching gaps here preve
 
 ## Requirements before completeness
 
-Use these checks in every mode, including when reviewing an existing spec during implementation:
+Apply the [contract review](../spec-collector/references/contract-review.md) supplied by the command, or read it here when verifying directly. Use these checks in every mode, including when reviewing an existing spec during implementation:
 
 - Separate required outcomes and constraints from implementation choices and delivery plans. An existing “must,” mechanism, or passing test does not prove the human required that design.
 - For a disputed requirement, investigate its reason, source, and consumers. A technical protocol or schema can be a genuine requirement; missing history is not permission to remove a safety guarantee.

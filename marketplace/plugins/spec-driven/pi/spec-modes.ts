@@ -47,6 +47,8 @@ export function classifySpecContent(
 	return hasDomainManifest ? "iteration" : "standalone";
 }
 
+const collectionTopics = "Use Problem, Context, Decisions, Acceptance Criteria, Scope and Invariants, and Verification as prompts only where needed. Skip settled questions.";
+
 export function buildSpecCollectionPrompt(selection: SpecModeSelection): string {
 	const topic = selection.topic ? `\n\nRequested subject: ${selection.topic}` : "";
 	if (selection.error) return selection.error;
@@ -68,12 +70,12 @@ Do not include project management, rollout, migration, progress, legacy comparis
 	}
 
 	if (selection.mode === "iteration") {
-		return `Collect a temporary, non-normative iteration specification through the six phases: Problem, Context, Decisions, Acceptance Criteria, Scope and Invariants, and Verification.
+		return `Collect a temporary, non-normative iteration specification. ${collectionTopics}
 
 Do not add domain or system frontmatter. Do not write the artifact into a domain spec directory or declared system-spec path. Keep it conversational unless the user explicitly chooses a non-normative project location, and delete it when it is no longer operationally useful.${topic}`;
 	}
 
-	return `Collect a development specification through the six phases: Problem, Context, Decisions, Acceptance Criteria, Scope and Invariants, and Verification. Produce a verifiable implementation contract.${topic}`;
+	return `Collect a development specification. ${collectionTopics} Produce a verifiable implementation contract.${topic}`;
 }
 
 export function buildSpecVerificationPrompt(
