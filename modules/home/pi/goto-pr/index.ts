@@ -4,10 +4,17 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { registerWake } from "./park.ts";
+import { registerDeployment } from "./deployment.ts";
 
 // One local navigation record per Pi session, never keyed by branch or pane.
 // Herdr supplies live pane identities at lookup time. No transcript scans.
-type RecordData = { name: string; links: string[]; current?: string; status?: string };
+type RecordData = {
+  name: string;
+  links: string[];
+  current?: string;
+  status?: string;
+  deployed?: string[];
+};
 type Agent = { agent: string; pane_id: string; agent_session?: { kind: string; value: string } };
 type Target = { host: string; owner: string; name: string; number: number };
 type State = {
@@ -33,11 +40,12 @@ function key(t?: Target) {
 
 export default function gotoPr(pi: ExtensionAPI) {
   registerWake(pi);
-  install(
+  const navigation = install(
     pi,
     join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "goto-pr"),
     process.env.HERDR_ENV === "1",
   );
+  registerDeployment(pi, navigation.links, navigation.record, navigation.link);
 }
 
 export function install(pi: ExtensionAPI, dir: string, inside: boolean) {
@@ -52,11 +60,12 @@ export function install(pi: ExtensionAPI, dir: string, inside: boolean) {
   let ctx: ExtensionContext | undefined;
   let file: string | undefined;
   const links = new Set<string>();
+  const deployed = new Set<string>();
   let current: string | undefined, status: string | undefined, last: string | undefined;
   function save() {
     if (!ctx || !file || !links.size) return false;
     const name = clean(ctx.sessionManager.getSessionName() || basename(ctx.cwd));
-    const json = JSON.stringify({ name, links: [...links], current, status });
+    const json = JSON.stringify({ name, links: [...links], current, status, deployed: [...deployed] });
     if (json === last) return true;
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -76,7 +85,9 @@ export function install(pi: ExtensionAPI, dir: string, inside: boolean) {
     ctx = context;
     file = ctx.sessionManager.getSessionFile();
     if (!file) return;
-    for (const id of read(file)?.links ?? []) links.add(id);
+    const previous = read(file);
+    for (const id of previous?.links ?? []) links.add(id);
+    for (const id of previous?.deployed ?? []) deployed.add(id);
     // Import explicit watches from before installation, not arbitrary PR mentions.
     for (const entry of ctx.sessionManager.getBranch()) {
       if (entry.type !== "custom" || entry.customType !== "pi-prs-watch-state") continue;
@@ -132,7 +143,11 @@ export function install(pi: ExtensionAPI, dir: string, inside: boolean) {
       return data.links
         .filter((id) => qualified.test(id))
         .map((id) => {
-          const detail = id === data.current ? clean(data.status || "current") : "linked";
+          const detail = data.deployed?.includes(id)
+            ? "deployed"
+            : id === data.current
+              ? clean(data.status || "current")
+              : "linked";
           const label = `${id}  ·  ${clean(data.name)}  ·  ${detail}  ·  ${pane}`;
           return { id, label, session, pane };
         });
@@ -195,4 +210,16 @@ export function install(pi: ExtensionAPI, dir: string, inside: boolean) {
       }
     },
   });
+  return {
+    links,
+    link(id: string) {
+      links.add(id);
+      save();
+    },
+    record(ids: string[]) {
+      const before = deployed.size;
+      for (const id of ids) deployed.add(id);
+      if (before !== deployed.size) save();
+    },
+  };
 }
