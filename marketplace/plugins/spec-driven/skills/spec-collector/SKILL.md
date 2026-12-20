@@ -42,7 +42,7 @@ Keep slice descriptions, acceptance procedures, results and progress in the conv
 
 A real technical contract can be a requirement: a consumer may depend on a protocol, schema, or exact identity guarantee. Ask who depends on it and what would break if it changed. An existing implementation, passing test, or normative “must” does not establish that the human requested that mechanism.
 
-**What needs to hold across cases, and what is just one good answer to this case?** Agreement on a sensible answer is not a reason to require it. For an LLM-based agent, make authority, confidentiality, and integrity guarantees explicit, along with user-specific intent the agent cannot reasonably infer. Keep useful expertise or contrasting examples as guidance; use scenarios to evaluate ordinary judgment without turning them into instructions. If neither would improve the outcome, leave the case unspecified. Use `grill-me` for consequential uncertainty, not to ratify reasonable defaults.
+Apply the [contract review](references/contract-review.md) supplied by the command, or read it here when collecting directly. For an LLM-based agent, make authority, confidentiality, integrity and user-specific intent the agent cannot reasonably infer explicit. Leave ordinary choices open; use `grill-me` for consequential uncertainty, not to ratify reasonable defaults.
 
 ## Revalidate requirements as you go
 
