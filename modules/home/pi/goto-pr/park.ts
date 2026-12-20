@@ -12,11 +12,15 @@ type Target = { url: string; host: string; owner: string; name: string; number: 
 // pi-prs 0.7.1 writes a watch entry before delivering the babysit prompt.
 // A stop, a different watch or a subsequent plain restart breaks that delegation.
 export function delegation(entries: readonly SessionEntry[]) {
-  const i = entries.findLastIndex((e) => e.type === "custom" && e.customType === "pi-prs-watch-state");
+  const i = entries.findLastIndex(
+    (e) => e.type === "custom" && e.customType === "pi-prs-watch-state",
+  );
   const entry = entries[i];
   if (
     entry?.type !== "custom" ||
-    !entries.slice(i + 1).some((e) => e.type === "custom_message" && e.customType === "pi-prs-babysit")
+    !entries
+      .slice(i + 1)
+      .some((e) => e.type === "custom_message" && e.customType === "pi-prs-babysit")
   )
     return;
   const data = entry.data as { version: number; target?: Target };
@@ -34,7 +38,11 @@ export function delegation(entries: readonly SessionEntry[]) {
   const seen: string[] = [];
   for (const e of entries) {
     if (e.type !== "custom_message") continue;
-    const d = e.details as { target?: Target; feedback?: { id: string }[]; failures?: { id: string }[] };
+    const d = e.details as {
+      target?: Target;
+      feedback?: { id: string }[];
+      failures?: { id: string }[];
+    };
     if (d?.target?.url !== target.url) continue;
     const items =
       e.customType === "pi-prs-review-feedback"
@@ -44,7 +52,19 @@ export function delegation(entries: readonly SessionEntry[]) {
           : undefined;
     for (const item of items ?? []) if (typeof item.id === "string") seen.push(item.id);
   }
-  return { target, seen, watch: entry.id };
+  const conflict = entries
+    .slice(i + 1)
+    .findLast((e) => e.type === "custom_message" && e.customType === "pr-merge-conflict");
+  const details =
+    conflict?.type === "custom_message"
+      ? (conflict.details as { watch: string; head: string })
+      : undefined;
+  return {
+    target,
+    seen,
+    watch: entry.id,
+    conflictHead: details && details.watch === entry.id ? details.head : undefined,
+  };
 }
 export function identity(path: string) {
   const s = statSync(path);
@@ -101,7 +121,9 @@ export function registerWake(pi: ExtensionAPI) {
     if (state?.source !== "pi-prs" || state.protocol !== 1) return;
     const pr = state.pullRequest;
     binding =
-      pr?.watching && pr.lifecycle === "open" ? { url: pr.target.url, branch: state.branch } : undefined;
+      pr?.watching && pr.lifecycle === "open"
+        ? { url: pr.target.url, branch: state.branch }
+        : undefined;
   });
   pi.on("session_shutdown", (event, ctx) => {
     const { HERDR_ENV, HERDR_SOCKET_PATH: socket, HERDR_WORKSPACE_ID: workspace } = process.env;
@@ -125,7 +147,9 @@ export function registerWake(pi: ExtensionAPI) {
       repo = checkout(cwd, pending);
     if (["main", "master"].includes(repo.branch)) return;
     const review =
-      watch && binding?.url === watch.target.url && binding.branch === repo.branch ? watch : undefined;
+      watch && binding?.url === watch.target.url && binding.branch === repo.branch
+        ? watch
+        : undefined;
     const deployments = repo.repository ? parkedDeployments(entries, session, repo.repository) : [];
     if (!review && !deployments.length) return;
     const task = {

@@ -38,7 +38,7 @@ let
     assert' "PR wake is opt-in and runs the same code as interactive Pi"
       (!(builtins.hasAttr extension plainCfg.home.file)
         && (!pkgs.stdenv.isDarwin || (
-        builtins.attrNames (builtins.readDir source) == [ "deployment.ts" "index.ts" "park.ts" "wake.mjs" ]
+        builtins.attrNames (builtins.readDir source) == [ "babysit.ts" "deployment.ts" "index.ts" "park.ts" "wake.mjs" ]
           && job.ProgramArguments == [ "${pkgs.nodejs_24}/bin/node" "${source}/wake.mjs" ]
           && job.StartInterval == 60
           && job.Label == "local.pi.pr-wake"

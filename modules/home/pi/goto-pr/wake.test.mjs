@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { delegation, parkedDeployments } from "./park.ts";
+import { registerBabysitting } from "./babysit.ts";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -148,13 +149,194 @@ test("guard against concurrent resumption, moved worktree and stale head before 
         },
         feedback: { openFeedback: [] },
       }),
-      samePR: async () => true,
+      samePR: async () => ({ matches: true }),
       claim: () => change !== "lost",
       launch: async (t) => launched.push(t.file),
     });
     assert.deepEqual(launched, change === "none" ? [ticket.file] : [], `${change}: ${result}`);
   }
 });
+function session() {
+  const events = {},
+    history = [],
+    commands = [],
+    messages = [],
+    links = [],
+    warnings = [];
+  const head = "a".repeat(40);
+  const pull = {
+    url: target.url,
+    headRefOid: head,
+    viewerDidAuthor: true,
+    isCrossRepository: false,
+  };
+  const ctx = {
+    cwd: "/work",
+    mode: "tui",
+    isProjectTrusted: () => true,
+    isIdle: () => true,
+    sessionManager: { getBranch: () => history, getSessionId: () => "saved" },
+    ui: { notify: (text) => warnings.push(text) },
+  };
+  const on = (name, fn) => {
+    events[name] = fn;
+  };
+  let published = false;
+  const pi = {
+    on,
+    events: { on },
+    getCommands: () => [{ name: "pr", source: "extension" }],
+    exec: async (name) => {
+      if (name === "git") return { code: 0, stdout: repo.remotes };
+      assert.equal(name, "gh");
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          data: { repository: { pullRequests: { nodes: published ? [pull] : [] } } },
+        }),
+      };
+    },
+    sendUserMessage: (...args) => commands.push(args),
+    sendMessage: (msg, options) => {
+      messages.push([msg, options]);
+      history.push({ ...msg, type: "custom_message" });
+    },
+  };
+  const repo = { branch: "feature", head, repository: "sample/repo", remotes: "origin" };
+  function boot() {
+    registerBabysitting(
+      pi,
+      (id) => links.push(id),
+      () => ({ ...repo }),
+    );
+    events.session_start({}, ctx);
+  }
+  boot();
+  const create = async (
+    command = "devenv -q shell -- gh pr create --body-file - <<'EOF'\nbody\nEOF",
+    isError = false,
+  ) => {
+    const event = { toolCallId: "id", toolName: "bash", input: { command } };
+    await events.tool_call(event, ctx);
+    published = true;
+    await events.tool_result(
+      { ...event, isError, content: [{ type: "text", text: `${target.url}\n` }] },
+      ctx,
+    );
+  };
+  const state = (mergeState, watching = true) =>
+    events["pi-prs:state"]({
+      source: "pi-prs",
+      protocol: 1,
+      health: "ok",
+      branch: repo.branch,
+      pullRequest: { target, watching, mergeState, headRefOid: head, lifecycle: "open" },
+    });
+  return {
+    ctx,
+    history,
+    commands,
+    messages,
+    links,
+    pull,
+    repo,
+    boot,
+    create,
+    state,
+    settle: () => events.agent_settled({}, ctx),
+    existing: () => {
+      published = true;
+    },
+  };
+}
+test("a newly published local PR starts native babysitting once at idle; unwatch stays stopped", async () => {
+  const s = session();
+  await s.create();
+  assert.equal(s.commands.length, 0);
+  await s.settle();
+  assert.deepEqual(s.commands, [["/pr watch --babysit", { expandPromptTemplates: true }]]);
+  assert.deepEqual(s.links, ["sample/repo#10"]);
+  s.history.push(watch, babysit, { ...watch, data: { version: 1, target: null } });
+  s.boot();
+  await s.state("conflicting", false);
+  await s.settle();
+  assert.equal(s.commands.length, 1);
+  assert.equal(s.messages.length, 0);
+});
+test("inspection, failed creation, pre-existing or foreign PRs, concurrent unwatch and checkout changes never delegate", async () => {
+  for (const mode of [
+    "inspect",
+    "error",
+    "existing",
+    "foreign",
+    "fork",
+    "head",
+    "unwatch",
+    "changed",
+    "upstream",
+    "untrusted",
+    "other watch",
+  ]) {
+    const s = session();
+    if (mode === "existing") s.existing();
+    if (mode === "untrusted") s.ctx.isProjectTrusted = () => false;
+    if (mode === "foreign") s.pull.viewerDidAuthor = false;
+    if (mode === "fork") s.pull.isCrossRepository = true;
+    if (mode === "head") s.pull.headRefOid = "b".repeat(40);
+    if (mode === "other watch") s.history.push(watch);
+    await s.create(mode === "inspect" ? "echo 'gh pr create'" : undefined, mode === "error");
+    if (mode === "changed") s.repo.branch = "other";
+    if (mode === "upstream") s.repo.remotes = "origin\nupstream";
+    if (mode === "unwatch")
+      s.history.push({ ...watch, id: "stop", data: { version: 1, target: null } });
+    await s.settle();
+    assert.deepEqual(s.commands, [], mode);
+  }
+});
+test("only a confirmed babysat conflict starts one idle turn per head, including after reload", async () => {
+  const s = session();
+  s.history.push(watch);
+  await s.state("conflicting");
+  s.history.push(babysit);
+  for (const merge of ["blocked", "unknown", "mergeable"]) await s.state(merge);
+  s.ctx.isIdle = () => false;
+  await s.state("conflicting");
+  assert.equal(s.messages.length, 0);
+  s.ctx.isIdle = () => true;
+  await s.settle();
+  assert.equal(s.messages.length, 1);
+  assert.equal(s.messages[0][1].triggerTurn, true);
+  assert.match(s.messages[0][0].content, /sample\/repo#10/);
+  s.boot();
+  await s.state("conflicting");
+  assert.equal(s.messages.length, 1);
+  assert.equal(delegation(s.history).conflictHead, s.repo.head);
+});
+test("a parked conflict wakes only the matching head and not an already delivered conflict", async () => {
+  const ops = {
+    unchanged: () => true,
+    matching: () => true,
+    occupied: () => false,
+    claim: () => true,
+    launch: () => {},
+    observe: async () => ({
+      ci: { open: true, headRefOid: ticket.head, failures: [] },
+      feedback: { openFeedback: [] },
+    }),
+    samePR: async () => ({ matches: true, conflicting: true }),
+  };
+  assert.equal(await check(ticket, ops), "launched");
+  assert.equal(await check({ ...ticket, conflictHead: ticket.head }, ops), "waiting");
+  assert.equal(
+    await check(ticket, { ...ops, samePR: async () => ({ matches: true, conflicting: false }) }),
+    "waiting",
+  );
+  assert.notEqual(
+    await check(ticket, { ...ops, samePR: async () => ({ matches: false, conflicting: true }) }),
+    "launched",
+  );
+});
+
 test("installed pi-prs can be loaded by the unattended runtime", {
   skip: !process.env.PI_PR_WAKE_SMOKE,
 }, () => {
