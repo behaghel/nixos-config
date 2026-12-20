@@ -254,7 +254,9 @@ test("a newly published local PR starts native babysitting once at idle; unwatch
   await s.create();
   assert.equal(s.commands.length, 0);
   await s.settle();
-  assert.deepEqual(s.commands, [["/pr watch --babysit", { expandPromptTemplates: true }]]);
+  assert.deepEqual(s.commands, [
+    [`/pr watch --babysit ${target.url}/commits/${s.pull.headRefOid}`, { expandPromptTemplates: true }],
+  ]);
   assert.deepEqual(s.links, ["sample/repo#10"]);
   s.history.push(watch, babysit, { ...watch, data: { version: 1, target: null } });
   s.boot();
@@ -271,6 +273,7 @@ test("inspection, failed creation, pre-existing or foreign PRs, concurrent unwat
     "foreign",
     "fork",
     "head",
+    "invalid head",
     "unwatch",
     "changed",
     "upstream",
@@ -283,6 +286,7 @@ test("inspection, failed creation, pre-existing or foreign PRs, concurrent unwat
     if (mode === "foreign") s.pull.viewerDidAuthor = false;
     if (mode === "fork") s.pull.isCrossRepository = true;
     if (mode === "head") s.pull.headRefOid = "b".repeat(40);
+    if (mode === "invalid head") s.repo.head = s.pull.headRefOid = "abc";
     if (mode === "other watch") s.history.push(watch);
     await s.create(mode === "inspect" ? "echo 'gh pr create'" : undefined, mode === "error");
     if (mode === "changed") s.repo.branch = "other";

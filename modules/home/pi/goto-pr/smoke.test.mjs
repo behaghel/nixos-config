@@ -8,10 +8,15 @@ import { createRequire } from "node:module";
 import { registerBabysitting } from "./babysit.ts";
 import { delegation } from "./park.ts";
 
-test("real SDK routes a successful creation through the native watch command and honors unwatch", {
-  skip: !process.env.PI_PR_WAKE_SMOKE,
-  timeout: 15000,
-}, async (t) => {
+const options = { skip: !process.env.PI_PR_WAKE_SMOKE, timeout: 15000 };
+
+test("real SDK routes a successful creation through the native watch command and honors unwatch",
+  options, (t) => exercise(t, "match"));
+for (const scenario of ["replaced PR", "changed head", "unsupported watcher"]) {
+  test(`no delegation or fallback after dispatch: ${scenario}`, options, (t) => exercise(t, scenario));
+}
+
+async function exercise(t, scenario) {
   const base = join(homedir(), ".pi/agent");
   const version = readFileSync(join(base, "install/current-version"), "utf8").trim();
   const n = join(base, "install/releases", version, "node_modules");
@@ -22,7 +27,8 @@ test("real SDK routes a successful creation through the native watch command and
       "@earendil-works/pi-tui": join(n, "@earendil-works/pi-tui/dist/index.js"),
     },
   });
-  const prs = (await jiti.import(join(base, "npm/node_modules/pi-prs/src/index.ts"))).default;
+  const source = scenario === "unsupported watcher" ? "npm/node_modules/pi-prs" : "git/github.com/behaghel/pi-prs";
+  const prs = (await jiti.import(join(base, source, "src/index.ts"))).default;
   const cwd = mkdtempSync(join(tmpdir(), "auto-watch-")),
     agentDir = cwd;
   let session;
@@ -123,6 +129,12 @@ test("real SDK routes a successful creation through the native watch command and
           exec,
           sendUserMessage: (...args) => {
             commands++;
+            // Change discovery after the caller has verified the creation URL.
+            if (scenario === "replaced PR") {
+              meta.number = 43;
+              meta.url = "https://github.com/acme/repo/pull/43";
+            }
+            if (scenario === "changed head") meta.headRefOid = "b".repeat(40);
             pi.sendUserMessage(...args);
           },
         };
@@ -195,7 +207,15 @@ test("real SDK routes a successful creation through the native watch command and
       result: async () => message,
     };
   };
-  await session.bindExtensions({ mode: "tui", onError: (error) => errors.push(error) });
+  await session.bindExtensions({
+    mode: "tui",
+    onError: (error) => errors.push(error),
+    uiContext: {
+      notify(text, type) {
+        if (type === "warning" || type === "error") setImmediate(() => delivered.resolve(text));
+      },
+    },
+  });
   assert.equal(session.getAllTools().find((tool) => tool.name === "bash")?.description, "test");
   await session.prompt("create");
   assert.ok(
@@ -204,13 +224,20 @@ test("real SDK routes a successful creation through the native watch command and
   );
   const timeout = setTimeout(() => delivered.reject(Error(`Only ${turns} model calls`)), 4000);
   t.after(() => clearTimeout(timeout));
-  await delivered.promise;
+  const refusal = await delivered.promise;
   assert.deepEqual(errors, []);
   assert.deepEqual(links, ["acme/repo#42"]);
   assert.equal(commands, 1);
+  if (scenario !== "match") {
+    assert.match(refusal, scenario === "unsupported watcher" ? /^Usage:/ : /Cannot watch pull request/);
+    assert.equal(turns, 2, "only the original creation and tool result may reach the model");
+    assert.equal(delegation(session.sessionManager.getBranch()), undefined);
+    assert.ok(!session.sessionManager.getBranch().some((e) => e.customType === "pi-prs-watch-state"));
+    return;
+  }
   assert.equal(delegation(session.sessionManager.getBranch())?.target.url, url);
   assert.equal(delegation(session.sessionManager.getBranch())?.conflictHead, head);
   assert.equal(turns, 4);
   await session.prompt("/pr unwatch");
   assert.equal(delegation(session.sessionManager.getBranch()), undefined);
-});
+}

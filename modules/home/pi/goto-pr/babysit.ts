@@ -89,7 +89,7 @@ export function registerBabysitting(
   }
   const warn = (ctx: ExtensionContext, reason: unknown) =>
     ctx.ui.notify(
-      `Automatic babysitting unavailable: ${reason}. Check the PR before using /pr watch --babysit.`,
+      `Automatic babysitting unavailable: ${reason}. Verify the PR and revision before starting a watch.`,
       "warning",
     );
   pi.on("before_agent_start", (event, ctx) => {
@@ -208,6 +208,7 @@ export function registerBabysitting(
         pr.viewerDidAuthor !== true ||
         pr.isCrossRepository !== false ||
         pr.url !== url ||
+        !/^[a-f0-9]{40}$/.test(repo.head) ||
         pr.headRefOid !== repo.head ||
         current.head !== repo.head ||
         current.branch !== repo.branch ||
@@ -219,7 +220,8 @@ export function registerBabysitting(
       if (!pi.getCommands().some((c) => c.name === "pr" && c.source === "extension"))
         return warn(ctx, "pi-prs is not loaded");
       // Pi dispatches extension commands only at idle with expansion enabled, never as queued text.
-      pi.sendUserMessage("/pr watch --babysit", { expandPromptTemplates: true });
+      // Native discovery runs again. Never retry a refused target as a bare watch.
+      pi.sendUserMessage(`/pr watch --babysit ${url}/commits/${repo.head}`, { expandPromptTemplates: true });
     } catch (error) {
       warn(ctx, error);
     }
