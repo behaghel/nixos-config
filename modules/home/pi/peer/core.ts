@@ -53,8 +53,9 @@ type Link = {
 
 export function install(pi: ExtensionAPI, parameters: TSchema) {
   let link: Link | undefined;
-  // Retain the tool gate through settlement, even if the socket closes mid-run.
+  // The tool gate belongs to the peer request, not the socket or the whole Pi run.
   let run: Link | undefined;
+  let peerTurnCompleted = false;
   let prompting = false;
 
   function close(l: Link, reason: string, delivered = false) {
@@ -237,13 +238,30 @@ export function install(pi: ExtensionAPI, parameters: TSchema) {
       return { content: [{ type: 'text', text: 'Reply submitted; not verified.' }], details: {}, terminate: true };
     },
   });
-  pi.on('agent_settled', event => {
+  function finishPeer(aborted: boolean) {
     const finished = run;
     run = undefined;
-    if (event.aborted && link) close(link, 'aborted');
+    peerTurnCompleted = false;
+    if (aborted && link) close(link, 'aborted');
     else if (finished?.worker && finished.phase === 'working' && valid(finished)) {
       report(finished, 'blocker', 'The peer finished without submitting a reply.');
-    } else drain();
+    }
+  }
+
+  // Pi drains steering and follow-ups before agent_settled. Wait for actual
+  // delivery, not input: the in-flight response must still be restricted.
+  pi.on('turn_end', event => {
+    peerTurnCompleted = !!run && event.outcome === 'completed';
+  });
+  pi.on('message_start', ({ message }) => {
+    if (!peerTurnCompleted) return;
+    if (message.role === 'user' || (message.role === 'custom' && message.customType !== 'live-peer')) {
+      finishPeer(false);
+    }
+  });
+  pi.on('agent_settled', event => {
+    finishPeer(event.aborted);
+    drain();
   });
   pi.on('ui_prompt_start', () => { prompting = true; });
   pi.on('ui_prompt_end', () => { prompting = false; drain(); });

@@ -143,6 +143,29 @@ test('no automatic rearming and no reply to a later offer', async t => {
   assert.equal(b.messages.length, 1);
 });
 
+for (const message of [
+  { role: 'user' },
+  { role: 'custom', customType: 'pi-prs-review-feedback' },
+]) test(`queued ${message.role} request gets its own tools but cannot answer for the peer`, async t => {
+  const { a, b, ask } = fixture(t);
+  await ask();
+  await until(() => b.messages.length === 1);
+  const fixtureCall = () => b.event('tool_call', { toolName: 'fixture' });
+  b.event('input', { streamingBehavior: 'followUp' });
+  assert.equal(fixtureCall().block, true, 'queueing cannot unlock the peer response');
+  b.event('turn_end', { outcome: 'completed' });
+  b.event('turn_start');
+  b.event('message_start', { message: { role: 'system' } });
+  assert.equal(fixtureCall().block, true, 'context alone is not a new request');
+  b.event('message_start', { message });
+  assert.equal(fixtureCall(), undefined);
+  await assert.rejects(b.reply('result', 'unrelated'));
+  b.settle();
+  await until(() => a.messages.length === 1);
+  assert.match(a.messages[0].content, /blocker/);
+  assert.doesNotMatch(a.messages[0].content, /unrelated/);
+});
+
 test('an open dialog defers the question; an unrelated run cannot reply', async t => {
   const { a, b, ask } = fixture(t);
   b.event('ui_prompt_start');
