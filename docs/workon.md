@@ -19,6 +19,10 @@ For Pi status reporting and conversation restore, optionally run
 `herdr integration install pi`. This writes a Pi extension into your active
 agent directory; it is not installed automatically by Home Manager.
 
+To ask a bounded question across two interactive Pi sessions, see the
+[one-shot peer workflow](../modules/home/pi/peer/README.md). It uses explicit
+opt-in on both sides, not Herdr terminal input or a background PR watch.
+
 ### BÉPO navigation in Herdr
 
 With `hub.herdr.bepo.enable = true;`, `Ctrl-b` stays the prefix. Use
