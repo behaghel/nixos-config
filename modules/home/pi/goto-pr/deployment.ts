@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { readFileSync, readdirSync, lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -14,8 +14,33 @@ const parameters = {
   },
 } as const;
 
+export function repository(remote: string) {
+  return /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i
+    .exec(remote.trim())?.[1]
+    .toLowerCase();
+}
+export const receiptDirectory = (common: string) => join(common, "deployment-events/v1/production");
+
+// A persisted delivery consumes only its exact wait, not a later wait for the same PR.
+export function outstanding(entries: readonly SessionEntry[], session: string, background = false) {
+  const waits = new Map<string, string>();
+  const delivered = new Set<string>();
+  for (const e of entries) {
+    if (e.type === "custom" && e.customType === WAIT) {
+      const d = e.data as { session: string; pr: string; action: string; background?: boolean };
+      if (d?.session !== session || typeof d.pr !== "string") continue;
+      if (d.action === "wait" && (!background || d.background === true)) waits.set(d.pr, e.id);
+      else waits.delete(d.pr);
+    } else if (e.type === "custom_message" && e.customType === NOTICE) {
+      for (const id of (e.details as { waits?: string[] })?.waits ?? []) delivered.add(id);
+    }
+  }
+  for (const [pr, id] of waits) if (delivered.has(id)) waits.delete(pr);
+  return waits;
+}
+
 // Only structured facts cross the project boundary. Never relay arbitrary producer text.
-function receipts(dir: string, repo: string) {
+export function receipts(dir: string, repo: string) {
   const releases = new Map<string, string[]>();
   for (const name of readdirSync(dir)) {
     if (!/^[a-f0-9]{40}\.json$/.test(name)) continue;
@@ -100,18 +125,7 @@ export function registerDeployment(
       record(relevant.flatMap((r) => r.ids));
       // Re-read the active branch after a busy turn: the operator may have cancelled.
       if (!ctx.isIdle() || ctx.hasPendingMessages?.()) return;
-      const session = ctx.sessionManager.getSessionId();
-      const waits = new Map<string, string>();
-      for (const e of ctx.sessionManager.getBranch()) {
-        if (e.type === "custom" && e.customType === WAIT) {
-          const d = e.data as { session: string; pr: string; action: string };
-          if (d?.session !== session) continue;
-          if (d.action === "wait") waits.set(d.pr, e.id);
-          else waits.delete(d.pr);
-        } else if (e.type === "custom_message" && e.customType === NOTICE) {
-          for (const id of (e.details as { waits?: string[] })?.waits ?? []) sent.add(id);
-        }
-      }
+      const waits = outstanding(ctx.sessionManager.getBranch(), ctx.sessionManager.getSessionId());
       for (const { revision, ids } of relevant) {
         const due = ids.map((id) => waits.get(id)).filter((id): id is string => !!id && !sent.has(id));
         if (!due.length) continue;
@@ -145,13 +159,15 @@ export function registerDeployment(
       git("remote", "get-url", "origin"),
     ]);
     if (owner !== ctx || common.code || remote.code) return;
-    const match =
-      /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(
-        remote.stdout.trim(),
-      );
-    if (!match) return;
-    repo = match[1].toLowerCase();
-    dir = join(common.stdout.trim(), "deployment-events/v1/production");
+    repo = repository(remote.stdout) ?? "";
+    if (!repo) return;
+    dir = receiptDirectory(common.stdout.trim());
+    for (const pr of outstanding(
+      ctx.sessionManager.getBranch(),
+      ctx.sessionManager.getSessionId(),
+    ).keys()) {
+      if (pr.startsWith(`${repo}#`) && !links.has(pr)) link(pr);
+    }
     registerTool();
     timer = setInterval(poll, 5000);
     timer.unref();
@@ -166,7 +182,7 @@ export function registerDeployment(
       label: "Deployment follow-up",
       parameters,
       description:
-        "For projects publishing production deployment receipts, wait for a PR to deploy or cancel that commitment. Only running interactive sessions can wake. Does not deploy or grant permission.",
+        "For projects publishing production deployment receipts, wait for a PR to deploy or cancel that commitment. A wait can reopen this saved Herdr session in the background after normal quit. Does not deploy or grant permission.",
       promptSnippet:
         "Arrange automatic continuation after production deployment for a repository-qualified PR.",
       promptGuidelines: [
@@ -191,6 +207,7 @@ export function registerDeployment(
           session: owner.sessionManager.getSessionId(),
           pr,
           action: known ? "cancel" : action,
+          background: process.env.HERDR_ENV === "1" && !!owner.sessionManager.getSessionFile?.(),
         };
         pi.appendEntry(WAIT, data);
         const text =
@@ -198,7 +215,7 @@ export function registerDeployment(
             ? `Cancelled deployment follow-up for ${pr}.`
             : known
               ? `${pr} already deployed in ${known[0]}. Continue the agreed work now.`
-              : `Waiting for production deployment of ${pr} while this Pi session stays open.`;
+              : `Waiting for production deployment of ${pr}. ${data.background ? "A normal quit permits background resumption in Herdr if the worktree remains available and unchanged." : "Keep this session open."}`;
         return { content: [{ type: "text", text }], details: data };
       },
     });

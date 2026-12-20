@@ -1,5 +1,6 @@
 // One launchd invocation at a time. Never start a model, deliver PR text or
-// acknowledge feedback here. The original interactive pi-prs does all three.
+// acknowledge feedback here. The resumed interactive extensions own delivery.
+import { receiptDirectory, receipts } from "./deployment.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
@@ -40,16 +41,31 @@ export function fresh(task, feedback, ci) {
     )
   );
 }
-export async function check(task, ops) {
-  if (!ops.unchanged() || !ops.matching()) return "changed";
-  if (ops.occupied()) return "busy";
+function deployed(task) {
+  if (!task.deployments?.length) return false;
+  const dir = receiptDirectory(task.common);
+  if (!existsSync(dir)) return false;
+  for (const ids of receipts(dir, task.repository).values())
+    if (ids.some((id) => task.deployments.includes(id))) return true;
+  return false;
+}
+async function reviewStatus(task, ops) {
+  if (!task.target) return "waiting";
   const { ci, feedback } = await ops.observe();
   if (!ci) throw Error("Could not read GitHub checks");
-  if (!ci.open) return "closed";
+  if (!ci.open) return task.deployments?.length ? "waiting" : "closed";
   if (ci.headRefOid !== task.head) return "head differs";
   if (!feedback) throw Error("Could not read GitHub feedback");
   if (!fresh(task, feedback, ci)) return "waiting";
-  if (!(await ops.samePR())) return "PR differs";
+  return (await ops.samePR()) ? "ready" : "PR differs";
+}
+export async function check(task, ops) {
+  if (!ops.unchanged() || !ops.matching()) return "changed";
+  if (ops.occupied()) return "busy";
+  if (!deployed(task)) {
+    const status = await reviewStatus(task, ops);
+    if (status !== "ready") return status;
+  }
   if (!ops.unchanged() || !ops.matching() || ops.occupied() || !ops.claim()) return "cancelled";
   await ops.launch(task);
   return "launched";
@@ -95,7 +111,7 @@ export function launch(task, ready = () => true) {
     task,
     "agent",
     "start",
-    `pr-${task.target.number}-${task.nonce.slice(0, 8)}`,
+    `pr-${task.target?.number ?? "deploy"}-${task.nonce.slice(0, 8)}`,
     "--kind",
     "pi",
     "--pane",
@@ -108,17 +124,19 @@ export function launch(task, ready = () => true) {
   if (actual?.agent_session?.value !== task.file)
     throw Error("Could not confirm resumed session in Herdr");
 }
-function operations(path, task, prs) {
+function operations(path, task, getPrs) {
   const { file, cwd, target, branch } = task;
   const owns = (p) => existsSync(p) && JSON.parse(readFileSync(p, "utf8")).nonce === task.nonce;
   const unchanged = () => version(file) === task.version;
-  const matching = () => Object.entries(checkout(cwd)).every(([k, v]) => v === task[k]);
+  const matching = () =>
+    Object.entries(checkout(cwd, !!task.deployments?.length)).every(([k, v]) => v === task[k]);
   const starting = path + ".starting";
   return {
     unchanged,
     matching,
     occupied: () => occupied(task),
     async observe() {
+      const prs = getPrs();
       const ci = (await prs.fetchCiSnapshot(pi, cwd, target)).value;
       const feedback =
         ci?.open && ci.headRefOid === task.head
@@ -127,7 +145,7 @@ function operations(path, task, prs) {
       return { ci, feedback };
     },
     async samePR() {
-      const pr = (await prs.discoverPullRequest(pi, cwd, branch)).pullRequest;
+      const pr = (await getPrs().discoverPullRequest(pi, cwd, branch)).pullRequest;
       return pr?.target.url === target.url && pr.lifecycle === "open" && pr.headRefOid === task.head;
     },
     claim() {
@@ -165,8 +183,7 @@ export async function run() {
       } catch (e) {
         if (e.code !== "ESRCH") throw e;
       }
-      prs ??= loadPrs();
-      const ops = operations(path, task, prs);
+      const ops = operations(path, task, () => (prs ??= loadPrs()));
       const status = await check(task, ops);
       if (["closed", "changed"].includes(status)) ops.retire();
       if (status !== "waiting") log(status);

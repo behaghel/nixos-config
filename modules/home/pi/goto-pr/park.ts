@@ -5,6 +5,8 @@ import { statSync, realpathSync, mkdirSync, rmSync, writeFileSync, renameSync } 
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
 
+import { outstanding, repository } from "./deployment.ts";
+
 export const root = join(homedir(), ".pi", "agent", "pr-wake");
 type Target = { url: string; host: string; owner: string; name: string; number: number };
 // pi-prs 0.7.1 writes a watch entry before delivering the babysit prompt.
@@ -52,7 +54,12 @@ export function version(file: string) {
   const s = statSync(file);
   return `${identity(file)}:${s.size}:${s.mtimeMs}`;
 }
-export function checkout(cwd: string) {
+export function parkedDeployments(entries: readonly SessionEntry[], session: string, repo: string) {
+  return [...outstanding(entries, session, true).keys()].filter(
+    (pr) => pr.startsWith(`${repo}#`) && /^[1-9]\d{0,14}$/.test(pr.slice(repo.length + 1)),
+  );
+}
+export function checkout(cwd: string, deployments = false) {
   const git = (...args: string[]) =>
     execFileSync("git", ["--no-optional-locks", ...args], {
       cwd,
@@ -61,6 +68,12 @@ export function checkout(cwd: string) {
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   return {
+    ...(deployments
+      ? {
+          repository: repository(git("remote", "get-url", "origin")),
+          common: git("rev-parse", "--path-format=absolute", "--git-common-dir"),
+        }
+      : {}),
     tree: identity(cwd),
     gitDir: identity(git("rev-parse", "--absolute-git-dir")),
     branch: git("symbolic-ref", "--short", "HEAD"),
@@ -72,7 +85,7 @@ export function registerWake(pi: ExtensionAPI) {
   let binding: { url: string; branch: string } | undefined;
   pi.on("session_start", (_, ctx) => {
     const file = ctx.sessionManager.getSessionFile();
-    if (!file || !file.startsWith(join(homedir(), ".pi", "agent", "sessions") + sep)) return;
+    if (!file?.startsWith(join(homedir(), ".pi", "agent", "sessions") + sep)) return;
     ticket = join(root, createHash("sha256").update(file).digest("hex") + ".json");
     // Manual resume/reload takes precedence over a pending background launch.
     rmSync(ticket, { force: true });
@@ -94,7 +107,6 @@ export function registerWake(pi: ExtensionAPI) {
     const { HERDR_ENV, HERDR_SOCKET_PATH: socket, HERDR_WORKSPACE_ID: workspace } = process.env;
     if (
       !ticket ||
-      !binding ||
       event.reason !== "quit" ||
       ctx.mode !== "tui" ||
       HERDR_ENV !== "1" ||
@@ -103,13 +115,22 @@ export function registerWake(pi: ExtensionAPI) {
     )
       return;
     const file = ctx.sessionManager.getSessionFile();
-    const watch = delegation(ctx.sessionManager.getBranch());
-    if (!file || !watch || watch.target.url !== binding.url || realpathSync(file) !== file) return;
+    if (!file) return;
+    const entries = ctx.sessionManager.getBranch(),
+      session = ctx.sessionManager.getSessionId();
+    const watch = binding && delegation(entries);
+    const pending = ctx.isProjectTrusted() && outstanding(entries, session, true).size > 0;
+    if ((!watch && !pending) || realpathSync(file) !== file) return;
     const cwd = realpathSync(ctx.cwd),
-      repo = checkout(cwd);
-    if (repo.branch !== binding.branch || ["main", "master"].includes(repo.branch)) return;
+      repo = checkout(cwd, pending);
+    if (["main", "master"].includes(repo.branch)) return;
+    const review =
+      watch && binding?.url === watch.target.url && binding.branch === repo.branch ? watch : undefined;
+    const deployments = repo.repository ? parkedDeployments(entries, session, repo.repository) : [];
+    if (!review && !deployments.length) return;
     const task = {
-      ...watch,
+      ...review,
+      deployments,
       ...repo,
       workspace,
       socket,
