@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { registerWake } from "./park.ts";
+import { held, registerAvailability } from "./availability.ts";
 import { registerBabysitting } from "./babysit.ts";
 import { registerDeployment } from "./deployment.ts";
 
@@ -40,14 +41,15 @@ function key(t?: Target) {
 }
 
 export default function gotoPr(pi: ExtensionAPI) {
-  registerWake(pi);
+  registerWake(pi, held);
   const navigation = install(
     pi,
     join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "goto-pr"),
     process.env.HERDR_ENV === "1",
   );
-  registerDeployment(pi, navigation.links, navigation.record, navigation.link);
-  registerBabysitting(pi, navigation.link);
+  const allow = registerAvailability(pi);
+  registerDeployment(pi, navigation.links, navigation.record, navigation.link, allow);
+  registerBabysitting(pi, navigation.link, undefined, allow);
 }
 
 export function install(pi: ExtensionAPI, dir: string, inside: boolean) {

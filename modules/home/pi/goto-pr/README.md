@@ -2,12 +2,12 @@
 
 `hub.pi.prWake.enable` installs this extension and a per-user macOS LaunchAgent. Use the managed Pi installer, enable `hub.herdr`, authenticate `gh` and install Herdr's Pi integration so its agent list reports session paths. Pi owns package selection; Home Manager does not edit Pi settings.
 
-For [multi-PR monitoring](https://github.com/behaghel/pi-prs/pull/1), use two personal package entries in `~/.pi/agent/settings.json`. The background helper reads internal modules from `npm:pi-prs@0.7.1` via the managed Pi release's Jiti loader. Keep that package installed but disable its interactive extension (`"extensions": []`). Only the pinned fork should register `/pr`:
+For [multi-PR monitoring](https://github.com/behaghel/pi-prs/pull/1) with [availability checks](https://github.com/behaghel/pi-prs/pull/2), use two personal package entries in `~/.pi/agent/settings.json`. The background helper reads internal modules from `npm:pi-prs@0.7.1` via the managed Pi release's Jiti loader. Keep that package installed but disable its interactive extension (`"extensions": []`). Only the pinned fork should register `/pr`:
 
 ```json
 [
   { "source": "npm:pi-prs@0.7.1", "extensions": [] },
-  "git:github.com/behaghel/pi-prs@c6f174bf19e7be0ccdbb9bd6b111c9e1447040f3"
+  "git:github.com/behaghel/pi-prs@4b83aee1128d24ca90e113838f3f3f969b2839a6"
 ]
 ```
 
@@ -24,6 +24,18 @@ Only a babysat PR with a confirmed conflict on the matching branch and HEAD trig
 Metadata stays in `~/.pi/agent/{goto-pr,pr-wake}`. Check `launchctl print gui/$(id -u)/local.pi.pr-wake`, `~/Library/Logs/pi-pr-wake.log` and `~/.pi/agent/pr-wake/wake.log`. A `.starting` record means launch was claimed but startup has not cleared it. Inspect Herdr before manually resuming; uncertain starts are not retried automatically.
 
 Run `PI_PR_WAKE_SMOKE=1 node --test navigation.test.ts wake.test.mjs deployment.test.ts smoke.test.mjs` here to include the installed-package check. To check a live wake, babysit a test PR, quit Pi normally, add an unresolved review from another account, and verify one background tab opens with the original session. Never test with an untrusted PR.
+
+## When automatic follow-ups can interrupt
+
+**Rollout:** Merge [behaghel/pi-prs#2](https://github.com/behaghel/pi-prs/pull/2) and install the compatible interactive pin above first. Then activate this Home Manager change and `/reload` existing sessions. Both components must be loaded for automatic reviews and CI to honor holds. Older watchers (including `c8b4670`) still start turns. Neither the legacy `/peer` comparison nor stock `remote-pi` participates. Use `/remote-pi stop` to disconnect from stock peers.
+
+In a trusted interactive session, `/availability hold` pauses deployment continuations, conflict turns, automatic babysitting on creation and participating review/CI delivery. `/availability` shows status; `/availability resume` releases the hold. A hold survives reload and prevents scheduling a new background wake on quit. It does not retract delivered messages, cancel watches or waits, or stop explicit `/pr watch` commands. A creation during a hold needs a manual watch. Escape during a run defers new work until your next interactive prompt or resume.
+
+**Model triage is off by default.** The busy, pending input, dialog, hold and checkout checks do not need a model. After they clear, normal authorized follow-ups can still start agent turns. To add a separate tool-free relevance decision, run `/availability triage on` and confirm. This sends up to eight recent user/assistant text excerpts (1,200 characters each) and bounded event details to the selected provider. It incurs provider usage. `/availability triage off`, reload or a model change disables it without releasing a hold.
+
+With triage enabled, a human correction invalidates the decision. Unrelated or uncertain events stay with their source; `/availability resume` requests reconsideration. Review and CI delivery needs a fresh poll and matching origin, branch and HEAD. Other babysat checkouts only get notices. Relevance does not authorize switching branches, publishing or taking ownership.
+
+Before considering default-on triage, obtain explicit permission for a provider trial using fictional sessions only. Compare a relevant finding, unrelated work and a blocking unanswered human decision. Record decisions and provider calls per case across identical repeat polls. Scripted SDK responses test dispatch, not model judgment or actual cost.
 
 ## Continuing after production deployment
 

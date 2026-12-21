@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { held, type Allow } from "./availability.ts";
 import { checkout, delegation } from "./park.ts";
 
 // Observe direct creation only. Never interpret shell fragments, PR mentions or footer discovery as delegation.
@@ -35,6 +36,7 @@ export function registerBabysitting(
   pi: ExtensionAPI,
   link: (id: string) => void,
   local: (cwd: string) => Repo = (cwd) => checkout(cwd, true),
+  allow: Allow = () => true,
 ) {
   let owner: ExtensionContext | undefined, pending: (Attempt & { url: string }) | undefined;
   let state: State | undefined, sent: string | undefined;
@@ -157,6 +159,7 @@ export function registerBabysitting(
     if (sent === token) return;
     const { owner: org, name, number } = active.target;
     const id = `${org}/${name}#${number}`;
+    if (!allow({kind: "conflict", subject: id, key: token, branch: state.branch, head: pr.headRefOid})) return;
     try {
       const repo = local(ctx.cwd);
       if (
@@ -218,6 +221,8 @@ export function registerBabysitting(
       )
         return warn(ctx, "creation does not match the current checkout");
       link(`${repo.repository}#${url.split("/").at(-1)}`);
+      if (held(ctx.sessionManager.getBranch()))
+        return warn(ctx, "automatic follow-ups are held; watch manually when ready");
       if (!pi.getCommands().some((c) => c.name === "pr" && c.source === "extension"))
         return warn(ctx, "pi-prs is not loaded");
       // Pi dispatches extension commands only at idle with expansion enabled, never as queued text.

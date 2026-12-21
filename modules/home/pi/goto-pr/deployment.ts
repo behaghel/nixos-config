@@ -2,6 +2,8 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-wor
 import { readFileSync, readdirSync, lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import type { Allow } from "./availability.ts";
+
 const WAIT = "deployment-follow-up";
 const NOTICE = "production-deployed";
 const parameters = {
@@ -80,6 +82,7 @@ export function registerDeployment(
   links: Set<string>,
   record: (ids: string[]) => void,
   link: (id: string) => void,
+  allow: Allow = () => true,
 ) {
   let owner: ExtensionContext | undefined,
     repo = "",
@@ -126,9 +129,17 @@ export function registerDeployment(
       // Re-read the active branch after a busy turn: the operator may have cancelled.
       if (!ctx.isIdle() || ctx.hasPendingMessages?.()) return;
       const waits = outstanding(ctx.sessionManager.getBranch(), ctx.sessionManager.getSessionId());
-      for (const { revision, ids } of relevant) {
-        const due = ids.map((id) => waits.get(id)).filter((id): id is string => !!id && !sent.has(id));
-        if (!due.length) continue;
+      let pending = false;
+      for (const release of relevant) {
+        const { revision } = release;
+        const ids = release.ids.filter(id => waits.has(id) && !sent.has(waits.get(id)!));
+        if (!ids.length) continue;
+        const due = ids.map(id => waits.get(id)!);
+        if (!allow({kind: "deployment", subject: ids.join(", "), key: `${revision}:${due.join(",")}`,
+          summary: "Production receipt for an explicitly requested continuation or verification"})) {
+          pending = true;
+          continue;
+        }
         pi.sendMessage(
           {
             customType: NOTICE,
@@ -141,7 +152,7 @@ export function registerDeployment(
         for (const id of due) sent.add(id);
         return;
       }
-      settled = cursor;
+      if (!pending) settled = cursor;
       lastError = "";
     } catch (error) {
       if (String(error) !== lastError) {

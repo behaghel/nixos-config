@@ -191,7 +191,7 @@ let
   prWakeExtension = builtins.path {
     path = ./goto-pr;
     name = "pi-goto-pr";
-    filter = path: _: builtins.elem (baseNameOf path) [ "babysit.ts" "deployment.ts" "index.ts" "park.ts" "wake.mjs" ];
+    filter = path: _: builtins.elem (baseNameOf path) [ "availability.ts" "babysit.ts" "deployment.ts" "index.ts" "park.ts" "wake.mjs" ];
   };
 
   tmuxAttentionExtension = ''
