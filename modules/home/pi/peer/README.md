@@ -23,6 +23,14 @@ For normal use `pi -e /absolute/path/to/modules/home/pi/peer/index.ts` keeps you
 
 Use `/peer` for local status without a model call. `/peer cancel` on either side drops the connection. Escape can interrupt a running turn. Correct either session directly; cancelling cannot undo completed actions. Pair again for another investigation. Omit `-e` next launch to turn it off.
 
+## Optional local follow-up in A
+
+If A already has a trusted, assignment-specific extension tool, use `/peer connect --resume-with check_importer <B-uuid> importer compatibility` instead of step 3. `check_importer` is a fictional example, not provided by this extension. Enable the tool in A before connecting. Without this option, A only assesses the report.
+
+After a result and a completed tool-free assessment, Pi requests one continuation. A may call the selected tool once with `{}`. B cannot select it or supply arguments. A blocker, cancellation, intervening input after commissioning, or stale checkout prevents the continuation or tool call. Use `/peer cancel` or Escape to stop; neither undoes a completed action.
+
+Only select a tool that independently checks the original assignment and current local state and is safe even if called on a false report. For example, check a known importer against a fixed draft and apply a predetermined compatibility fix only if the check fails and the draft is unchanged. The extension checks tool identity and arguments, **not** what the tool does. Do not select general execution or publication tools. This option grants no PR ownership.
+
 ## Scope and trust
 
 - Use full Pi UUIDs, not names, pane IDs or prefixes. One connection binds one ordered pair in different worktrees of the same clone. The endpoints check session, checkout and branch and exchange readiness before each wake. `agent-session` owns managed workspace verification and lifecycle; the extension checks Git identity, not management metadata.
@@ -36,5 +44,7 @@ Use `/peer` for local status without a model call. `/peer cancel` on either side
 `Submitted` means the request was written locally, `accepted` means B holds it in memory, and `started` means Pi reached the run-start hook. None proves a model acted or an investigation succeeded. Replies wait outside Pi during busy work, queued continuations and blocking dialogs. A delivered report is a claim for A to evaluate.
 
 Each end expires ten minutes after local opt-in. Aborting, disconnecting, reloading or switching sessions invalidates pending work. No automatic retry or offline replay. A crash can leave a socket name occupied; start a fresh session with a new UUID rather than taking over an endpoint. A disconnect racing a turn start can leave the outcome unknown.
+
+To exercise the installed Pi SDK, run `devenv -q shell -- env PI_PEER_SMOKE=1 node --test modules/home/pi/peer/smoke.test.mjs`. Each case pairs two in-memory sessions in disposable Git worktrees. Pi dispatches the real tools and continuation; scripted responses replace the model. Only the matching finding and unchanged draft should produce a correction. No GitHub, provider, or Herdr interaction is needed.
 
 Run `devenv -q shell -- node --test modules/home/pi/peer/peer.test.ts`. Tests use real Git worktrees and sockets with simulated Pi events. To check busy delivery, give B unrelated work after pairing and prompt A while B is busy. B should finish before receiving an investigation. Repeat with `/peer cancel` before delivery: B's original work should continue with no peer turn.

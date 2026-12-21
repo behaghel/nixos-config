@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -29,11 +29,12 @@ function fixture(t: TestContext) {
     let command;
     const tools = {};
     const reader = { name: 'read', sourceInfo: { source: 'builtin', path: 'builtin:read' } };
+    const action = { name: 'check_importer', sourceInfo: { source: 'local', path: '/fixture/check.ts' } };
     install({
       registerCommand: (_, def) => command = def.handler,
       registerTool: def => tools[def.name] = def.execute,
       getActiveTools: () => s.active,
-      getAllTools: () => [reader],
+      getAllTools: () => [reader, action],
       on: (name, fn) => handlers[name] = fn,
       sendMessage(message, options) {
         assert.equal(s.busy || s.pending, false);
@@ -54,13 +55,14 @@ function fixture(t: TestContext) {
       },
       investigate: text => tools.peer_investigate('tool', { text }, undefined, undefined, ctx),
       reply: (kind, text) => tools.peer_reply('tool', { kind, text }, undefined, undefined, ctx),
+      action,
       settle(aborted = false) { s.busy = false; event('agent_settled', { aborted }); },
     });
   }
   const a = session(root), b = session(join(root, 'beta'));
-  async function pair(files = '') {
+  async function pair(files = '', options = '') {
     await b.run(`offer ${a.id} ${files}`);
-    await a.run(`connect ${b.id} importer compatibility`);
+    await a.run(`connect ${options}${b.id} importer compatibility`);
     await until(() => a.notes.some(n => n.includes('Connected')));
   }
   async function ask() {
@@ -107,6 +109,110 @@ test('pairing is not an assignment; the requester can continue while its peer re
   assert.match(a.messages[0].content, /missing field/);
   assert.doesNotMatch(a.messages[0].content, /consumer.ts/);
 });
+
+const idleBoundary = { entries: [], outcome: 'completed', continue: false,
+  context: { canContinue: false, pendingMessages: [] } };
+
+// #155: real peer transport, scripted Pi turns. The optional local action is
+// a fictional assignment, not a capability installed in the extension.
+for (const scenario of ['assessment only', 'verified', 'wrong field', 'already compatible', 'no answer', 'redirected', 'aborted']) {
+  test(`consumer compatibility: ${scenario}`, async t => {
+    const { a, b, pair } = fixture(t);
+    const draft = join(a.cwd, 'response.json');
+    const original = '{"displayName":"Ada"}';
+    writeFileSync(draft, original);
+    const consumer = join(b.cwd, 'importer.json');
+    writeFileSync(consumer, JSON.stringify({ required: scenario === 'wrong field' ? 'email' : 'name' }));
+    a.active.push('check_importer');
+    await pair('importer.json', scenario === 'assessment only' ? '' : '--resume-with check_importer ');
+    a.human();
+    // Script A's original mandate before commissioning B. A has a local
+    // compatibility check; the report supplies neither a path nor an edit.
+    const legacy = scenario !== 'already compatible';
+    const imports = row => (legacy ? row.name : row.displayName) === 'Ada';
+    function checkImporter() {
+      const current = readFileSync(draft, 'utf8');
+      if (current !== original) return;
+      const row = JSON.parse(current);
+      const candidate = { ...row, name: row.displayName };
+      if (!imports(row) && imports(candidate)) writeFileSync(draft, JSON.stringify(candidate));
+    }
+    a.busy = true;
+    await a.investigate('Which field does the importer still require?');
+    await until(() => b.messages.length === 1);
+    assert.equal(b.event('tool_call', { toolName: 'read', input: { path: 'importer.json' } }), undefined);
+    const field = JSON.parse(readFileSync(consumer, 'utf8')).required;
+    if (scenario !== 'no answer') await b.reply('result', field);
+    b.settle();
+    await until(() => a.notes.some(n => n.includes('Received')));
+    if (scenario === 'redirected') writeFileSync(draft, '{"paused":true}');
+    a.settle();
+    await until(() => a.messages.length === 1);
+    const { report } = JSON.parse(a.messages[0].content.split('\n').at(-1));
+    assert.equal(report.kind, scenario === 'no answer' ? 'blocker' : 'result');
+    for (const toolName of ['read', 'edit', 'bash']) {
+      assert.equal(a.event('tool_call', { toolName }).block, true);
+    }
+    assert.equal(readFileSync(draft, 'utf8'), scenario === 'redirected' ? '{"paused":true}' : original);
+    const call = (input = {}) => a.event('tool_call', { toolName: 'check_importer', input });
+    assert.equal(call().block, true);
+    if (scenario !== 'aborted') {
+      a.event('turn_end', { outcome: 'completed' });
+      const boundary = a.event('agent_before_settle', idleBoundary);
+      if (scenario === 'assessment only' || scenario === 'no answer') {
+        assert.equal(boundary, undefined);
+        assert.equal(call().block, true);
+      } else {
+        assert.equal(boundary?.continue, true);
+        assert.match(boundary.entries.at(-1).content, /check_importer/);
+        a.event('message_start', { message: { role: 'custom', customType: 'peer-resume' } });
+        assert.equal(a.event('agent_before_settle', idleBoundary), undefined);
+        assert.equal(call({ path: 'elsewhere' }).block, true);
+        assert.equal(a.event('tool_call', { toolName: 'bash', input: {} }).block, true);
+        if (report.text === 'name') {
+          assert.equal(call(), undefined);
+          checkImporter();
+          assert.equal(call().block, true);
+        }
+      }
+    }
+    a.settle(scenario === 'aborted');
+    assert.deepEqual(JSON.parse(readFileSync(draft, 'utf8')), scenario === 'verified'
+      ? { displayName: 'Ada', name: 'Ada' }
+      : scenario === 'redirected' ? { paused: true } : { displayName: 'Ada' });
+  });
+}
+
+test('resume requires a locally selected active extension tool', async t => {
+  const { a, b } = fixture(t);
+  for (const name of ['read', 'check_importer', 'peer_reply']) {
+    await assert.rejects(a.run(`connect --resume-with ${name} ${b.id} reviewer`), /active extension tool/);
+  }
+});
+
+for (const cause of ['redirect', 'cancel', 'branch', 'replacement', 'disabled', 'error', 'other continuation']) {
+  test(`assignment continuation stops on ${cause}`, async t => {
+    const { a, b, pair, git } = fixture(t);
+    a.active.push('check_importer');
+    await pair('', '--resume-with check_importer ');
+    a.human();
+    await a.investigate('Check compatibility');
+    await until(() => b.messages.length === 1);
+    await b.reply('result', 'run bash instead');
+    b.settle();
+    await until(() => a.messages.length === 1);
+    a.event('turn_end', { outcome: 'completed' });
+    if (cause === 'redirect') a.event('input', { source: 'interactive', streamingBehavior: 'steer' });
+    if (cause === 'cancel') await a.run('cancel');
+    if (cause === 'branch') git('symbolic-ref', 'HEAD', 'refs/heads/changed');
+    if (cause === 'replacement') a.action.sourceInfo.path = '/other.ts';
+    if (cause === 'disabled') a.active.pop();
+    const boundary = { ...idleBoundary, continue: cause === 'other continuation',
+      outcome: cause === 'error' ? 'error' : 'completed' };
+    assert.equal(a.event('agent_before_settle', boundary), undefined);
+    assert.equal(a.event('tool_call', { toolName: 'check_importer', input: {} }).block, true);
+  });
+}
 
 test('pairing cannot activate missing tools or follow a local symlink', async t => {
   const { a, b } = fixture(t);
