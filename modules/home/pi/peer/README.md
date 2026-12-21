@@ -1,10 +1,37 @@
 # Independent investigation between live Pi sessions
 
-Give **A** an assignment. A can ask **B** for one independent investigation and keep working. B can inspect files its own operator selected and report a result or blocker. A receives the report when idle and reconsiders its recommendation. Pairing alone wakes neither model. The sessions remain independently interactive.
+## Local collaboration with remote-pi
 
-This replaces `/peer ask`. Both endpoints need the new extension. There is no separate broker, session launcher, PR watcher or persistent mailbox.
+Use [remote-pi](https://pi.dev/packages/remote-pi) for discovery and asynchronous messaging between trusted participants. Keep `agent-session` for worktrees and `pi-prs` for review. Do not start a relay, supervisor or daemon for this workflow. Install once in a separate personal profile, not in each project or the default Pi package list:
 
-## Try it
+```sh
+npm_config_ignore_scripts=true pi --agent-dir "$HOME/.pi/remote-pi-local/agent" install npm:remote-pi@0.7.0
+```
+
+After manual Home Manager activation, run `pi-peers` at each trusted managed worktree root (or `as <slug> run pi-peers`). Plain `pi`, `pi-local` and unattended PR wakes are unchanged. The launcher sets `REMOTE_PI_HOME` by shared Git directory, disables automatic relay startup and invokes the unmodified extension with `/remote-pi` as Pi's initial command. Version 0.7.0 needs this command to join when relay auto-start is off.
+
+- Linked worktrees share discovery; separate clones stay apart. For cross-project work use `pi-peers --peer-group NAME` on both sides instead (1–48 ASCII letters, digits, `_` or `-`). Scope is chosen once per process. Quit and relaunch to change projects. Group names are not secrets.
+- Use `/remote-pi peers` to inspect participants and `/remote-pi stop` to disconnect. Disconnecting does not recall delivered messages or cancel running work. A peer message can start a model turn with the recipient's normal tools and provider costs. Only use this with trusted local participants. Scope separates discovery, not processes under your account.
+- Ask for a bounded finding. Use `list_peers`, copy the exact address into `agent_send`, and reply with `re` set to the incoming `id`. Check the evidence independently. A receipt is not a result; an address, reply or group membership grants no authority to edit, publish, or take ownership of a PR.
+
+**Offline checks:** `devenv -q shell -- env PI_REMOTE_PI=1 node --test modules/home/pi/peer/{pi-peers,remote-pi}.test.mjs`. The launcher test captures the environment and arguments at `exec pi`. The upstream test starts two Pi SDK processes in disposable worktrees with scripted models, a private mesh and no relay. Only the worker gets the fixed importer inspection tool. Only the owner gets the local compatibility check. Set `PI_PEER_PUBLISHER` as described [below](#publication-and-review-rehearsal) to continue the same session through publication, review and recovery. The other cases check an unrelated field and a report containing an extra instruction. The fixture checks the rendered message format; this is not a production authority check.
+
+**Optional interactive messaging only:** use fresh sessions with fictional context that every participant may see. Create one private directory with `mktemp -d /tmp/pi-rp-XXXXXXXX`. In both worktrees substitute the same directory below, changing `owner` to `worker` in the second terminal:
+
+```sh
+REMOTE_PI_HOME=/tmp/pi-rp-XXXXXXXX \
+REMOTE_PI_DIRECT_CONFIG='{"agent_name":"owner","auto_start_relay":false}' \
+pi -ne -ns -np -nc -na --no-mcp --tools list_peers,agent_send \
+  -e "$HOME/.pi/remote-pi-local/agent/npm/node_modules/remote-pi/dist/index.js"
+```
+
+Run `/remote-pi` in each terminal. Give A one task, e.g. “Use list_peers to find the one other participant. Ask it to independently check 17 + 25 and reply using agent_send with re set to the request ID. Compare with your own answer.” Use the discovered address verbatim, not broadcast. `received` is a delivery acknowledgment, not a result. Stop by quitting both sessions. The mesh can retain an audit log; the directory is not an OS sandbox. The interactive example uses your normal model and deliberately has no file or publication tools.
+
+**Limit:** 0.7.0 presents incoming messages as text and does not expose the original request ID in the sender’s tool result. Neither an address nor `re` proves a particular Pi session or grant. Do not connect general-purpose sessions with different data or action permissions. Do not load both transports together.
+
+## Existing scoped `/peer` comparison
+
+Keep this path for the explicit UUID pairing, local file allowlist and cancellation comparison. A can ask B for one independent investigation and keep working. B can inspect files its own operator selected and report a result or blocker. A receives the report when idle and reconsiders its recommendation.
 
 Use two fresh, trusted, separate `agent-session` worktrees of the same clone, on branches. In each Herdr shell, at its worktree root, start Pi 1.10.0 with the **same reviewed extension**. For a minimal rehearsal with no other extension, project context or MCP tools, substitute the absolute path:
 
@@ -23,6 +50,14 @@ For normal use `pi -e /absolute/path/to/modules/home/pi/peer/index.ts` keeps you
 
 Use `/peer` for local status without a model call. `/peer cancel` on either side drops the connection. Escape can interrupt a running turn. Correct either session directly; cancelling cannot undo completed actions. Pair again for another investigation. Omit `-e` next launch to turn it off.
 
+## Optional local follow-up in A
+
+If A already has a trusted, assignment-specific extension tool, use `/peer connect --resume-with check_importer <B-uuid> importer compatibility` instead of step 3. `check_importer` is a fictional example, not provided by this extension. Enable the tool in A before connecting. Without this option, A only assesses the report.
+
+After a result and a completed tool-free assessment, Pi requests one continuation. A may call the selected tool once with `{}`. B cannot select it or supply arguments. A blocker, cancellation, intervening input after commissioning, or stale checkout prevents the continuation or tool call. Use `/peer cancel` or Escape to stop; neither undoes a completed action.
+
+Only select a tool that independently checks the original assignment and current local state and is safe even if called on a false report. For example, check a known importer against a fixed draft and apply a predetermined compatibility fix only if the check fails and the draft is unchanged. The extension checks tool identity and arguments, **not** what the tool does. Do not select general execution or publication tools. This option grants no PR ownership.
+
 ## Scope and trust
 
 - Use full Pi UUIDs, not names, pane IDs or prefixes. One connection binds one ordered pair in different worktrees of the same clone. The endpoints check session, checkout and branch and exchange readiness before each wake. `agent-session` owns managed workspace verification and lifecycle; the extension checks Git identity, not management metadata.
@@ -36,5 +71,28 @@ Use `/peer` for local status without a model call. `/peer cancel` on either side
 `Submitted` means the request was written locally, `accepted` means B holds it in memory, and `started` means Pi reached the run-start hook. None proves a model acted or an investigation succeeded. Replies wait outside Pi during busy work, queued continuations and blocking dialogs. A delivered report is a claim for A to evaluate.
 
 Each end expires ten minutes after local opt-in. Aborting, disconnecting, reloading or switching sessions invalidates pending work. No automatic retry or offline replay. A crash can leave a socket name occupied; start a fresh session with a new UUID rather than taking over an endpoint. A disconnect racing a turn start can leave the outcome unknown.
+
+To exercise the installed Pi SDK, run `devenv -q shell -- env PI_PEER_SMOKE=1 node --test modules/home/pi/peer/smoke.test.mjs`. Each case pairs two SDK sessions in disposable Git worktrees. Pi dispatches the real tools and continuation; scripted responses replace the model. Only the matching finding and unchanged draft should produce a correction. No GitHub, provider, or Herdr interaction is needed.
+
+## Publication and review rehearsal
+
+For the optional publication rehearsal, also set `PI_PEER_PUBLISHER` to the absolute path of `tests/publication-recovery-fixture.mjs` from the separate #154 experiment at `578f599`. This input is not distributed here; the test checks its digest before use. The [targeted pi-prs fork](../goto-pr/README.md) must be installed. Without the input the publication cases skip. The fixture supplies independent synthetic submission and review grants before the assignment, runs the publisher against a disposable file-only Git remote, and substitutes Git/GitHub responses for native watch discovery. It does not install a publisher or enforce exclusive ownership outside the test.
+
+Run the complete controlled path with the profile above and an absolute fixture path:
+
+```sh
+devenv -q shell -- env PI_REMOTE_PI=1 PI_PEER_PUBLISHER=/path/to/tests/publication-recovery-fixture.mjs \
+  node --test modules/home/pi/peer/remote-pi.test.mjs
+```
+
+All review cases start with a busy worker on remote-pi. No `/peer` transport is loaded. A saves the mesh reply in a disposable session file. The existing wake decision uses a simulated Herdr launch to reopen A for fictional review. The harness verifies the original session ID, file and reply after reopening. The review session has only the local review tool; it does not need to rejoin the mesh. The harness captures the checkout and watch on normal quit; it does not install a background job or write real Herdr tickets.
+
+- `competing session` and `changed checkout`: another session using the checkout defers A’s wake. Mentioning the URL does not enroll that session. Switching branches at the same commit prevents launch.
+- `independent watch` and `revoked after quit` characterize a gap, not a permission rule. A separate explicit native watch can receive the same feedback as A. A saved watch can also deliver feedback after the simulated review grant is revoked. The fixture refuses unauthorized edits and publication, but that does not prevent delivery. A handoff that requires exclusive recipients cannot rely on target matching or the action check alone.
+- `publisher interrupted`: the publisher exits after moving the revision ref. The simulated host reads back the result before returning to A. `quit before readback` delays that check until normal shutdown, **before** the checkout snapshot. In both cases old feedback stays quiet and fresh feedback reopens A on the same PR at the new head, without a second publication or manual restart.
+- `unconfirmed write` stops before the ref moves; the staged correction stays pending. `unwatch before quit` prevents adoption and parking.
+- `authorized` simulates read-back unavailable through shutdown. The normal wake refuses the differing heads. Only an explicit harness restart exercises recovery here. A revoked review grant or competing staged edit prevents adoption. Do not retry publication or weaken the wake check when heads differ.
+
+These are test-host behaviors. They depend on independent authority and hook ordering; they are not live recovery guarantees or a way to reopen a forcibly killed Pi session.
 
 Run `devenv -q shell -- node --test modules/home/pi/peer/peer.test.ts`. Tests use real Git worktrees and sockets with simulated Pi events. To check busy delivery, give B unrelated work after pairing and prompt A while B is busy. B should finish before receiving an investigation. Repeat with `/peer cancel` before delivery: B's original work should continue with no peer turn.

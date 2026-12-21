@@ -76,6 +76,7 @@ let
   disabledCheck = assert' "hub.pi disabled leaves no managed agent files"
     (!builtins.hasAttr ".pi/agent/models.json" disabledCfg.home.file
       && !builtins.hasAttr ".pi/agent/extensions/tmux-attention.ts" disabledCfg.home.file
+      && !builtins.elem "pi-peers" (packageNames disabledCfg)
       && !builtins.hasAttr ".pi/agent/extensions/relative-paths" disabledCfg.home.file);
 
   plainCheck = assert' "hub.pi plain mode does not install Pi by default"
@@ -89,6 +90,8 @@ let
   selfManagedCheck = assert' "self-managed Pi retains integration without activation-time npm"
     (!builtins.hasAttr "installPiWithNpm" selfManagedCfg.home.activation
       && builtins.hasAttr ".pi/agent/extensions/tmux-attention.ts" selfManagedCfg.home.file
+      && builtins.elem "pi-peers" (packageNames selfManagedCfg)
+      && !builtins.hasAttr ".pi/agent/extensions/local-mesh.ts" selfManagedCfg.home.file
       && builtins.elem "nodejs" (packageNames selfManagedCfg));
 
   legacyNpmCheck = assert' "legacy npm provisioning remains opt-in"
@@ -151,6 +154,7 @@ let
       && builtins.match ".*HUB_PASS_LAUNCHERS_BYPASS.*" ds4Cfg.home.file.".local/bin/pi-ds4".text != null
       && builtins.match ".*--model deepseek/deepseek-flash.*" ds4Cfg.home.file.".local/bin/pi-ds4".text != null
       && !builtins.elem "secretspec" (packageNames ds4Cfg));
+  peers = lib.findFirst (p: lib.getName p == "pi-peers") null selfManagedCfg.home.packages;
   ds4Wrapper = pkgs.writeText "pi-ds4" ds4Cfg.home.file.".local/bin/pi-ds4".text;
   stubPi = pkgs.writeShellScriptBin "pi" ''
     printf '%s\n' "$@"
@@ -163,6 +167,7 @@ pkgs.runCommand "pi-module-tests" { } ''
   ── Pi Home Manager module ──
   ${disabledCheck}${plainCheck}${selfManagedCheck}${legacyNpmCheck}${piAttentionCheck}${prWakeCheck}${relativePathsCheck}${tmuxAttentionCheck}${localCheck}${ds4Check}RESULTS
   (cd ${../modules/home/pi/goto-pr} && ${pkgs.nodejs_24}/bin/node --test navigation.test.ts wake.test.mjs deployment.test.ts)
+  test -x ${peers}/bin/pi-peers
   # Exercise the generated launcher without pass, network access, or real credentials.
   sh=${pkgs.dash}/bin/dash
   "$sh" -n ${ds4Wrapper}

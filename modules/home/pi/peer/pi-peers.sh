@@ -1,0 +1,40 @@
+# Loaded by writeShellApplication. Keep Pi itself in the foreground.
+set -euo pipefail
+
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+if [[ $# == 2 && $1 == --peer-group && $2 =~ ^[a-zA-Z0-9_-]{1,48}$ ]]; then
+  scope="group:$2"
+elif [[ $# == 0 ]]; then
+  scope="clone:$(realpath "$common")"
+else
+  echo 'Usage: pi-peers [--peer-group NAME]' >&2
+  exit 64
+fi
+
+cwd=$(pwd -P)
+slug=${cwd##*/}
+record="$common/agent-session/sessions/$slug.json"
+if [[ $(git rev-parse --show-toplevel) != "$cwd" || ! -f $record ]] ||
+  ! jq -e --arg cwd "$cwd" --arg slug "$slug" \
+    '.slug == $slug and .worktreePath == $cwd and (.sessionId | strings | length > 0)' "$record" >/dev/null; then
+  echo 'Start pi-peers at the root of a managed worktree.' >&2
+  exit 1
+fi
+
+pkg="$HOME/.pi/remote-pi-local/agent/npm/node_modules/remote-pi"
+if [[ ! -f $pkg/dist/index.js ]] || ! jq -e '.name == "remote-pi" and .version == "0.7.0"' "$pkg/package.json" >/dev/null; then
+  echo 'Install remote-pi@0.7.0 in the remote-pi-local profile first.' >&2
+  exit 1
+fi
+
+# Leave room for remote-pi's own POSIX broker socket suffix.
+key=$(printf %s "$scope" | sha256sum)
+export REMOTE_PI_HOME="$HOME/.pi/r/${key:0:24}"
+if (( $(printf %s "$REMOTE_PI_HOME/.pi/remote/sessions/local/broker.sock" | wc -c) >= 104 )); then
+  echo 'Home path too long for the remote-pi socket.' >&2
+  exit 1
+fi
+(umask 077; mkdir -p "$REMOTE_PI_HOME")
+REMOTE_PI_DIRECT_CONFIG=$(jq -cn --arg name "$slug" '{agent_name:$name, auto_start_relay:false}')
+export REMOTE_PI_DIRECT_CONFIG
+exec pi -e "$pkg/dist/index.js" /remote-pi

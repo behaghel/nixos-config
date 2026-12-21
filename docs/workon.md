@@ -20,8 +20,8 @@ For Pi status reporting and conversation restore, optionally run
 agent directory; it is not installed automatically by Home Manager.
 
 For a second session to investigate part of an assignment while the first
-keeps working, see [independent peer investigation](../modules/home/pi/peer/README.md).
-Both operators opt in. Herdr presents the sessions; it doesn't relay messages.
+keeps working, see [local collaboration with remote-pi](../modules/home/pi/peer/README.md#local-collaboration-with-remote-pi).
+Run `pi-peers` in each trusted managed worktree to join remote-pi locally. Linked worktrees of one clone share discovery. For cross-project work, start both sessions with `pi-peers --peer-group NAME`. Plain `pi` stays disconnected. Herdr still presents the sessions.
 
 ### BÉPO navigation in Herdr
 
