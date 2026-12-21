@@ -17,6 +17,7 @@ type Pull = {
 };
 type Attempt = { repo: Repo; watch?: string; session: string };
 type State = {
+  additive?: boolean;
   protocol: number;
   source: string;
   health: string;
@@ -109,7 +110,7 @@ export function registerBabysitting(
         current = watch(ctx),
         active = owner;
       if (!repo.repository || ["master", "main"].includes(repo.branch)) return;
-      if (current?.type === "custom" && (current.data as { target?: unknown })?.target)
+      if (state?.additive !== true && current?.type === "custom" && (current.data as { target?: unknown })?.target)
         return warn(ctx, "another watch is active");
       const attempt = { repo, watch: current?.id, session: ctx.sessionManager.getSessionId() };
       if ((await open(ctx, repo)).length) return warn(ctx, "this branch already has an open PR");

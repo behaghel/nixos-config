@@ -224,10 +224,11 @@ function session() {
       ctx,
     );
   };
-  const state = (mergeState, watching = true) =>
+  const state = (mergeState, watching = true, additive = false) =>
     events["pi-prs:state"]({
       source: "pi-prs",
       protocol: 1,
+      additive,
       health: "ok",
       branch: repo.branch,
       pullRequest: { target, watching, mergeState, headRefOid: head, lifecycle: "open" },
@@ -249,6 +250,15 @@ function session() {
     },
   };
 }
+test("an additive watcher accepts a new verified creation alongside an older watch", async () => {
+  const s = session();
+  s.history.push({ ...watch, id: "old", data: { version: 1, target: { ...target, number: 9, url: target.url.replace(/10$/, '9') } } });
+  await s.state("mergeable", false, true);
+  await s.create();
+  await s.settle();
+  assert.deepEqual(s.commands, [[`/pr watch --babysit ${target.url}/commits/${s.pull.headRefOid}`, { expandPromptTemplates: true }]]);
+});
+
 test("a newly published local PR starts native babysitting once at idle; unwatch stays stopped", async () => {
   const s = session();
   await s.create();
