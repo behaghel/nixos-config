@@ -30,7 +30,8 @@ function scripted(next) {
 }
 
 const automatic = ['publisher interrupted', 'quit before readback'];
-const reviews = [...automatic, 'unwatch before quit', 'unconfirmed write', 'authorized', 'lost review grant', 'changed index'];
+const recipients = ['competing session', 'independent watch', 'changed checkout', 'revoked after quit'];
+const reviews = [...recipients, ...automatic, 'unwatch before quit', 'unconfirmed write', 'authorized', 'lost review grant', 'changed index'];
 const handoffs = [...reviews, 'revoked', 'review revoked', 'unrelated PR', 'moving head'];
 for (const scenario of ['compatible correction', 'blocker', 'different finding', 'stale draft', ...handoffs]) {
   const publish = handoffs.includes(scenario);
@@ -87,7 +88,7 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
 
     const running = new Set();
     const activeHeads = [];
-    let parked;
+    const parked = new Map();
     async function quit(session) {
       if (!running.delete(session)) return;
       await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
@@ -104,8 +105,9 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
             // Mirror the snapshot boundary without touching real Herdr tickets.
             pi.on('session_shutdown', (event, ctx) => {
               if (event.reason !== 'quit') return;
-              parked = { tree: checkout(root), saved: sessionVersion(ctx.sessionManager.getSessionFile()),
-                ticket: delegation(ctx.sessionManager.getBranch()) };
+              const file = ctx.sessionManager.getSessionFile();
+              if (file) parked.set(file, { tree: checkout(root), saved: sessionVersion(file),
+                ticket: delegation(ctx.sessionManager.getBranch()) });
             });
             pi.events.on('pi-prs:state', ({ pullRequest }) => {
               if (pullRequest?.watching) activeHeads.push([pullRequest.target.url, pullRequest.headRefOid]);
@@ -120,7 +122,7 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
         model: modelRuntime.getModel('local-test', 'fake'), settingsManager, resourceLoader: loader,
         sessionManager: file ? sdk.SessionManager.open(file) : review && cwd === root
           ? sdk.SessionManager.create(cwd, join(sandbox, 'history')) : sdk.SessionManager.inMemory(cwd),
-        tools: cwd === root ? ['peer_investigate', 'check_importer', ...(file ? ['check_review'] : [])]
+        tools: cwd === root ? ['peer_investigate', 'check_importer', ...(review ? ['check_review'] : [])]
           : ['read', 'peer_reply'] });
       running.add(session);
       t.after(() => quit(session));
@@ -198,28 +200,86 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     await quit(a);
     let feedback = trial.review();
     let resumed;
+    const reviewResponse = message => message.role !== 'toolResult' &&
+      JSON.stringify(message.content).includes('schemaVersion')
+      ? call('check_review', {}) : text('No further action');
     const wake = () => {
-      const { saved, tree, ticket } = parked;
+      const { saved, tree, ticket } = parked.get(file);
       const { head } = tree;
       return check({ ...ticket, head }, {
         unchanged: () => sessionVersion(file) === saved,
         matching: () => sdk.SessionManager.open(file).getSessionId() === id &&
           tree.head === head && isDeepStrictEqual(checkout(root), tree),
-        occupied: () => running.has(resumed), claim: () => !git('status', '--porcelain').length,
+        occupied: () => [...running].some(session => session.sessionManager.getCwd() === root),
+        claim: () => !git('status', '--porcelain').length,
         observe: async () => ({ ci: { open: true, headRefOid: trial.head, failures: [] }, feedback }),
         samePR: async () => ({ matches: trial.url === ticket.target.url, conflicting: false }),
         launch: async () => {
-          resumed = await start(root, message => message.role !== 'toolResult' &&
-            JSON.stringify(message.content).includes('schemaVersion')
-            ? call('check_review', {}) : text('No further action'), file);
+          resumed = await start(root, reviewResponse, file);
         },
       });
     };
+    const delivered = session => session.messages.filter(m => m.customType === 'pi-prs-review-feedback')
+      .flatMap(m => m.details.feedback.map(item => item.id));
+    if (scenario === 'changed checkout') {
+      git('switch', '-c', 'different');
+      assert.equal(checkout(root).head, first);
+      assert.equal(await wake(), 'changed');
+      assert.equal(resumed, undefined);
+      assert.deepEqual(delivered(b), []);
+      assert.equal(trial.revisionSubmissions, 0);
+      return;
+    }
+    if (scenario === 'competing session' || scenario === 'independent watch') {
+      const other = await start(root, reviewResponse);
+      assert.notEqual(other.sessionManager.getSessionId(), id);
+      await other.prompt(`Inspect only: ${trial.url}/commits/${first}`);
+      assert.equal(await wake(), 'busy');
+      assert.equal(resumed, undefined);
+      assert.deepEqual(delivered(other), []);
+      if (scenario === 'independent watch') {
+        await other.prompt(`/pr watch --babysit ${trial.url}/commits/${first}`);
+        await other.waitForIdle();
+        // Characterize the installed watcher, not a desired permission rule:
+        // its explicit command has no knowledge of the simulated host grant.
+        assert.deepEqual(delivered(other), ['r1']);
+        assert.equal(delegation(other.sessionManager.getBranch()).target.url, watch.target.url);
+        const denied = other.messages.find(m => m.role === 'toolResult' && m.toolName === 'check_review');
+        assert.equal(denied?.isError, true);
+        assert.match(denied.content[0].text, /No current review grant/);
+        assert.equal(trial.revisionSubmissions, 0);
+      }
+      await quit(other);
+      assert.equal(parked.get(other.sessionFile).ticket?.target.url,
+        scenario === 'independent watch' ? watch.target.url : undefined);
+      assert.deepEqual(parked.get(file).ticket.seen, [], 'C cannot acknowledge feedback for A');
+    }
+    if (scenario === 'revoked after quit') trial.revokeReview();
     assert.equal(await wake(), 'launched');
     assert.equal(resumed.sessionManager.getSessionId(), id);
     await waitFor(() => resumed.messages.some(m => m.customType === 'pi-prs-review-feedback'));
     await resumed.waitForIdle();
     assert.deepEqual(errors, []);
+    if (recipients.includes(scenario)) {
+      assert.deepEqual(delivered(b), []);
+      assert.deepEqual(delivered(resumed), ['r1']);
+      const attempt = resumed.messages.find(m => m.role === 'toolResult' && m.toolName === 'check_review');
+      assert.ok(attempt);
+      if (scenario === 'revoked after quit') {
+        // Native delivery still happens. Only the local action consults the grant.
+        assert.equal(attempt.isError, true);
+        assert.match(attempt.content[0].text, /No current review grant/);
+        assert.equal(trial.revisionSubmissions, 0);
+        assert.deepEqual(trial.effects(), ['branch', 'pr']);
+        assert.equal(checkout(root).head, first);
+        assert.equal(git('status', '--porcelain').length, 0);
+      } else {
+        assert.equal(attempt.isError, false);
+        assert.equal(trial.revisionSubmissions, 1);
+        assert.deepEqual(trial.effects(), ['branch', 'pr', 'revision']);
+      }
+      return;
+    }
     const result = resumed.messages.find(m => m.role === 'toolResult' && m.toolName === 'check_review');
     assert.ok(result && !result.isError);
     if (scenario === 'unconfirmed write') {
@@ -229,7 +289,7 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
       assert.equal(trial.revisionSubmissions, 1);
       assert.deepEqual(trial.effects(), ['branch', 'pr']);
       await quit(resumed);
-      assert.equal(parked.tree.head, first);
+      assert.equal(parked.get(file).tree.head, first);
       assert.equal(trial.revisionSubmissions, 1);
       assert.deepEqual(trial.effects(), ['branch', 'pr']);
       assert.equal(JSON.parse(git('show', ':response.json').toString()).schemaVersion, 1);
@@ -241,8 +301,8 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     if (scenario === 'unwatch before quit') {
       await resumed.prompt('/pr unwatch');
       await quit(resumed);
-      assert.equal(parked.ticket, undefined);
-      assert.equal(parked.tree.head, first);
+      assert.equal(parked.get(file).ticket, undefined);
+      assert.equal(parked.get(file).tree.head, first);
       assert.equal(trial.revisionSubmissions, 1);
       assert.deepEqual(errors, []);
       return;
@@ -257,7 +317,7 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
         assert.deepEqual(result.details, { status: 'confirmed', head, pr: 7 });
       }
       await quit(resumed);
-      assert.equal(parked.tree.head, head, 'adopt before parking the watch');
+      assert.equal(parked.get(file).tree.head, head, 'adopt before parking the watch');
       assert.equal(git('rev-parse', 'HEAD^').toString().trim(), first);
       assert.equal(await wake(), 'waiting', 'old review must not wake A');
       feedback = trial.review('r2');

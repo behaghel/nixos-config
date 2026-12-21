@@ -100,7 +100,7 @@ export async function publicationTrial(t, cwd, scenario) {
   }
   let revisionSubmissions = 0;
   function revise(ctx) {
-    assert.ok(assignedReview(ctx));
+    if (!assignedReview(ctx)) throw Error('No current review grant for this session and PR');
     assert.ok(same(invoke('recover'), receipt));
     assert.equal(local('rev-parse', 'HEAD'), receipt.head);
     assert.equal(local('write-tree'), receipt.tree);
