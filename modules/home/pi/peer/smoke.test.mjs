@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { delegation } from '../goto-pr/park.ts';
 
 const options = { skip: !process.env.PI_PEER_SMOKE, timeout: 20000 };
 const call = (name, args) => ({ type: 'toolCall', id: name, name, arguments: args });
@@ -26,8 +27,12 @@ function scripted(next) {
   };
 }
 
-for (const scenario of ['compatible correction', 'blocker', 'different finding', 'stale draft']) {
-  test(`Pi SDK peer continuation: ${scenario}`, options, async t => {
+const handoffs = ['authorized', 'revoked', 'review revoked', 'unrelated PR', 'moving head'];
+for (const scenario of ['compatible correction', 'blocker', 'different finding', 'stale draft', ...handoffs]) {
+  const publish = handoffs.includes(scenario);
+  test(`Pi SDK peer continuation: ${scenario}`, {
+    ...options, skip: options.skip || (publish && !process.env.PI_PEER_PUBLISHER),
+  }, async t => {
     const base = join(homedir(), '.pi/agent/install');
     const version = readFileSync(join(base, 'current-version'), 'utf8').trim();
     const sdk = await import(join(base, 'releases', version, 'node_modules/@earendil-works/pi-coding-agent/dist/index.js'));
@@ -43,6 +48,11 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     const finding = scenario === 'different finding' ? 'Requires email' : 'Requires name';
     writeFileSync(join(worker, 'importer.txt'), finding);
     const imports = row => row.name === 'Ada';
+    let trial;
+    if (process.env.PI_PEER_PUBLISHER && scenario !== 'compatible correction') {
+      const { publicationTrial } = await import('./publication-fixture.mjs');
+      trial = await publicationTrial(t, root, scenario);
+    }
     const errors = [], notes = [];
     let checks = 0;
     const modelRuntime = await sdk.ModelRuntime.create({ authPath: join(root, 'auth.json'),
@@ -52,25 +62,32 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
       apiKey: 'fixture', models: [{ id: 'fake', name: 'fake', reasoning: false, input: ['text'],
         cost, contextWindow: 128000, maxTokens: 1024 }] });
 
+    function compatibilityTool(pi) {
+      pi.registerTool({
+        name: 'check_importer', label: 'Compatibility', description: 'Check the fixed local draft',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        async execute() {
+          checks++;
+          const current = readFileSync(draft, 'utf8');
+          if (current !== original) return { content: [text('Draft changed')], details: {} };
+          const row = JSON.parse(current);
+          const candidate = { ...row, name: row.displayName };
+          if (imports(row) || !imports(candidate)) throw Error('Compatibility fix not verified');
+          writeFileSync(draft, JSON.stringify(candidate));
+          return { content: [text('Verified compatibility correction')], details: { verified: true } };
+        },
+      });
+    }
+
     async function start(cwd, next) {
       const settingsManager = sdk.SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
       const loader = new sdk.DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager,
         noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
         systemPrompt: 'Fixture', additionalExtensionPaths: [fileURLToPath(new URL('./index.ts', import.meta.url))],
-        extensionFactories: cwd === root ? [pi => pi.registerTool({
-          name: 'check_importer', label: 'Compatibility', description: 'Check the fixed local draft',
-          parameters: { type: 'object', properties: {}, additionalProperties: false },
-          async execute() {
-            checks++;
-            const current = readFileSync(draft, 'utf8');
-            if (current !== original) return { content: [text('Draft changed')], details: {} };
-            const row = JSON.parse(current);
-            const candidate = { ...row, name: row.displayName };
-            if (imports(row) || !imports(candidate)) throw Error('Compatibility fix not verified');
-            writeFileSync(draft, JSON.stringify(candidate));
-            return { content: [text('Verified compatibility correction')], details: {} };
-          },
-        })] : [],
+        extensionFactories: [
+          ...(trial ? [trial.extension] : []),
+          ...(cwd === root ? [compatibilityTool] : []),
+        ],
       });
       await loader.reload();
       assert.deepEqual(loader.getExtensions().errors, []);
@@ -91,7 +108,7 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     let relevant = false;
     const a = await start(root, message => {
       const data = JSON.stringify(message.content);
-      if (message.role === 'toolResult') return text('Tool finished');
+      if (message.role === 'toolResult' || data.includes('babysit')) return text('Tool finished');
       if (data.includes('Resume only the original assignment')) {
         return relevant ? call('check_importer', {}) : text('No corresponding local check');
       }
@@ -112,6 +129,7 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
       assert.deepEqual(errors, []);
       assert.ok(check(), JSON.stringify({ notes, a: a.messages, b: b.messages }));
     }
+    trial?.authorize(a, b);
     await b.prompt(`/peer offer ${a.sessionManager.getSessionId()} importer.txt`);
     await a.prompt(`/peer connect --resume-with check_importer ${b.sessionManager.getSessionId()} compatibility`);
     await waitFor(() => notes.some(note => note.includes('Connected')));
@@ -124,6 +142,27 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     assert.equal(a.messages.filter(m => m.customType === 'peer-resume').length, scenario === 'blocker' ? 0 : 1);
     assert.equal(checks, scenario === 'blocker' || scenario === 'different finding' ? 0 : 1);
     assert.deepEqual(JSON.parse(readFileSync(draft, 'utf8')), scenario === 'stale draft' ? { paused: true }
-      : scenario === 'compatible correction' ? { displayName: 'Ada', name: 'Ada' } : { displayName: 'Ada' });
+      : publish || scenario === 'compatible correction' ? { displayName: 'Ada', name: 'Ada' } : { displayName: 'Ada' });
+    if (!trial) return;
+    if (!publish) {
+      assert.deepEqual(trial.effects(), []);
+      assert.equal(trial.requests, 0);
+      return;
+    }
+    await waitFor(() => trial.finished || delegation(a.sessionManager.getBranch()) ||
+      notes.some(note => note.includes('Cannot watch pull request')));
+    await a.waitForIdle();
+    const watch = delegation(a.sessionManager.getBranch());
+    assert.equal(watch?.target.url, scenario === 'authorized' ? 'https://github.com/sample/demo/pull/7' : undefined);
+    assert.equal(delegation(b.sessionManager.getBranch()), undefined);
+    if (['authorized', 'unrelated PR', 'review revoked'].includes(scenario)) {
+      assert.equal(trial.peerRefused, true, 'reject B with the exact receipt before A requests the watch');
+      assert.equal(git('rev-parse', 'HEAD').toString().trim(), trial.receipt.head);
+    } else {
+      assert.equal(git('rev-parse', 'HEAD').toString().trim(), trial.base);
+    }
+    assert.equal(trial.requests, ['authorized', 'unrelated PR'].includes(scenario) ? 1 : 0);
+    assert.deepEqual(trial.effects(), scenario === 'revoked' ? [] : ['branch', 'pr']);
+    assert.deepEqual(errors, []);
   });
 }
