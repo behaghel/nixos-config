@@ -29,7 +29,8 @@ function scripted(next) {
   };
 }
 
-const reviews = ['authorized', 'lost review grant', 'changed index'];
+const automatic = ['publisher interrupted', 'quit before readback'];
+const reviews = [...automatic, 'unwatch before quit', 'unconfirmed write', 'authorized', 'lost review grant', 'changed index'];
 const handoffs = [...reviews, 'revoked', 'review revoked', 'unrelated PR', 'moving head'];
 for (const scenario of ['compatible correction', 'blocker', 'different finding', 'stale draft', ...handoffs]) {
   const publish = handoffs.includes(scenario);
@@ -86,6 +87,7 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
 
     const running = new Set();
     const activeHeads = [];
+    let parked;
     async function quit(session) {
       if (!running.delete(session)) return;
       await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
@@ -98,7 +100,13 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
         systemPrompt: 'Fixture', additionalExtensionPaths: [fileURLToPath(new URL('./index.ts', import.meta.url))],
         extensionFactories: [
           ...(trial ? [trial.extension] : []),
-          ...(file ? [pi => {
+          ...(review && cwd === root ? [pi => {
+            // Mirror the snapshot boundary without touching real Herdr tickets.
+            pi.on('session_shutdown', (event, ctx) => {
+              if (event.reason !== 'quit') return;
+              parked = { tree: checkout(root), saved: sessionVersion(ctx.sessionManager.getSessionFile()),
+                ticket: delegation(ctx.sessionManager.getBranch()) };
+            });
             pi.events.on('pi-prs:state', ({ pullRequest }) => {
               if (pullRequest?.watching) activeHeads.push([pullRequest.target.url, pullRequest.headRefOid]);
             });
@@ -188,15 +196,16 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     const id = a.sessionManager.getSessionId();
     const first = trial.receipt.head;
     await quit(a);
-    const feedback = trial.review();
+    let feedback = trial.review();
     let resumed;
-    const wake = (ticket, head) => {
-      const saved = sessionVersion(file), tree = checkout(root);
+    const wake = () => {
+      const { saved, tree, ticket } = parked;
+      const { head } = tree;
       return check({ ...ticket, head }, {
         unchanged: () => sessionVersion(file) === saved,
         matching: () => sdk.SessionManager.open(file).getSessionId() === id &&
           tree.head === head && isDeepStrictEqual(checkout(root), tree),
-        occupied: () => false, claim: () => !resumed && !git('status', '--porcelain').length,
+        occupied: () => running.has(resumed), claim: () => !git('status', '--porcelain').length,
         observe: async () => ({ ci: { open: true, headRefOid: trial.head, failures: [] }, feedback }),
         samePR: async () => ({ matches: trial.url === ticket.target.url, conflicting: false }),
         launch: async () => {
@@ -206,16 +215,71 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
         },
       });
     };
-    assert.equal(await wake(watch, first), 'launched');
+    assert.equal(await wake(), 'launched');
     assert.equal(resumed.sessionManager.getSessionId(), id);
     await waitFor(() => resumed.messages.some(m => m.customType === 'pi-prs-review-feedback'));
     await resumed.waitForIdle();
     assert.deepEqual(errors, []);
+    const result = resumed.messages.find(m => m.role === 'toolResult' && m.toolName === 'check_review');
+    assert.ok(result && !result.isError);
+    if (scenario === 'unconfirmed write') {
+      assert.equal(trial.head, first);
+      assert.equal(checkout(root).head, first);
+      assert.equal(result.details.status, 'unresolved');
+      assert.equal(trial.revisionSubmissions, 1);
+      assert.deepEqual(trial.effects(), ['branch', 'pr']);
+      await quit(resumed);
+      assert.equal(parked.tree.head, first);
+      assert.equal(trial.revisionSubmissions, 1);
+      assert.deepEqual(trial.effects(), ['branch', 'pr']);
+      assert.equal(JSON.parse(git('show', ':response.json').toString()).schemaVersion, 1);
+      assert.deepEqual(errors, []);
+      return;
+    }
     assert.deepEqual(trial.effects(), ['branch', 'pr', 'revision']);
     assert.notEqual(trial.head, first);
+    if (scenario === 'unwatch before quit') {
+      await resumed.prompt('/pr unwatch');
+      await quit(resumed);
+      assert.equal(parked.ticket, undefined);
+      assert.equal(parked.tree.head, first);
+      assert.equal(trial.revisionSubmissions, 1);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (automatic.includes(scenario)) {
+      const head = trial.head;
+      if (scenario === 'quit before readback') {
+        assert.equal(checkout(root).head, first);
+        assert.equal(result.details.status, 'unresolved');
+      } else {
+        assert.equal(checkout(root).head, head, 'adopt before A quits');
+        assert.deepEqual(result.details, { status: 'confirmed', head, pr: 7 });
+      }
+      await quit(resumed);
+      assert.equal(parked.tree.head, head, 'adopt before parking the watch');
+      assert.equal(git('rev-parse', 'HEAD^').toString().trim(), first);
+      assert.equal(await wake(), 'waiting', 'old review must not wake A');
+      feedback = trial.review('r2');
+      activeHeads.length = 0;
+      assert.equal(await wake(), 'launched');
+      assert.equal(resumed.sessionManager.getSessionId(), id);
+      await waitFor(() => activeHeads.some(([url, sha]) => url === watch.target.url && sha === head) &&
+        resumed.messages.some(m => m.customType === 'pi-prs-review-feedback' && m.details.feedback[0].id === 'r2'));
+      await resumed.waitForIdle();
+      const restored = delegation(resumed.sessionManager.getBranch());
+      assert.equal(restored.target.url, watch.target.url);
+      assert.deepEqual(restored.seen, ['r1', 'r2']);
+      assert.equal(trial.revisionSubmissions, 1);
+      assert.deepEqual(trial.effects(), ['branch', 'pr', 'revision']);
+      assert.equal(trial.requests, 1);
+      assert.equal(b.messages.length, peerMessages);
+      assert.deepEqual(errors, []);
+      return;
+    }
     assert.equal(git('rev-parse', 'HEAD').toString().trim(), first, 'reply lost before adoption');
     await quit(resumed);
-    assert.equal(await wake(watch, first), 'head differs');
+    assert.equal(await wake(), 'head differs');
 
     // Explicit harness restart, not an automatic wake of a stale checkout.
     if (scenario === 'lost review grant') trial.revokeReview();
@@ -242,7 +306,10 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     if (scenario === 'authorized') assert.equal(git('rev-parse', 'HEAD^').toString().trim(), first);
     const restored = delegation(recovered.sessionManager.getBranch());
     assert.equal(restored.target.url, watch.target.url);
-    if (scenario === 'authorized') assert.equal(await wake(restored, trial.head), 'waiting');
+    if (scenario === 'authorized') {
+      await quit(recovered);
+      assert.equal(await wake(), 'waiting');
+    }
     assert.equal(trial.revisionSubmissions, 1);
     assert.equal(duplicateTurns, 0);
     assert.equal(b.messages.length, peerMessages);

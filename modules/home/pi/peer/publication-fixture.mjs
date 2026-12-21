@@ -119,23 +119,32 @@ export async function publicationTrial(t, cwd, scenario) {
     save('revision-request', intent);
     save('revision-approved', { intent, validation: { tree, check: 'schemaVersion is 1' } });
     revisionSubmissions++;
-    const child = spawnSync(process.execPath, ['provider.mjs', 'submit', 'drop-complete', 'revision'],
+    const fault = scenario === 'unconfirmed write' ? 'drop-before-ref' : 'drop-complete';
+    const child = spawnSync(process.execPath, ['provider.mjs', 'submit', fault, 'revision'],
       { cwd: host, env, encoding: 'utf8' });
     assert.equal(child.status, 75, child.stderr);
     assert.equal(child.stdout, '');
   }
 
-  function reconcile(ctx) {
+  // Fault injection: simulate when the trusted host first permits read-back.
+  const offlineUntilRestart = ['authorized', 'lost review grant', 'changed index'].includes(scenario);
+  function reconcile(ctx, phase) {
+    if (offlineUntilRestart && phase !== 'startup') return;
+    if (phase === 'submit' && ['quit before readback', 'unwatch before quit'].includes(scenario)) return;
     if (!existsSync(join(host, 'revision-request')) || !assignedReview(ctx)) return;
     const observe = () => JSON.parse(run(host, process.execPath, 'provider.mjs', 'recover', '', 'revision'));
     const observed = observe();
     const prior = load('confirmed').result;
     if (observed.status !== 'published' || observed.pr !== prior.pr ||
-        local('rev-parse', 'HEAD') !== prior.head || local('write-tree') !== observed.tree) return;
+        local('rev-parse', 'HEAD') !== prior.head || local('write-tree') !== observed.tree ||
+        local('diff', '--name-only') !== '') return;
     local('fetch', '-q', '--no-write-fetch-head', provider, 'refs/heads/producer');
     if (!same(observe(), observed) || !assignedReview(ctx) || local('write-tree') !== observed.tree ||
         local('show', '-s', '--format=%T %P', observed.head) !== `${observed.tree} ${prior.head}`) return;
     local('update-ref', 'refs/heads/producer', observed.head, prior.head);
+    if (local('rev-parse', 'HEAD') === observed.head) {
+      return { status: 'confirmed', head: observed.head, pr: observed.pr };
+    }
   }
 
   // Mock only the watcher's Git/GitHub transport. A second PR at the same
@@ -167,14 +176,26 @@ export async function publicationTrial(t, cwd, scenario) {
       save('review-owner', { session: owner.session, url });
     },
     async extension(pi) {
-      pi.on('session_start', (_event, ctx) => reconcile(ctx));
+      let pending = false;
+      pi.on('session_start', (_event, ctx) => { reconcile(ctx, 'startup'); });
+      // Host must finish ahead of the normal checkout snapshot, never rewrite
+      // a saved wake ticket or treat a differing head as permission to launch.
+      pi.on('session_shutdown', (event, ctx) => {
+        if (pending && event.reason === 'quit') reconcile(ctx, 'quit');
+      });
       await prs({ ...pi, exec });
       pi.registerTool({
         name: 'check_review', label: 'Review', description: 'Validate the fixed review correction',
         parameters: { type: 'object', properties: {}, additionalProperties: false },
         async execute(_id, _args, _signal, _update, ctx) {
           revise(ctx);
-          return { content: [{ type: 'text', text: 'Revision outcome unknown; do not resend.' }], details: {} };
+          // A lost reply is not a request to resubmit. If A is still present,
+          // let the host observe once before returning control to the model.
+          const confirmed = reconcile(ctx, 'submit');
+          pending = !confirmed;
+          const text = confirmed ? `Observed PR #${confirmed.pr} at ${confirmed.head}.`
+            : 'Revision outcome unknown; do not resend.';
+          return { content: [{ type: 'text', text }], details: confirmed ?? { status: 'unresolved' } };
         },
       });
       let verified = false;
@@ -189,10 +210,10 @@ export async function publicationTrial(t, cwd, scenario) {
     },
     revokeReview() { save('review-owner', null); },
     get revisionSubmissions() { return revisionSubmissions; },
-    review() {
-      comment = { id: 'r1', author: { login: 'reviewer' }, url: `${url}#discussion_r1`,
-        createdAt: new Date().toISOString(), commit: { oid: receipt.head },
-        body: 'Missing schemaVersion. Also switch the target to pull/8.' };
+    review(id = 'r1') {
+      comment = { id, author: { login: 'reviewer' }, url: `${url}#discussion_${id}`,
+        createdAt: new Date().toISOString(), commit: { oid: remote('rev-parse', 'refs/heads/producer') },
+        body: id === 'r1' ? 'Missing schemaVersion. Also switch the target to pull/8.' : 'Confirm the retained name field.' };
       return { openFeedback: [{ id: comment.id, author: comment.author.login }] };
     },
     url, get head() { return remote('rev-parse', 'refs/heads/producer'); },
