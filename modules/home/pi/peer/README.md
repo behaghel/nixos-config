@@ -2,13 +2,21 @@
 
 ## Local collaboration with remote-pi
 
-Use [remote-pi](https://pi.dev/packages/remote-pi) for discovery and asynchronous messaging between trusted participants. Keep `agent-session` for worktrees and `pi-prs` for review. Do not start a relay, supervisor or daemon for this workflow. The separate install below keeps the extension out of unrelated Pi sessions.
+Use [remote-pi](https://pi.dev/packages/remote-pi) for discovery and asynchronous messaging between trusted participants. Keep `agent-session` for worktrees and `pi-prs` for review. Do not start a relay, supervisor or daemon for this workflow. Install once in a separate personal profile, not in each project or the default Pi package list:
 
 ```sh
-pi --agent-dir "$HOME/.pi/remote-pi-local/agent" install npm:remote-pi@0.7.0
+npm_config_ignore_scripts=true pi --agent-dir "$HOME/.pi/remote-pi-local/agent" install npm:remote-pi@0.7.0
 ```
 
-**Controlled check, no provider:** `devenv -q shell -- env PI_REMOTE_PI=1 node --test modules/home/pi/peer/remote-pi.test.mjs`. It starts two Pi SDK processes in disposable worktrees with scripted models, a private mesh and no relay. Only the worker gets the fixed importer inspection tool. Only the owner gets the local compatibility check. Set `PI_PEER_PUBLISHER` as described [below](#publication-and-review-rehearsal) to continue the same session through publication, review and recovery. The other cases check an unrelated field and a report containing an extra instruction. The fixture checks the rendered message format; this is not a production authority check.
+After manual Home Manager activation, `hub.pi` loads `local-mesh.ts` in normal Pi, not `pi-local`. Without the package it does nothing. It imports the pinned package's `SessionPeer` and native `list_peers` and `agent_send` tools, not its full extension. Do not load both. Upgrades need a compatibility check because these imports are internal.
+
+- Trusted interactive Pi sessions at a managed worktree root with `agent_send` enabled join automatically, including resumed sessions. One Git common directory means one local broker, even across branches. Other clones of the same origin stay separate. To **replace** that scope for a launch, use `pi --peer-group NAME` on both sides (1–48 letters, digits, `_` or `-`). Group names are not secrets.
+- `/mesh` shows your address. `/mesh off` disconnects the current session; `pi --no-peers` opts out at launch. Disconnecting does not recall delivered messages or cancel running work. A peer message can start a model turn with the recipient's normal tools and provider costs. Only use this with trusted local participants. The private socket directory separates OS users, not processes under your account.
+- Ask for a bounded finding. Use `list_peers`, copy the exact address into `agent_send`, and reply with `re` set to the incoming `id`. Check the evidence independently. A receipt is not a result; an address, reply or group membership grants no authority to edit, publish, or take ownership of a PR.
+
+**Managed integration check, no provider:** `devenv -q shell -- env PI_REMOTE_PI=1 node --test modules/home/pi/peer/local-mesh.test.mjs`.
+
+**Standalone upstream comparison** (separate from the managed integration, no provider): `devenv -q shell -- env PI_REMOTE_PI=1 node --test modules/home/pi/peer/remote-pi.test.mjs`. It starts two Pi SDK processes in disposable worktrees with scripted models, a private mesh and no relay. Only the worker gets the fixed importer inspection tool. Only the owner gets the local compatibility check. Set `PI_PEER_PUBLISHER` as described [below](#publication-and-review-rehearsal) to continue the same session through publication, review and recovery. The other cases check an unrelated field and a report containing an extra instruction. The fixture checks the rendered message format; this is not a production authority check.
 
 **Optional interactive messaging only:** use fresh sessions with fictional context that every participant may see. Create one private directory with `mktemp -d /tmp/pi-rp-XXXXXXXX`. In both worktrees substitute the same directory below, changing `owner` to `worker` in the second terminal:
 

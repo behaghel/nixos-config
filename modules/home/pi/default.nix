@@ -331,6 +331,7 @@ in
       ".pi/agent/extensions/tmux-attention.ts".text = tmuxAttentionExtension;
       ".pi/agent/extensions/goto-pr" = lib.mkIf cfg.prWake.enable { source = prWakeExtension; };
       ".pi/agent/extensions/relative-paths".source = relativePathsExtension;
+      ".pi/agent/extensions/local-mesh.ts".source = ./peer/local-mesh.ts;
     } // lib.optionalAttrs cfg.local.enable {
       ".local/share/pi-local/agent/extensions/tmux-attention.ts".text = tmuxAttentionExtension;
       ".local/share/pi-local/agent/extensions/relative-paths".source = relativePathsExtension;

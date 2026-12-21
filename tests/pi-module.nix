@@ -76,6 +76,7 @@ let
   disabledCheck = assert' "hub.pi disabled leaves no managed agent files"
     (!builtins.hasAttr ".pi/agent/models.json" disabledCfg.home.file
       && !builtins.hasAttr ".pi/agent/extensions/tmux-attention.ts" disabledCfg.home.file
+      && !builtins.hasAttr ".pi/agent/extensions/local-mesh.ts" disabledCfg.home.file
       && !builtins.hasAttr ".pi/agent/extensions/relative-paths" disabledCfg.home.file);
 
   plainCheck = assert' "hub.pi plain mode does not install Pi by default"
@@ -89,6 +90,8 @@ let
   selfManagedCheck = assert' "self-managed Pi retains integration without activation-time npm"
     (!builtins.hasAttr "installPiWithNpm" selfManagedCfg.home.activation
       && builtins.hasAttr ".pi/agent/extensions/tmux-attention.ts" selfManagedCfg.home.file
+      && selfManagedCfg.home.file.".pi/agent/extensions/local-mesh.ts".source == ../modules/home/pi/peer/local-mesh.ts
+      && !builtins.hasAttr ".local/share/pi-local/agent/extensions/local-mesh.ts" localCfg.home.file
       && builtins.elem "nodejs" (packageNames selfManagedCfg));
 
   legacyNpmCheck = assert' "legacy npm provisioning remains opt-in"
