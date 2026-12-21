@@ -12,6 +12,8 @@ const options = { skip: !process.env.PI_PR_WAKE_SMOKE, timeout: 15000 };
 
 test("real SDK routes a successful creation through the native watch command and honors unwatch",
   options, (t) => exercise(t, "match"));
+test("real SDK adds automatic babysitting without replacing the previous watch",
+  { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR }, (t) => exercise(t, "add"));
 for (const scenario of ["replaced PR", "changed head", "unsupported watcher"]) {
   test(`no delegation or fallback after dispatch: ${scenario}`, options, (t) => exercise(t, scenario));
 }
@@ -28,7 +30,8 @@ async function exercise(t, scenario) {
     },
   });
   const source = scenario === "unsupported watcher" ? "npm/node_modules/pi-prs" : "git/github.com/behaghel/pi-prs";
-  const prs = (await jiti.import(join(base, source, "src/index.ts"))).default;
+  const dir = (scenario !== "unsupported watcher" && process.env.PI_PRS_TEST_DIR) || join(base, source);
+  const prs = (await jiti.import(join(dir, "src/index.ts"))).default;
   const cwd = mkdtempSync(join(tmpdir(), "auto-watch-")),
     agentDir = cwd;
   let session;
@@ -76,6 +79,8 @@ async function exercise(t, scenario) {
     headRepositoryOwner: { login: "acme" },
     mergeStateStatus: "DIRTY",
   };
+  let previous = scenario === "add";
+  const old = { ...meta, number: 41, url: url.replace(/42$/, "41"), mergeStateStatus: "CLEAN" };
   let created = false,
     turns = 0,
     commands = 0;
@@ -89,13 +94,13 @@ async function exercise(t, scenario) {
     if (cmd === "git")
       return result(
         args.includes("symbolic-ref")
-          ? "feature"
+          ? (previous ? "earlier" : "feature")
           : args.includes("rev-parse")
             ? "origin/feature"
             : "remote.origin.url https://github.com/acme/repo.git",
       );
     if (args[0] === "pr") return result({ ...meta, statusCheckRollup: [] });
-    const nodes = created ? [meta] : [];
+    const nodes = previous ? [old] : created ? [meta] : [];
     return result({
       data: {
         repository: {
@@ -109,7 +114,7 @@ async function exercise(t, scenario) {
       },
     });
   };
-  const errors = [],
+  const errors = [], notices = [],
     links = [];
   const delivered = Promise.withResolvers();
   const loader = new sdk.DefaultResourceLoader({
@@ -212,11 +217,17 @@ async function exercise(t, scenario) {
     onError: (error) => errors.push(error),
     uiContext: {
       notify(text, type) {
+        notices.push(text);
         if (type === "warning" || type === "error") setImmediate(() => delivered.resolve(text));
       },
     },
   });
   assert.equal(session.getAllTools().find((tool) => tool.name === "bash")?.description, "test");
+  if (previous) {
+    await session.prompt("/pr watch");
+    assert.match(notices.at(-1), /repo#41/);
+    previous = false;
+  }
   await session.prompt("create");
   assert.ok(
     created,
@@ -228,7 +239,7 @@ async function exercise(t, scenario) {
   assert.deepEqual(errors, []);
   assert.deepEqual(links, ["acme/repo#42"]);
   assert.equal(commands, 1);
-  if (scenario !== "match") {
+  if (scenario !== "match" && scenario !== "add") {
     assert.match(refusal, scenario === "unsupported watcher" ? /^Usage:/ : /Cannot watch pull request/);
     assert.equal(turns, 2, "only the original creation and tool result may reach the model");
     assert.equal(delegation(session.sessionManager.getBranch()), undefined);
@@ -238,6 +249,12 @@ async function exercise(t, scenario) {
   assert.equal(delegation(session.sessionManager.getBranch())?.target.url, url);
   assert.equal(delegation(session.sessionManager.getBranch())?.conflictHead, head);
   assert.equal(turns, 4);
+  if (scenario === "add") {
+    await session.prompt("/pr list");
+    assert.deepEqual(notices.at(-1).match(/repo#\d+/g).sort(), ["repo#41", "repo#42"]);
+    await session.prompt("/pr unwatch 41");
+    assert.equal(delegation(session.sessionManager.getBranch())?.target.url, url);
+  }
   await session.prompt("/pr unwatch");
   assert.equal(delegation(session.sessionManager.getBranch()), undefined);
 }
