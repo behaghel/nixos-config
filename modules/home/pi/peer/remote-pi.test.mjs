@@ -48,10 +48,11 @@ async function runPi(role) {
   }
   let turn = 0, recipient, replyTo;
   const release = Promise.withResolvers();
-  const session = await open({ cwd, tools, next,
-    manager: recovery ? sdk.SessionManager.create(cwd, join(homedir(), 'history')) : undefined,
+  const manager = recovery ? sdk.SessionManager.create(cwd, join(homedir(), 'history')) : undefined;
+  const publisher = recovery?.protectedReview ? trial.forExecution(manager, trial.original) : trial?.extension;
+  const session = await open({ cwd, tools, next, manager,
     extensions: [
-      ...(trial ? [trial.extension] : []),
+      ...(publisher ? [publisher] : []),
       ...(recovery ? [recovery.capture] : []),
       evidenceGuard,
       worker ? pi => pi.registerTool({

@@ -240,7 +240,8 @@ export function registerAvailability(pi: ExtensionAPI, local = (cwd: string) => 
   };
   const off = pi.events.on("pi:availability:v1", (raw) => {
     const request = raw as Candidate & { allowed?: boolean };
-    if (!owner || !request) return;
+    // Availability may veto a turn, never undo a prior veto or triage its data.
+    if (!owner || !request || request.allowed === false) return;
     request.allowed = false;
     request.allowed = allow(request);
   });
