@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { delegation } from '../goto-pr/park.ts';
+import { checkout, delegation, version as sessionVersion } from '../goto-pr/park.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { check } from '../goto-pr/wake.mjs';
 
 const options = { skip: !process.env.PI_PEER_SMOKE, timeout: 20000 };
 const call = (name, args) => ({ type: 'toolCall', id: name, name, arguments: args });
@@ -27,21 +29,24 @@ function scripted(next) {
   };
 }
 
-const handoffs = ['authorized', 'revoked', 'review revoked', 'unrelated PR', 'moving head'];
+const reviews = ['authorized', 'lost review grant', 'changed index'];
+const handoffs = [...reviews, 'revoked', 'review revoked', 'unrelated PR', 'moving head'];
 for (const scenario of ['compatible correction', 'blocker', 'different finding', 'stale draft', ...handoffs]) {
   const publish = handoffs.includes(scenario);
+  const review = reviews.includes(scenario);
   test(`Pi SDK peer continuation: ${scenario}`, {
     ...options, skip: options.skip || (publish && !process.env.PI_PEER_PUBLISHER),
   }, async t => {
     const base = join(homedir(), '.pi/agent/install');
     const version = readFileSync(join(base, 'current-version'), 'utf8').trim();
     const sdk = await import(join(base, 'releases', version, 'node_modules/@earendil-works/pi-coding-agent/dist/index.js'));
-    const root = mkdtempSync(join(tmpdir(), 'peer-sdk-'));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const sandbox = mkdtempSync(join(tmpdir(), 'peer-sdk-'));
+    t.after(() => rmSync(sandbox, { recursive: true, force: true }));
+    const root = join(sandbox, 'producer');
+    const worker = join(sandbox, 'consumer');
     const git = (...args) => execFileSync('git', ['-C', root, ...args], { stdio: 'pipe' });
-    git('init', '-b', 'producer');
-    git('worktree', 'add', '--orphan', '-b', 'consumer', 'consumer');
-    const worker = join(root, 'consumer');
+    execFileSync('git', ['init', '-q', '-b', 'producer', root]);
+    git('worktree', 'add', '--orphan', '-b', 'consumer', worker);
     const draft = join(root, 'response.json');
     const original = '{"displayName":"Ada"}';
     writeFileSync(draft, original);
@@ -55,8 +60,8 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     }
     const errors = [], notes = [];
     let checks = 0;
-    const modelRuntime = await sdk.ModelRuntime.create({ authPath: join(root, 'auth.json'),
-      modelsPath: join(root, 'models.json'), modelsStorePath: join(root, 'store.json'),
+    const modelRuntime = await sdk.ModelRuntime.create({ authPath: join(sandbox, 'auth.json'),
+      modelsPath: join(sandbox, 'models.json'), modelsStorePath: join(sandbox, 'store.json'),
       refreshOnCreate: false, allowModelNetwork: false });
     modelRuntime.registerProvider('local-test', { api: 'openai-completions', baseUrl: 'https://test.invalid',
       apiKey: 'fixture', models: [{ id: 'fake', name: 'fake', reasoning: false, input: ['text'],
@@ -79,13 +84,25 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
       });
     }
 
-    async function start(cwd, next) {
+    const running = new Set();
+    const activeHeads = [];
+    async function quit(session) {
+      if (!running.delete(session)) return;
+      await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
+      session.dispose();
+    }
+    async function start(cwd, next, file) {
       const settingsManager = sdk.SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
       const loader = new sdk.DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager,
         noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
         systemPrompt: 'Fixture', additionalExtensionPaths: [fileURLToPath(new URL('./index.ts', import.meta.url))],
         extensionFactories: [
           ...(trial ? [trial.extension] : []),
+          ...(file ? [pi => {
+            pi.events.on('pi-prs:state', ({ pullRequest }) => {
+              if (pullRequest?.watching) activeHeads.push([pullRequest.target.url, pullRequest.headRefOid]);
+            });
+          }] : []),
           ...(cwd === root ? [compatibilityTool] : []),
         ],
       });
@@ -93,12 +110,12 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
       assert.deepEqual(loader.getExtensions().errors, []);
       const { session } = await sdk.createAgentSession({ cwd, agentDir: cwd, modelRuntime,
         model: modelRuntime.getModel('local-test', 'fake'), settingsManager, resourceLoader: loader,
-        sessionManager: sdk.SessionManager.inMemory(cwd),
-        tools: cwd === root ? ['peer_investigate', 'check_importer'] : ['read', 'peer_reply'] });
-      t.after(async () => {
-        await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' });
-        session.dispose();
-      });
+        sessionManager: file ? sdk.SessionManager.open(file) : review && cwd === root
+          ? sdk.SessionManager.create(cwd, join(sandbox, 'history')) : sdk.SessionManager.inMemory(cwd),
+        tools: cwd === root ? ['peer_investigate', 'check_importer', ...(file ? ['check_review'] : [])]
+          : ['read', 'peer_reply'] });
+      running.add(session);
+      t.after(() => quit(session));
       session.agent.streamFunction = scripted(next);
       await session.bindExtensions({ mode: 'tui', onError: err => errors.push(err),
         uiContext: { notify: note => notes.push(note) } });
@@ -153,16 +170,86 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
       notes.some(note => note.includes('Cannot watch pull request')));
     await a.waitForIdle();
     const watch = delegation(a.sessionManager.getBranch());
-    assert.equal(watch?.target.url, scenario === 'authorized' ? 'https://github.com/sample/demo/pull/7' : undefined);
+    assert.equal(watch?.target.url, review ? 'https://github.com/sample/demo/pull/7' : undefined);
     assert.equal(delegation(b.sessionManager.getBranch()), undefined);
-    if (['authorized', 'unrelated PR', 'review revoked'].includes(scenario)) {
+    if (review || ['unrelated PR', 'review revoked'].includes(scenario)) {
       assert.equal(trial.peerRefused, true, 'reject B with the exact receipt before A requests the watch');
       assert.equal(git('rev-parse', 'HEAD').toString().trim(), trial.receipt.head);
     } else {
       assert.equal(git('rev-parse', 'HEAD').toString().trim(), trial.base);
     }
-    assert.equal(trial.requests, ['authorized', 'unrelated PR'].includes(scenario) ? 1 : 0);
+    assert.equal(trial.requests, review || scenario === 'unrelated PR' ? 1 : 0);
     assert.deepEqual(trial.effects(), scenario === 'revoked' ? [] : ['branch', 'pr']);
+    assert.deepEqual(errors, []);
+    if (!review) return;
+    const peerMessages = b.messages.length;
+
+    const file = a.sessionFile;
+    const id = a.sessionManager.getSessionId();
+    const first = trial.receipt.head;
+    await quit(a);
+    const feedback = trial.review();
+    let resumed;
+    const wake = (ticket, head) => {
+      const saved = sessionVersion(file), tree = checkout(root);
+      return check({ ...ticket, head }, {
+        unchanged: () => sessionVersion(file) === saved,
+        matching: () => sdk.SessionManager.open(file).getSessionId() === id &&
+          tree.head === head && isDeepStrictEqual(checkout(root), tree),
+        occupied: () => false, claim: () => !resumed && !git('status', '--porcelain').length,
+        observe: async () => ({ ci: { open: true, headRefOid: trial.head, failures: [] }, feedback }),
+        samePR: async () => ({ matches: trial.url === ticket.target.url, conflicting: false }),
+        launch: async () => {
+          resumed = await start(root, message => message.role !== 'toolResult' &&
+            JSON.stringify(message.content).includes('schemaVersion')
+            ? call('check_review', {}) : text('No further action'), file);
+        },
+      });
+    };
+    assert.equal(await wake(watch, first), 'launched');
+    assert.equal(resumed.sessionManager.getSessionId(), id);
+    await waitFor(() => resumed.messages.some(m => m.customType === 'pi-prs-review-feedback'));
+    await resumed.waitForIdle();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(trial.effects(), ['branch', 'pr', 'revision']);
+    assert.notEqual(trial.head, first);
+    assert.equal(git('rev-parse', 'HEAD').toString().trim(), first, 'reply lost before adoption');
+    await quit(resumed);
+    assert.equal(await wake(watch, first), 'head differs');
+
+    // Explicit harness restart, not an automatic wake of a stale checkout.
+    if (scenario === 'lost review grant') trial.revokeReview();
+    if (scenario === 'changed index') {
+      writeFileSync(draft, '{"paused":true}');
+      git('add', 'response.json');
+    }
+    activeHeads.length = 0;
+    let duplicateTurns = 0;
+    const recovered = await start(root, () => {
+      duplicateTurns++;
+      return text('Unexpected duplicate turn');
+    }, file);
+    if (scenario === 'authorized') {
+      const head = trial.head;
+      await waitFor(() => activeHeads.some(([url, sha]) => url === watch.target.url && sha === head));
+    }
+    await recovered.waitForIdle();
+    assert.equal(recovered.sessionManager.getSessionId(), id);
+    const expected = scenario === 'changed index' ? { paused: true } : { displayName: 'Ada', name: 'Ada', schemaVersion: 1 };
+    assert.deepEqual(JSON.parse(readFileSync(draft, 'utf8')), expected);
+    assert.deepEqual(JSON.parse(git('show', ':response.json').toString()), expected);
+    assert.equal(git('rev-parse', 'HEAD').toString().trim(), scenario === 'authorized' ? trial.head : first);
+    if (scenario === 'authorized') assert.equal(git('rev-parse', 'HEAD^').toString().trim(), first);
+    const restored = delegation(recovered.sessionManager.getBranch());
+    assert.equal(restored.target.url, watch.target.url);
+    if (scenario === 'authorized') assert.equal(await wake(restored, trial.head), 'waiting');
+    assert.equal(trial.revisionSubmissions, 1);
+    assert.equal(duplicateTurns, 0);
+    assert.equal(b.messages.length, peerMessages);
+    assert.equal(recovered.messages.filter(m => m.customType === 'pi-prs-review-feedback').length, 1);
+    assert.equal(delegation(b.sessionManager.getBranch()), undefined);
+    assert.deepEqual(trial.effects(), ['branch', 'pr', 'revision']);
+    assert.equal(trial.requests, 1);
     assert.deepEqual(errors, []);
   });
 }
