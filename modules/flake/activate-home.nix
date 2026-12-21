@@ -1,5 +1,15 @@
+{ self, ... }:
 {
   perSystem = { self', pkgs, lib, ... }: {
+    checks.activation-receipt = pkgs.runCommand "activation-receipt-tests"
+      {
+        nativeBuildInputs = [ pkgs.git pkgs.python3 ];
+        RECEIPT_HELPER = ../../scripts/activation-receipt.py;
+      } ''
+      python3 ${../../tests/test-activation-receipt.py}
+      touch "$out"
+    '';
+
     # Enables 'nix run' to activate home-manager config.
     apps.default = {
       inherit (self'.packages.activate) meta;
@@ -20,8 +30,15 @@
 
           trap 'echo "Activation failed. See $LOG_FILE for details." >&2' ERR
 
-          # Forward any extra args to the activator (e.g., --verbose)
-          ${lib.getExe self'.packages.activate} "$(id -un)"@ "$@"
+          # Only plain `nix run` can report a deployment. Bind the receipt to
+          # the clean flake revision, not just HEAD after the build finishes.
+          runner=()
+          ${lib.optionalString (pkgs.stdenv.isDarwin && self ? rev) ''
+            if [[ $# -eq 0 && -z "''${DRY_RUN:-}" && "$(id -un)" == hubertbehaghel ]]; then
+              runner=(${pkgs.python3}/bin/python3 ${../../scripts/activation-receipt.py} ${self.rev})
+            fi
+          ''}
+          "''${runner[@]}" ${lib.getExe self'.packages.activate} "$(id -un)"@ "$@"
         '';
       };
     };
