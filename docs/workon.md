@@ -21,7 +21,9 @@ agent directory; it is not installed automatically by Home Manager.
 
 For a second session to investigate part of an assignment while the first
 keeps working, see [local collaboration with remote-pi](../modules/home/pi/peer/README.md#local-collaboration-with-remote-pi).
-Run `pi-peers` in each trusted managed worktree to join remote-pi locally. Linked worktrees of one clone share discovery. For cross-project work, start both sessions with `pi-peers --peer-group NAME`. Plain `pi` stays disconnected. Herdr still presents the sessions.
+On F2400216, `as <slug> start` uses `pi-peers` when the project configures plain `pi` and includes the agent-session peer preference. Linked worktrees of one clone share discovery. Peer messages can start model turns with normal tools, so use `AGENT_SESSION_PI_PEERS=0 as <slug> start` for isolated work. Plain `pi`, `as <slug> launch` and `resume` are unchanged.
+
+For existing worktrees or older project pins, use `as <slug> run pi-peers`. For cross-project work, start both with `as <slug> run pi-peers --peer-group NAME`. Herdr still presents the sessions.
 
 ### BÉPO navigation in Herdr
 

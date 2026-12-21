@@ -747,7 +747,12 @@ export function start(
 		prepareSession(root, slug, report, false, selection, trustPr, options.verbose),
 	));
 	if (launchConfiguredAgent) {
-		return launchAgent(root, prepared.config, prepared.metadata, [], options);
+		// A personal start preference must never replace a project's custom agent
+		// or discard Pi arguments (especially tool and extension restrictions).
+		const { config, metadata } = prepared;
+		const peers = process.env.AGENT_SESSION_PI_PEERS === "1" &&
+			config.agent_command.length === 1 && config.agent_command[0] === "pi";
+		return launchAgent(root, peers ? { ...config, agent_command: ["pi-peers"] } : config, metadata, [], options);
 	}
 	reportCreated(prepared.metadata, false, prepared.reused, options);
 	return 0;
