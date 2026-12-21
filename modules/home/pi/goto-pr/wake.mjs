@@ -62,11 +62,40 @@ async function reviewStatus(task, ops) {
   if (!matches) return "PR differs";
   return feedbackDue || conflicting ? "ready" : "waiting";
 }
+// The saved checkout identifies the conversation, not the head of every PR.
+// A closed or unavailable target must not mask another target's findings.
+async function sessionStatus(task, ops) {
+  const watches = task.watches;
+  if (!watches?.length) return reviewStatus(task, ops);
+  let status = task.target || task.deployments?.length ? "waiting" : "closed";
+  let failure;
+  try {
+    if (task.target) status = await reviewStatus(task, ops);
+    if (status === "ready") return status;
+  } catch (error) {
+    failure = error;
+  }
+  for (const watch of watches) {
+    try {
+      const { ci, feedback } = await ops.observeWatch(watch.target);
+      if (!ci) throw Error("Could not read session PR checks");
+      if (!ci.open) continue;
+      if (status === "closed") status = "waiting";
+      if (!feedback) throw Error("Could not read session PR feedback");
+      if (feedback.lifecycle !== "open" || !/^[a-f\d]{40}$/i.test(ci.headRefOid)) continue;
+      if (fresh(watch, feedback, ci)) return "ready";
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (failure) throw failure;
+  return status;
+}
 export async function check(task, ops) {
   if (!ops.unchanged() || !ops.matching()) return "changed";
   if (ops.occupied()) return "busy";
   if (!deployed(task)) {
-    const status = await reviewStatus(task, ops);
+    const status = await sessionStatus(task, ops);
     if (status !== "ready") return status;
   }
   if (!ops.unchanged() || !ops.matching() || ops.occupied() || !ops.claim()) return "cancelled";
@@ -114,7 +143,7 @@ export function launch(task, ready = () => true) {
     task,
     "agent",
     "start",
-    `pr-${task.target?.number ?? "deploy"}-${task.nonce.slice(0, 8)}`,
+    `pr-${task.target?.number ?? task.watches?.[0]?.target.number ?? "deploy"}-${task.nonce.slice(0, 8)}`,
     "--kind",
     "pi",
     "--pane",
@@ -132,7 +161,9 @@ function operations(path, task, getPrs) {
   const owns = (p) => existsSync(p) && JSON.parse(readFileSync(p, "utf8")).nonce === task.nonce;
   const unchanged = () => version(file) === task.version;
   const matching = () =>
-    Object.entries(checkout(cwd, !!task.deployments?.length)).every(([k, v]) => v === task[k]);
+    Object.entries(checkout(cwd, !!task.deployments?.length || !!task.watches?.length)).every(
+      ([k, v]) => v === task[k],
+    );
   const starting = path + ".starting";
   return {
     unchanged,
@@ -147,24 +178,34 @@ function operations(path, task, getPrs) {
           : undefined;
       return { ci, feedback };
     },
+    async observeWatch(other) {
+      const prs = getPrs();
+      const ci = (await prs.fetchCiSnapshot(pi, cwd, other)).value;
+      const feedback = ci?.open ? (await prs.fetchFeedback(pi, cwd, other)).value : undefined;
+      return { ci, feedback };
+    },
     async samePR() {
       const pr = (await getPrs().discoverPullRequest(pi, cwd, branch)).pullRequest;
       return {
-        matches: pr?.target.url === target.url && pr.lifecycle === "open" && pr.headRefOid === task.head,
+        matches:
+          pr?.target.url === target.url && pr.lifecycle === "open" && pr.headRefOid === task.head,
         conflicting: pr?.mergeState === "conflicting",
       };
     },
     claim() {
       if (!owns(path) || existsSync(starting)) return false;
       if (
-        execFileSync("git", ["--no-optional-locks", "status", "--porcelain"], { cwd, timeout: 5000 })
-          .length
+        execFileSync("git", ["--no-optional-locks", "status", "--porcelain"], {
+          cwd,
+          timeout: 5000,
+        }).length
       )
         return false;
       renameSync(path, starting);
       return owns(starting);
     },
-    launch: () => launch(task, () => owns(starting) && unchanged() && matching() && !occupied(task)),
+    launch: () =>
+      launch(task, () => owns(starting) && unchanged() && matching() && !occupied(task)),
     retire() {
       if (owns(path)) rmSync(path);
     },

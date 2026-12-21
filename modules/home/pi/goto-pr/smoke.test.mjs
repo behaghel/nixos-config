@@ -15,7 +15,7 @@ test("real SDK routes a successful creation through the native watch command and
   options, (t) => exercise(t, "match"));
 test("real SDK adds automatic babysitting without replacing the previous watch",
   { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR }, (t) => exercise(t, "add"));
-test("real SDK triages another checkout without starting a tool-capable turn",
+test("real SDK holds, triages and then delivers a different branch's CI failure once",
   { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR }, (t) => exercise(t, "triage"));
 for (const scenario of ["replaced PR", "changed head", "unsupported watcher"]) {
   test(`no delegation or fallback after dispatch: ${scenario}`, options, (t) => exercise(t, scenario));
@@ -82,6 +82,7 @@ async function exercise(t, scenario) {
     headRepositoryOwner: { login: "acme" },
     mergeStateStatus: "DIRTY",
   };
+  let checkName = "parser";
   let previous = scenario === "add";
   const old = { ...meta, number: 41, url: url.replace(/42$/, "41"), mergeStateStatus: "CLEAN" };
   let created = false,
@@ -104,7 +105,7 @@ async function exercise(t, scenario) {
       );
     if (scenario === "triage" && args[0] === "pr" && args[2] === old.url) {
       return result({ ...old, statusCheckRollup: [
-        { __typename: "CheckRun", name: "parser", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci.example/parser" },
+        { __typename: "CheckRun", name: checkName, status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci.example/parser" },
       ] });
     }
     if (args[0] === "pr") return result({ ...meta, statusCheckRollup: [] });
@@ -158,7 +159,9 @@ async function exercise(t, scenario) {
             pi.sendUserMessage(...args);
           },
         };
-        if (scenario === "triage") registerAvailability(wrapped);
+        if (scenario === "triage") registerAvailability(wrapped, () => ({
+          repository: "acme/repo", head: "b".repeat(40), branch: "next-slice",
+        }));
         await prs(wrapped);
         registerBabysitting(
           wrapped,
@@ -166,7 +169,7 @@ async function exercise(t, scenario) {
           () => ({ branch: "feature", head, repository: "acme/repo" }),
         );
         pi.on("agent_settled", () => {
-          if (turns >= 4) setImmediate(delivered.resolve); // Outside the SDK's settled-handler queue.
+          if (scenario === "triage" || turns >= 4) setImmediate(delivered.resolve); // Outside the SDK's settled-handler queue.
         });
         pi.registerTool({
           name: "bash",
@@ -194,7 +197,7 @@ async function exercise(t, scenario) {
     tools: ["bash"],
   }));
   session.agent.streamFunction = async (m) => {
-    const first = ++turns === 1;
+    const first = ++turns === 1 && scenario !== "triage";
     const message = {
       role: "assistant",
       content: first
@@ -249,15 +252,24 @@ async function exercise(t, scenario) {
     await session.prompt("/pr watch --babysit 41");
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(assessments.length, 0, "resume alone never enables provider calls");
+    await delivered.promise;
+    assert.equal(turns, 1);
+    assert.equal(created, false);
+    const delivery = session.sessionManager.getBranch().find(e => e.customType === "pi-prs-ci-failure");
+    assert.equal(delivery.details.target.url, old.url);
+    assert.match(delivery.content, /return to the interrupted/);
     await session.prompt("/availability triage on");
     await session.prompt("/pr watch --babysit 41");
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(errors, []);
+    assert.equal(assessments.length, 0, "already delivered failure is not assessed again");
+    checkName = "second check";
+    await session.prompt("/pr watch --babysit 41");
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(assessments.length, 1, JSON.stringify(notices));
     assert.deepEqual(assessments[0].tools, []);
-    assert.match(JSON.stringify(assessments[0].messages), /parser/);
-    assert.match(notices.join("\n"), /repo#41.*relevant/);
-    assert.equal(turns, 0);
+    assert.match(JSON.stringify(assessments[0].messages), /second check/);
+    assert.equal(turns, 1, "assessment alone is not delivery");
     return;
   }
   if (previous) {

@@ -230,6 +230,19 @@ test("a human steer invalidates approval; Escape stops retries until interactive
   assert.equal(h.offer(review), false);
 });
 
+test("session babysitting is gated by availability and origin, not current branch or head", async () => {
+  const h = fixture();
+  const event = {...review, sessionWatch: true, branch: undefined, head: "b".repeat(40)};
+  assert.equal(h.offer(event), true);
+  assert.equal(h.requests.length, 0);
+  await h.run("hold");
+  assert.equal(h.offer(event), false);
+  await h.run("resume");
+  assert.equal(h.offer({...event, kind: "ci"}), true);
+  h.local.repository = "other/repo";
+  assert.equal(h.offer(event), false);
+});
+
 test("even a relevant observation does not authorize an off-checkout agent turn", async () => {
   const h = await optedIn(),
     other = { ...review, observeOnly: true };
