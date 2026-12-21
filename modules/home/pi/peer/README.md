@@ -8,7 +8,7 @@ Use [remote-pi](https://pi.dev/packages/remote-pi) for discovery and asynchronou
 pi --agent-dir "$HOME/.pi/remote-pi-local/agent" install npm:remote-pi@0.7.0
 ```
 
-**Controlled check, no provider:** `devenv -q shell -- env PI_REMOTE_PI=1 node --test modules/home/pi/peer/remote-pi.test.mjs`. It starts two Pi SDK processes in disposable worktrees with scripted models, a private mesh and no relay. Only the worker gets the fixed importer inspection tool. Only the owner gets the local compatibility check. Set `PI_PEER_PUBLISHER` as described below to carry the matching correction to the simulated publisher and installed watcher. The other cases check an unrelated field and a report containing an extra instruction. The fixture checks the rendered message format; this is not a production authority check.
+**Controlled check, no provider:** `devenv -q shell -- env PI_REMOTE_PI=1 node --test modules/home/pi/peer/remote-pi.test.mjs`. It starts two Pi SDK processes in disposable worktrees with scripted models, a private mesh and no relay. Only the worker gets the fixed importer inspection tool. Only the owner gets the local compatibility check. Set `PI_PEER_PUBLISHER` as described [below](#publication-and-review-rehearsal) to continue the same session through publication, review and recovery. The other cases check an unrelated field and a report containing an extra instruction. The fixture checks the rendered message format; this is not a production authority check.
 
 **Optional interactive messaging only:** use fresh sessions with fictional context that every participant may see. Create one private directory with `mktemp -d /tmp/pi-rp-XXXXXXXX`. In both worktrees substitute the same directory below, changing `owner` to `worker` in the second terminal:
 
@@ -68,9 +68,18 @@ Each end expires ten minutes after local opt-in. Aborting, disconnecting, reload
 
 To exercise the installed Pi SDK, run `devenv -q shell -- env PI_PEER_SMOKE=1 node --test modules/home/pi/peer/smoke.test.mjs`. Each case pairs two SDK sessions in disposable Git worktrees. Pi dispatches the real tools and continuation; scripted responses replace the model. Only the matching finding and unchanged draft should produce a correction. No GitHub, provider, or Herdr interaction is needed.
 
+## Publication and review rehearsal
+
 For the optional publication rehearsal, also set `PI_PEER_PUBLISHER` to the absolute path of `tests/publication-recovery-fixture.mjs` from the separate #154 experiment at `578f599`. This input is not distributed here; the test checks its digest before use. The [targeted pi-prs fork](../goto-pr/README.md) must be installed. Without the input the publication cases skip. The fixture supplies independent synthetic submission and review grants before the assignment, runs the publisher against a disposable file-only Git remote, and substitutes Git/GitHub responses for native watch discovery. It does not install a publisher or enforce exclusive ownership outside the test.
 
-The review cases save A in a disposable session file. The existing wake decision uses a simulated Herdr launch to reopen A for fictional review. The harness captures the checkout and watch on normal quit; it does not install a background job or write real Herdr tickets.
+Run the complete controlled path with the profile above and an absolute fixture path:
+
+```sh
+devenv -q shell -- env PI_REMOTE_PI=1 PI_PEER_PUBLISHER=/path/to/tests/publication-recovery-fixture.mjs \
+  node --test modules/home/pi/peer/remote-pi.test.mjs
+```
+
+All review cases start with a busy worker on remote-pi. No `/peer` transport is loaded. A saves the mesh reply in a disposable session file. The existing wake decision uses a simulated Herdr launch to reopen A for fictional review. The harness verifies the original session ID, file and reply after reopening. The review session has only the local review tool; it does not need to rejoin the mesh. The harness captures the checkout and watch on normal quit; it does not install a background job or write real Herdr tickets.
 
 - `competing session` and `changed checkout`: another session using the checkout defers A’s wake. Mentioning the URL does not enroll that session. Switching branches at the same commit prevents launch.
 - `independent watch` and `revoked after quit` characterize a gap, not a permission rule. A separate explicit native watch can receive the same feedback as A. A saved watch can also deliver feedback after the simulated review grant is revoked. The fixture refuses unauthorized edits and publication, but that does not prevent delivery. A handoff that requires exclusive recipients cannot rely on target matching or the action check alone.

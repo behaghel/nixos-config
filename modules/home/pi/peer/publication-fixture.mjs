@@ -24,7 +24,7 @@ async function installedWatcher(base = join(homedir(), '.pi/agent')) {
 
 export async function publicationTrial(t, cwd, scenario, agentDir) {
   const prs = await installedWatcher(agentDir);
-  const host = realpathSync(mkdtempSync(join(scenario === 'mesh' ? homedir() : tmpdir(), 'peer-provider-')));
+  const host = realpathSync(mkdtempSync(join(tmpdir(), 'peer-provider-')));
   t.after(() => rmSync(host, { recursive: true, force: true }));
   const child = readFileSync(process.env.PI_PEER_PUBLISHER);
   assert.equal(createHash('sha256').update(child).digest('hex'),
