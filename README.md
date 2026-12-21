@@ -235,6 +235,19 @@ This repository follows the [nixos-unified](https://nixos-unified.org/#why) conv
 Run `nix run .#activate` once on a new machine to set up links and defaults.
 
 ### Apply changes
+On `F2400216`, a successful plain `nix run` by `hubertbehaghel` from clean
+`master` is a production deployment for Pi. The default app checks that the
+checkout matches the flake revision before and after Home Manager runs. Other
+hosts, branches, dirty trees, dry runs and extra arguments do not publish.
+
+The app writes one private [deployment receipt](modules/home/pi/goto-pr/README.md#continuing-after-production-deployment)
+per revision in the clone's shared Git directory. It uses first-parent GitHub
+merge subjects and squash suffixes (`Title (#123)`) since the previous receipt,
+starting after #161. Rebased commits without a PR number are not attributed.
+A receipt only wakes sessions with a matching deployment commitment. If receipt
+publication warns after a successful activation, fix the reported issue and
+repeat `nix run` on the same revision; existing receipts are never overwritten.
+
 After editing the configuration, build and switch to it with `nix run .#switch`. Use `.#boot`, `.#test`, or `.#build` for the corresponding `nixos-rebuild` actions.
 
 ### Roll back
