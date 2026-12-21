@@ -35,23 +35,6 @@ export function delegation(entries: readonly SessionEntry[]) {
     target.url !== `https://github.com/${target.owner}/${target.name}/pull/${target.number}`
   )
     return;
-  const seen: string[] = [];
-  for (const e of entries) {
-    if (e.type !== "custom_message") continue;
-    const d = e.details as {
-      target?: Target;
-      feedback?: { id: string }[];
-      failures?: { id: string }[];
-    };
-    if (d?.target?.url !== target.url) continue;
-    const items =
-      e.customType === "pi-prs-review-feedback"
-        ? d.feedback
-        : e.customType === "pi-prs-ci-failure"
-          ? d.failures
-          : undefined;
-    for (const item of items ?? []) if (typeof item.id === "string") seen.push(item.id);
-  }
   const conflict = entries
     .slice(i + 1)
     .findLast((e) => e.type === "custom_message" && e.customType === "pr-merge-conflict");
@@ -61,10 +44,55 @@ export function delegation(entries: readonly SessionEntry[]) {
       : undefined;
   return {
     target,
-    seen,
+    seen: delivered(entries, target),
     watch: entry.id,
     conflictHead: details && details.watch === entry.id ? details.head : undefined,
   };
+}
+
+function delivered(entries: readonly SessionEntry[], target: Target) {
+  const seen: string[] = [];
+  for (const e of entries) {
+    if (e.type !== "custom_message") continue;
+    const d = e.details as {
+      target?: Target;
+      feedback?: { id: string }[];
+      failures?: { id: string }[];
+    };
+    if (d?.target?.url?.toLowerCase() !== target.url.toLowerCase()) continue;
+    const items =
+      e.customType === "pi-prs-review-feedback"
+        ? d.feedback
+        : e.customType === "pi-prs-ci-failure"
+          ? d.failures
+          : undefined;
+    for (const item of items ?? []) if (typeof item.id === "string") seen.push(item.id);
+  }
+  return seen;
+}
+
+// The fork writes complete snapshots. Never re-enrol cancelled watches by
+// combining earlier lists, or count a notification as a delivered turn.
+function sessionWatches(entries: readonly SessionEntry[]) {
+  const latest = entries.findLast(
+    (e) => e.type === "custom" && e.customType === "pi-prs-deferred-watches",
+  );
+  return latest?.type === "custom" && Array.isArray(latest.data) ? latest.data : [];
+}
+
+export function parkedWatches(entries: readonly SessionEntry[], repo: string) {
+  const watches = new Map<number, { target: Target; seen: string[] }>();
+  for (const row of sessionWatches(entries)) {
+    if (row?.babysit !== true || typeof row.url !== "string") continue;
+    const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/([1-9]\d{0,14})$/.exec(
+      row.url,
+    );
+    if (!match || `${match[1]}/${match[2]}`.toLowerCase() !== repo) continue;
+    const number = Number(match[3]);
+    const target = { host: "github.com", owner: match[1], name: match[2], number, url: row.url };
+    watches.set(number, { target, seen: delivered(entries, target) });
+  }
+  return [...watches.values()];
 }
 export function identity(path: string) {
   const s = statSync(path);
@@ -100,7 +128,10 @@ export function checkout(cwd: string, deployments = false) {
     head: git("rev-parse", "HEAD"),
   };
 }
-export function registerWake(pi: ExtensionAPI, held: (entries: readonly SessionEntry[]) => boolean) {
+export function registerWake(
+  pi: ExtensionAPI,
+  held: (entries: readonly SessionEntry[]) => boolean,
+) {
   let ticket: string | undefined;
   let binding: { url: string; branch: string } | undefined;
   pi.on("session_start", (_, ctx) => {
@@ -143,18 +174,27 @@ export function registerWake(pi: ExtensionAPI, held: (entries: readonly SessionE
     if (held(entries)) return;
     const watch = binding && delegation(entries);
     const pending = ctx.isProjectTrusted() && outstanding(entries, session, true).size > 0;
-    if ((!watch && !pending) || realpathSync(file) !== file) return;
+    const multi =
+      ctx.isProjectTrusted() && sessionWatches(entries).some((row) => row?.babysit === true);
+    if ((!watch && !pending && !multi) || realpathSync(file) !== file) return;
     const cwd = realpathSync(ctx.cwd),
-      repo = checkout(cwd, pending);
+      repo = checkout(cwd, pending || multi);
     if (["main", "master"].includes(repo.branch)) return;
     const review =
       watch && binding?.url === watch.target.url && binding.branch === repo.branch
         ? watch
         : undefined;
     const deployments = repo.repository ? parkedDeployments(entries, session, repo.repository) : [];
-    if (!review && !deployments.length) return;
+    const watches =
+      multi && repo.repository
+        ? parkedWatches(entries, repo.repository).filter(
+            (w) => w.target.url.toLowerCase() !== review?.target.url.toLowerCase(),
+          )
+        : [];
+    if (!review && !deployments.length && !watches.length) return;
     const task = {
       ...review,
+      watches,
       deployments,
       ...repo,
       workspace,

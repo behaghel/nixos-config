@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { delegation, parkedDeployments } from "./park.ts";
+import { delegation, parkedDeployments, parkedWatches } from "./park.ts";
 import { registerBabysitting } from "./babysit.ts";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -110,6 +110,121 @@ test("closed review leaves a live deployment wait; one matching release reopens 
   await check(task, ops);
   assert.equal(launches, 1);
 });
+const deferred = (...rows) => ({
+  type: "custom",
+  customType: "pi-prs-deferred-watches",
+  data: rows.map((n) => ({ url: target.url.replace(/10$/, String(Math.abs(n))), babysit: n > 0 })),
+});
+const watches = parkedWatches([deferred(11, 12)], "sample/repo");
+const multi = { ...ticket, repository: "sample/repo", watches };
+const otherHead = "b".repeat(40);
+
+test("only current babysat origin watches qualify; seen items belong to one PR", () => {
+  const latest = deferred(10, -11, 12, 12);
+  latest.data.push({ url: "https://github.com/other/repo/pull/13", babysit: true });
+  const items = parkedWatches([deferred(9), latest, review, ci], "sample/repo");
+  assert.deepEqual(
+    items.map((i) => [i.target.number, i.seen]),
+    [
+      [10, ["one", "two"]],
+      [12, []],
+    ],
+  );
+  assert.deepEqual(parkedWatches([latest, deferred()], "sample/repo"), []);
+});
+
+test("one session launch for multiple babysat findings even after the checkout PR closes", async () => {
+  let claimed = false,
+    launches = 0;
+  const ops = {
+    unchanged: () => true,
+    matching: () => true,
+    occupied: () => false,
+    observe: async () => ({ ci: { open: false } }),
+    samePR: assert.fail,
+    observeWatch: async (t) => ({
+      ci: { open: true, headRefOid: otherHead, failures: [{ id: `failure-${t.number}` }] },
+      feedback: { lifecycle: "open", openFeedback: [] },
+    }),
+    claim: () => {
+      if (claimed) return false;
+      claimed = true;
+      return true;
+    },
+    launch: async (t) => {
+      assert.equal(t.file, ticket.file);
+      launches++;
+    },
+  };
+  assert.equal(await check(ticket, { ...ops, observeWatch: assert.fail }), "closed");
+  assert.equal(await check(multi, ops), "launched");
+  assert.equal(await check(multi, ops), "cancelled");
+  assert.equal(launches, 1);
+});
+
+test("off-branch only: ignore seen and self feedback, isolate errors, recheck occupancy", async () => {
+  const task = { ...multi, target: undefined };
+  const ops = {
+    unchanged: () => true,
+    matching: () => true,
+    occupied: () => false,
+    observe: assert.fail,
+    observeWatch: async () => ({
+      ci: { open: true, headRefOid: otherHead, failures: [] },
+      feedback: {
+        lifecycle: "open",
+        viewerLogin: "me",
+        openFeedback: [{ id: "self", author: "me" }],
+      },
+    }),
+    claim: () => true,
+    launch: () => {},
+  };
+  assert.equal(await check(task, ops), "waiting");
+  ops.observeWatch = async () => ({ ci: { open: false } });
+  assert.equal(await check(task, ops), "closed");
+  ops.observeWatch = async (t) => {
+    if (t.number === 11) throw Error("unavailable");
+    return {
+      ci: { open: true, headRefOid: otherHead, failures: [] },
+      feedback: { lifecycle: "open", openFeedback: [{ id: "new", author: "reviewer" }] },
+    };
+  };
+  let calls = 0;
+  assert.equal(
+    await check(task, { ...ops, occupied: () => ++calls === 2, launch: assert.fail }),
+    "cancelled",
+  );
+  assert.equal(await check(task, ops), "launched");
+});
+
+test("already delivered or stale session feedback cannot reopen the session", async () => {
+  const task = {
+    ...multi,
+    target: undefined,
+    watches: parkedWatches([deferred(10), review, ci], "sample/repo"),
+  };
+  for (const [head, lifecycle, id] of [
+    [otherHead, "open", "one"],
+    ["", "open", "new"],
+    [otherHead, "merged", "new"],
+  ]) {
+    assert.equal(
+      await check(task, {
+        unchanged: () => true,
+        matching: () => true,
+        occupied: () => false,
+        observeWatch: async () => ({
+          ci: { open: true, headRefOid: head, failures: [] },
+          feedback: { lifecycle, openFeedback: [{ id }] },
+        }),
+        launch: assert.fail,
+      }),
+      "waiting",
+    );
+  }
+});
+
 test("only the uninterrupted babysat watch survives exit", () => {
   for (const branch of [
     [watch],
@@ -253,7 +368,7 @@ function session() {
 test("a hold during creation keeps the navigation link but prevents automatic babysitting", async () => {
   const s = session();
   await s.create();
-  s.history.push({type: "custom", customType: "pi-availability-hold", data: true});
+  s.history.push({ type: "custom", customType: "pi-availability-hold", data: true });
   await s.settle();
   assert.deepEqual(s.links, ["sample/repo#10"]);
   assert.equal(s.commands.length, 0);
@@ -261,11 +376,20 @@ test("a hold during creation keeps the navigation link but prevents automatic ba
 
 test("an additive watcher accepts a new verified creation alongside an older watch", async () => {
   const s = session();
-  s.history.push({ ...watch, id: "old", data: { version: 1, target: { ...target, number: 9, url: target.url.replace(/10$/, '9') } } });
+  s.history.push({
+    ...watch,
+    id: "old",
+    data: { version: 1, target: { ...target, number: 9, url: target.url.replace(/10$/, "9") } },
+  });
   await s.state("mergeable", false, true);
   await s.create();
   await s.settle();
-  assert.deepEqual(s.commands, [[`/pr watch --babysit ${target.url}/commits/${s.pull.headRefOid}`, { expandPromptTemplates: true }]]);
+  assert.deepEqual(s.commands, [
+    [
+      `/pr watch --babysit ${target.url}/commits/${s.pull.headRefOid}`,
+      { expandPromptTemplates: true },
+    ],
+  ]);
 });
 
 test("a newly published local PR starts native babysitting once at idle; unwatch stays stopped", async () => {
@@ -274,7 +398,10 @@ test("a newly published local PR starts native babysitting once at idle; unwatch
   assert.equal(s.commands.length, 0);
   await s.settle();
   assert.deepEqual(s.commands, [
-    [`/pr watch --babysit ${target.url}/commits/${s.pull.headRefOid}`, { expandPromptTemplates: true }],
+    [
+      `/pr watch --babysit ${target.url}/commits/${s.pull.headRefOid}`,
+      { expandPromptTemplates: true },
+    ],
   ]);
   assert.deepEqual(s.links, ["sample/repo#10"]);
   s.history.push(watch, babysit, { ...watch, data: { version: 1, target: null } });
@@ -360,10 +487,14 @@ test("a parked conflict wakes only the matching head and not an already delivere
   );
 });
 
-test("installed pi-prs can be loaded by the unattended runtime", {
-  skip: !process.env.PI_PR_WAKE_SMOKE,
-}, () => {
-  const p = loadPrs();
-  for (const k of ["fetchFeedback", "fetchCiSnapshot", "discoverPullRequest"])
-    assert.equal(typeof p[k], "function");
-});
+test(
+  "installed pi-prs can be loaded by the unattended runtime",
+  {
+    skip: !process.env.PI_PR_WAKE_SMOKE,
+  },
+  () => {
+    const p = loadPrs();
+    for (const k of ["fetchFeedback", "fetchCiSnapshot", "discoverPullRequest"])
+      assert.equal(typeof p[k], "function");
+  },
+);
