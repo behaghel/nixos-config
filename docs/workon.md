@@ -21,7 +21,7 @@ agent directory; it is not installed automatically by Home Manager.
 
 For a second session to investigate part of an assignment while the first
 keeps working, see [local collaboration with remote-pi](../modules/home/pi/peer/README.md#local-collaboration-with-remote-pi).
-With the personal integration installed, trusted interactive Pi sessions in managed worktrees of one clone join automatically. Use `pi --no-peers` to stay out, or start both sessions with `pi --peer-group NAME` to collaborate across clones. Herdr still presents the sessions.
+Run `pi-peers` in each trusted managed worktree to join remote-pi locally. Linked worktrees of one clone share discovery. For cross-project work, start both sessions with `pi-peers --peer-group NAME`. Plain `pi` stays disconnected. Herdr still presents the sessions.
 
 ### BÉPO navigation in Herdr
 

@@ -14,16 +14,14 @@ export async function sdkFixture(sdk, agentDir, extension, errors, notes) {
     apiKey: 'fixture', models: [{ id: 'fake', name: 'fake', reasoning: false, input: ['text'],
       cost, contextWindow: 128000, maxTokens: 1024 }] });
 
-  return async function start({ cwd, tools, extensions, next, flags = {}, trusted = true, active = tools, manager = sdk.SessionManager.inMemory(cwd) }) {
+  return async function start({ cwd, tools, extensions, next, manager = sdk.SessionManager.inMemory(cwd) }) {
     const settingsManager = sdk.SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
-    settingsManager.setProjectTrusted(trusted);
     const loader = new sdk.DefaultResourceLoader({ cwd, agentDir, settingsManager,
       noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
       systemPrompt: 'Use only the fictional compatibility fixture.', extensionFactories: extensions,
       additionalExtensionPaths: [extension] });
     await loader.reload();
     assert.deepEqual(loader.getExtensions().errors, []);
-    for (const [name, value] of Object.entries(flags)) loader.getExtensions().runtime.flagValues.set(name, value);
     const { session } = await sdk.createAgentSession({ cwd, agentDir, modelRuntime,
       model: modelRuntime.getModel('local-test', 'fake'), settingsManager, resourceLoader: loader,
       sessionManager: manager, tools });
@@ -37,7 +35,7 @@ export async function sdkFixture(sdk, agentDir, extension, errors, notes) {
     };
     await session.bindExtensions({ mode: 'tui', onError: err => errors.push(err),
       uiContext: { notify: note => notes.push(note), setStatus() {}, setWidget() {} } });
-    assert.deepEqual(session.getActiveToolNames().sort(), active.toSorted());
+    assert.deepEqual(session.getActiveToolNames().sort(), tools.toSorted());
     return session;
   };
 }
