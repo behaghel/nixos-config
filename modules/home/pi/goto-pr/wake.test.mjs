@@ -250,6 +250,15 @@ function session() {
     },
   };
 }
+test("a hold during creation keeps the navigation link but prevents automatic babysitting", async () => {
+  const s = session();
+  await s.create();
+  s.history.push({type: "custom", customType: "pi-availability-hold", data: true});
+  await s.settle();
+  assert.deepEqual(s.links, ["sample/repo#10"]);
+  assert.equal(s.commands.length, 0);
+});
+
 test("an additive watcher accepts a new verified creation alongside an older watch", async () => {
   const s = session();
   s.history.push({ ...watch, id: "old", data: { version: 1, target: { ...target, number: 9, url: target.url.replace(/10$/, '9') } } });

@@ -2,12 +2,12 @@
 
 `hub.pi.prWake.enable` installs this extension and a per-user macOS LaunchAgent. Use the managed Pi installer, enable `hub.herdr`, authenticate `gh` and install Herdr's Pi integration so its agent list reports session paths. Pi owns package selection; Home Manager does not edit Pi settings.
 
-For [multi-PR monitoring](https://github.com/behaghel/pi-prs/pull/1), use two personal package entries in `~/.pi/agent/settings.json`. The background helper reads internal modules from `npm:pi-prs@0.7.1` via the managed Pi release's Jiti loader. Keep that package installed but disable its interactive extension (`"extensions": []`). Only the pinned fork should register `/pr`:
+For [multi-PR monitoring](https://github.com/behaghel/pi-prs/pull/1) with [availability checks](https://github.com/behaghel/pi-prs/pull/2), use two personal package entries in `~/.pi/agent/settings.json`. The background helper reads internal modules from `npm:pi-prs@0.7.1` via the managed Pi release's Jiti loader. Keep that package installed but disable its interactive extension (`"extensions": []`). Only the pinned fork should register `/pr`:
 
 ```json
 [
   { "source": "npm:pi-prs@0.7.1", "extensions": [] },
-  "git:github.com/behaghel/pi-prs@c6f174bf19e7be0ccdbb9bd6b111c9e1447040f3"
+  "git:github.com/behaghel/pi-prs@4b83aee1128d24ca90e113838f3f3f969b2839a6"
 ]
 ```
 
@@ -24,6 +24,14 @@ Only a babysat PR with a confirmed conflict on the matching branch and HEAD trig
 Metadata stays in `~/.pi/agent/{goto-pr,pr-wake}`. Check `launchctl print gui/$(id -u)/local.pi.pr-wake`, `~/Library/Logs/pi-pr-wake.log` and `~/.pi/agent/pr-wake/wake.log`. A `.starting` record means launch was claimed but startup has not cleared it. Inspect Herdr before manually resuming; uncertain starts are not retried automatically.
 
 Run `PI_PR_WAKE_SMOKE=1 node --test navigation.test.ts wake.test.mjs deployment.test.ts smoke.test.mjs` here to include the installed-package check. To check a live wake, babysit a test PR, quit Pi normally, add an unresolved review from another account, and verify one background tab opens with the original session. Never test with an untrusted PR.
+
+## When automatic follow-ups can interrupt
+
+Use `/availability hold` to pause automatic follow-ups on the active session branch, `/availability` for status and `/availability resume` to reconsider pending work. A hold survives reload and prevents scheduling a new background wake on quit. It does not retract a delivered message, cancel a watch or wait, or stop explicit `/pr watch` commands. A creation during a hold needs a manual watch. Escape during a run defers new work until your next interactive prompt or resume.
+
+In trusted interactive sessions, deployment continuations, confirmed conflicts, scoped `/peer` exchanges and a compatible `pi-prs` fork (event `pi:availability:v1`) check availability before automatic delivery. The earlier fork at `c8b4670` does not consult the gate for reviews or CI. The external `remote-pi` package has its own delivery rules.
+
+After work, queued input and dialogs settle, the selected session model can make a separate **tool-free** decision. This incurs provider usage. It receives up to eight recent user/assistant text excerpts (1,200 characters each) and a bounded event summary, not tool results or CI logs. A human correction invalidates the decision. Unrelated or uncertain events stay with their source; an unavailable assessment can be retried with `/availability resume`. A peer offer still expires. Automatic review and CI delivery waits for another poll of the same findings and a matching origin, branch and HEAD. Other babysat checkouts only get relevance notices; the extension never switches branches. Relevance is not a grant to publish, own a review or override a hold.
 
 ## Continuing after production deployment
 

@@ -142,14 +142,21 @@ export function install(pi: ExtensionAPI, parameters: TSchema, requestParameters
   }
 
   function idle(l: Link) {
-    return !prompting && !run && l.ctx.isIdle() && !l.ctx.hasPendingMessages();
+    if (prompting || run || !l.ctx.isIdle() || l.ctx.hasPendingMessages()) return false;
+    const request = {
+      kind: 'peer', subject: l.worker ? 'Peer question' : 'Peer reply',
+      key: `${l.peer}:${l.deadline}`, summary: l.question,
+      allowed: true,
+    };
+    pi.events.emit('pi:availability:v1', request);
+    return request.allowed;
   }
 
   // Keep the content outside Pi until idle. Round-trip on the original socket
   // then check again: the other session may have quit while we were busy.
   function drain() {
     const l = link;
-    if (!l || l.phase !== 'held' || !idle(l) || !valid(l)) return;
+    if (!l || l.phase !== 'held' || !valid(l) || !idle(l)) return;
     l.phase = 'checking';
     send(l, { type: 'ready' });
   }
@@ -383,5 +390,6 @@ export function install(pi: ExtensionAPI, parameters: TSchema, requestParameters
   pi.on('ui_prompt_start', () => { prompting = true; });
   pi.on('ui_prompt_end', () => { prompting = false; drain(); });
   pi.on('session_tree', () => { revoke(); if (link) close(link, 'history changed'); });
-  pi.on('session_shutdown', () => { revoke(); if (link) close(link, 'session ended'); });
+  const off = pi.events.on('pi:availability:ready', drain);
+  pi.on('session_shutdown', () => { off(); revoke(); if (link) close(link, 'session ended'); });
 }

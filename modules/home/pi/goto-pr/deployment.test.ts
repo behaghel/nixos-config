@@ -23,7 +23,7 @@ function fixture(t) {
         ...fields,
       }),
     );
-  function session(entries = [], sessionId = "session") {
+  function session(entries = [], sessionId = "session", allow = () => true) {
     const handlers = {},
       turns = [],
       links = new Set(["org/repo#11", "org/repo#12", "org/other#13"]);
@@ -63,6 +63,7 @@ function fixture(t) {
         for (const id of ids) deployed.add(id);
       },
       (id) => links.add(id),
+      allow,
     );
     t.after(() => handlers.session_shutdown({}, ctx));
     return {
@@ -77,6 +78,22 @@ function fixture(t) {
   }
   return { session, publish };
 }
+
+test("a held deployment is rechecked, not consumed, and cancellation wins", async t => {
+  const {session, publish} = fixture(t);
+  let available = false;
+  const s = session([], "session", () => available);
+  await s.start();
+  await s.wait("org/repo#11");
+  await s.wait("org/repo#12");
+  publish();
+  await s.poll();
+  assert.equal(s.turns.length, 0);
+  await s.wait("org/repo#11", "cancel");
+  available = true;
+  await s.poll();
+  assert.deepEqual(s.turns[0].msg.details.ids, ["org/repo#12"]);
+});
 
 test("one deployment starts one continuation only for the session that owes work", async (t) => {
   const { session, publish } = fixture(t);

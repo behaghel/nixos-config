@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { createRequire } from "node:module";
+import { registerAvailability } from "./availability.ts";
 import { registerBabysitting } from "./babysit.ts";
 import { delegation } from "./park.ts";
 
@@ -14,6 +15,8 @@ test("real SDK routes a successful creation through the native watch command and
   options, (t) => exercise(t, "match"));
 test("real SDK adds automatic babysitting without replacing the previous watch",
   { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR }, (t) => exercise(t, "add"));
+test("real SDK triages another checkout without starting a tool-capable turn",
+  { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR }, (t) => exercise(t, "triage"));
 for (const scenario of ["replaced PR", "changed head", "unsupported watcher"]) {
   test(`no delegation or fallback after dispatch: ${scenario}`, options, (t) => exercise(t, scenario));
 }
@@ -99,6 +102,11 @@ async function exercise(t, scenario) {
             ? "origin/feature"
             : "remote.origin.url https://github.com/acme/repo.git",
       );
+    if (scenario === "triage" && args[0] === "pr" && args[2] === old.url) {
+      return result({ ...old, statusCheckRollup: [
+        { __typename: "CheckRun", name: "parser", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci.example/parser" },
+      ] });
+    }
     if (args[0] === "pr") return result({ ...meta, statusCheckRollup: [] });
     const nodes = previous ? [old] : created ? [meta] : [];
     return result({
@@ -117,6 +125,13 @@ async function exercise(t, scenario) {
   const errors = [], notices = [],
     links = [];
   const delivered = Promise.withResolvers();
+  const assessments = [];
+  if (scenario === "triage") {
+    modelRuntime.streamSimple = (_model, context) => {
+      assessments.push(context);
+      return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "RELEVANT" }] }) };
+    };
+  }
   const loader = new sdk.DefaultResourceLoader({
     cwd,
     agentDir,
@@ -143,6 +158,7 @@ async function exercise(t, scenario) {
             pi.sendUserMessage(...args);
           },
         };
+        if (scenario === "triage") registerAvailability(wrapped);
         await prs(wrapped);
         registerBabysitting(
           wrapped,
@@ -223,6 +239,22 @@ async function exercise(t, scenario) {
     },
   });
   assert.equal(session.getAllTools().find((tool) => tool.name === "bash")?.description, "test");
+  if (scenario === "triage") {
+    await session.prompt("/availability hold");
+    await session.prompt("/pr watch --babysit 41");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(assessments.length, 0);
+    await session.prompt("/availability resume");
+    await session.prompt("/pr watch --babysit 41");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors, []);
+    assert.equal(assessments.length, 1, JSON.stringify(notices));
+    assert.deepEqual(assessments[0].tools, []);
+    assert.match(JSON.stringify(assessments[0].messages), /parser/);
+    assert.match(notices.join("\n"), /repo#41.*relevant/);
+    assert.equal(turns, 0);
+    return;
+  }
   if (previous) {
     await session.prompt("/pr watch");
     assert.match(notices.at(-1), /repo#41/);

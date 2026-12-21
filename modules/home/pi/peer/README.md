@@ -31,6 +31,8 @@ Run `/remote-pi` in each terminal. Give A one task, e.g. “Use list_peers to fi
 
 ## Existing scoped `/peer` comparison
 
+When loaded with the `goto-pr` availability extension, `/peer` also checks local relevance before its socket handshake and again before delivery. A deferred question or reply stays on its original live connection, not in an offline mailbox. `/availability resume` requests reassessment; `/peer cancel` still drops it. The standalone comparison and upstream `remote-pi` do not require this integration.
+
 Keep this path for the explicit UUID pairing, local file allowlist and cancellation comparison. A can ask B for one independent investigation and keep working. B can inspect files its own operator selected and report a result or blocker. A receives the report when idle and reconsiders its recommendation.
 
 Use two fresh, trusted, separate `agent-session` worktrees of the same clone, on branches. In each Herdr shell, at its worktree root, start Pi 1.10.0 with the **same reviewed extension**. For a minimal rehearsal with no other extension, project context or MCP tools, substitute the absolute path:

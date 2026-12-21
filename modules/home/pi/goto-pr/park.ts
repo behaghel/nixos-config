@@ -100,7 +100,7 @@ export function checkout(cwd: string, deployments = false) {
     head: git("rev-parse", "HEAD"),
   };
 }
-export function registerWake(pi: ExtensionAPI) {
+export function registerWake(pi: ExtensionAPI, held: (entries: readonly SessionEntry[]) => boolean) {
   let ticket: string | undefined;
   let binding: { url: string; branch: string } | undefined;
   pi.on("session_start", (_, ctx) => {
@@ -140,6 +140,7 @@ export function registerWake(pi: ExtensionAPI) {
     if (!file) return;
     const entries = ctx.sessionManager.getBranch(),
       session = ctx.sessionManager.getSessionId();
+    if (held(entries)) return;
     const watch = binding && delegation(entries);
     const pending = ctx.isProjectTrusted() && outstanding(entries, session, true).size > 0;
     if ((!watch && !pending) || realpathSync(file) !== file) return;

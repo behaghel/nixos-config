@@ -21,7 +21,7 @@ function fixture(t: TestContext) {
   git('init', '-b', 'other', 'other');
   function session(cwd: string) {
     const handlers = {}, notes: string[] = [], messages = [];
-    const s = { id: randomUUID(), busy: false, pending: false, notes, messages, aborts: 0,
+    const s = { id: randomUUID(), busy: false, pending: false, available: true, notes, messages, aborts: 0,
       active: ['read', 'peer_reply', 'peer_investigate'] };
     const ctx = { cwd, mode: 'tui', isIdle: () => !s.busy, hasPendingMessages: () => s.pending,
       sessionManager: { getSessionId: () => s.id, getCwd: () => cwd },
@@ -35,6 +35,15 @@ function fixture(t: TestContext) {
       registerTool: def => tools[def.name] = def.execute,
       getActiveTools: () => s.active,
       getAllTools: () => [reader, action],
+      events: {
+        on: (name, fn) => { handlers[name] = fn; return () => delete handlers[name]; },
+        emit: (name, request) => {
+          assert.equal(name, 'pi:availability:v1');
+          assert.equal(request.kind, 'peer');
+          notes.push('availability requested');
+          request.allowed = s.available;
+        },
+      },
       on: (name, fn) => handlers[name] = fn,
       sendMessage(message, options) {
         assert.equal(s.busy || s.pending, false);
@@ -73,6 +82,18 @@ function fixture(t: TestContext) {
   }
   return { a, b, pair, ask, git, other: session(join(root, 'other')) };
 }
+
+test('an idle but unavailable peer holds the question until the shared check permits it', async t => {
+  const { b, ask } = fixture(t);
+  b.available = false;
+  await ask();
+  assert.ok(b.notes.includes('availability requested'));
+  assert.equal(b.messages.length, 0);
+  b.available = true;
+  b.event('pi:availability:ready');
+  await until(() => b.messages.length === 1);
+  assert.equal(b.event('tool_call', { toolName: 'bash' }).block, true);
+});
 
 test('pairing is not an assignment; the requester can continue while its peer reads only local evidence', async t => {
   const { a, b, pair } = fixture(t);
