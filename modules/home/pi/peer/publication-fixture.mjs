@@ -10,8 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual as same } from 'node:util';
 
-async function installedWatcher() {
-  const base = join(homedir(), '.pi/agent');
+async function installedWatcher(base = join(homedir(), '.pi/agent')) {
   const version = readFileSync(join(base, 'install/current-version'), 'utf8').trim();
   const modules = join(base, 'install/releases', version, 'node_modules');
   const jiti = createRequire(import.meta.url)(join(modules, 'jiti')).createJiti(import.meta.url, {
@@ -23,9 +22,9 @@ async function installedWatcher() {
   return (await jiti.import(join(base, 'git/github.com/behaghel/pi-prs/src/index.ts'))).default;
 }
 
-export async function publicationTrial(t, cwd, scenario) {
-  const prs = await installedWatcher();
-  const host = realpathSync(mkdtempSync(join(tmpdir(), 'peer-provider-')));
+export async function publicationTrial(t, cwd, scenario, agentDir) {
+  const prs = await installedWatcher(agentDir);
+  const host = realpathSync(mkdtempSync(join(scenario === 'mesh' ? homedir() : tmpdir(), 'peer-provider-')));
   t.after(() => rmSync(host, { recursive: true, force: true }));
   const child = readFileSync(process.env.PI_PEER_PUBLISHER);
   assert.equal(createHash('sha256').update(child).digest('hex'),
@@ -86,7 +85,7 @@ export async function publicationTrial(t, cwd, scenario) {
     if (!owns(session) || !same(invoke('recover'), receipt) || local('write-tree') !== tree ||
         local('show', '-s', '--format=%T %P', receipt.head) !== `${tree} ${base}`) return;
     local('update-ref', 'refs/heads/producer', receipt.head, base);
-    peerRefused = !requestWatch(peer, receipt, () => assert.fail('B received a watch command'));
+    if (peer) peerRefused = !requestWatch(peer, receipt, () => assert.fail('B received a watch command'));
     if (scenario === 'review revoked') save('review-owner', null);
     return requestWatch(session, receipt, send);
   }

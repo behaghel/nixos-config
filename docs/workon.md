@@ -20,8 +20,8 @@ For Pi status reporting and conversation restore, optionally run
 agent directory; it is not installed automatically by Home Manager.
 
 For a second session to investigate part of an assignment while the first
-keeps working, see [independent peer investigation](../modules/home/pi/peer/README.md).
-Both operators opt in. Herdr presents the sessions; it doesn't relay messages.
+keeps working, see [local collaboration with remote-pi](../modules/home/pi/peer/README.md#local-collaboration-with-remote-pi).
+Both operators opt in. Herdr presents the sessions; remote-pi routes messages locally.
 
 ### BÉPO navigation in Herdr
 

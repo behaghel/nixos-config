@@ -1,10 +1,31 @@
 # Independent investigation between live Pi sessions
 
-Give **A** an assignment. A can ask **B** for one independent investigation and keep working. B can inspect files its own operator selected and report a result or blocker. A receives the report when idle and reconsiders its recommendation. Pairing alone wakes neither model. The sessions remain independently interactive.
+## Local collaboration with remote-pi
 
-This replaces `/peer ask`. Both endpoints need the new extension. There is no separate broker, session launcher, PR watcher or persistent mailbox.
+Use [remote-pi](https://pi.dev/packages/remote-pi) for discovery and asynchronous messaging between trusted participants. Keep `agent-session` for worktrees and `pi-prs` for review. Do not start a relay, supervisor or daemon for this workflow. The separate install below keeps the extension out of unrelated Pi sessions.
 
-## Try it
+```sh
+pi --agent-dir "$HOME/.pi/remote-pi-local/agent" install npm:remote-pi@0.7.0
+```
+
+**Controlled check, no provider:** `devenv -q shell -- env PI_REMOTE_PI=1 node --test modules/home/pi/peer/remote-pi.test.mjs`. It starts two Pi SDK processes in disposable worktrees with scripted models, a private mesh and no relay. Only the worker gets the fixed importer inspection tool. Only the owner gets the local compatibility check. Set `PI_PEER_PUBLISHER` as described below to carry the matching correction to the simulated publisher and installed watcher. The other cases check an unrelated field and a report containing an extra instruction. The fixture checks the rendered message format; this is not a production authority check.
+
+**Optional interactive messaging only:** use fresh sessions with fictional context that every participant may see. Create one private directory with `mktemp -d /tmp/pi-rp-XXXXXXXX`. In both worktrees substitute the same directory below, changing `owner` to `worker` in the second terminal:
+
+```sh
+REMOTE_PI_HOME=/tmp/pi-rp-XXXXXXXX \
+REMOTE_PI_DIRECT_CONFIG='{"agent_name":"owner","auto_start_relay":false}' \
+pi -ne -ns -np -nc -na --no-mcp --tools list_peers,agent_send \
+  -e "$HOME/.pi/remote-pi-local/agent/npm/node_modules/remote-pi/dist/index.js"
+```
+
+Run `/remote-pi` in each terminal. Give A one task, e.g. “Use list_peers to find the one other participant. Ask it to independently check 17 + 25 and reply using agent_send with re set to the request ID. Compare with your own answer.” Use the discovered address verbatim, not broadcast. `received` is a delivery acknowledgment, not a result. Stop by quitting both sessions. The mesh can retain an audit log; the directory is not an OS sandbox. The interactive example uses your normal model and deliberately has no file or publication tools.
+
+**Limit:** 0.7.0 presents incoming messages as text and does not expose the original request ID in the sender’s tool result. Neither an address nor `re` proves a particular Pi session or grant. Do not connect general-purpose sessions with different data or action permissions. Do not load both transports together.
+
+## Existing scoped `/peer` comparison
+
+Keep this path for the explicit UUID pairing, local file allowlist and cancellation comparison. A can ask B for one independent investigation and keep working. B can inspect files its own operator selected and report a result or blocker. A receives the report when idle and reconsiders its recommendation.
 
 Use two fresh, trusted, separate `agent-session` worktrees of the same clone, on branches. In each Herdr shell, at its worktree root, start Pi 1.10.0 with the **same reviewed extension**. For a minimal rehearsal with no other extension, project context or MCP tools, substitute the absolute path:
 

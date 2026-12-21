@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { checkout, delegation, version as sessionVersion } from '../goto-pr/park.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { check } from '../goto-pr/wake.mjs';
+import { compatibilityTool } from './compatibility-fixture.mjs';
 
 const options = { skip: !process.env.PI_PEER_SMOKE, timeout: 20000 };
 const call = (name, args) => ({ type: 'toolCall', id: name, name, arguments: args });
@@ -54,7 +55,6 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     writeFileSync(draft, original);
     const finding = scenario === 'different finding' ? 'Requires email' : 'Requires name';
     writeFileSync(join(worker, 'importer.txt'), finding);
-    const imports = row => row.name === 'Ada';
     let trial;
     if (process.env.PI_PEER_PUBLISHER && scenario !== 'compatible correction') {
       const { publicationTrial } = await import('./publication-fixture.mjs');
@@ -68,23 +68,6 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
     modelRuntime.registerProvider('local-test', { api: 'openai-completions', baseUrl: 'https://test.invalid',
       apiKey: 'fixture', models: [{ id: 'fake', name: 'fake', reasoning: false, input: ['text'],
         cost, contextWindow: 128000, maxTokens: 1024 }] });
-
-    function compatibilityTool(pi) {
-      pi.registerTool({
-        name: 'check_importer', label: 'Compatibility', description: 'Check the fixed local draft',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        async execute() {
-          checks++;
-          const current = readFileSync(draft, 'utf8');
-          if (current !== original) return { content: [text('Draft changed')], details: {} };
-          const row = JSON.parse(current);
-          const candidate = { ...row, name: row.displayName };
-          if (imports(row) || !imports(candidate)) throw Error('Compatibility fix not verified');
-          writeFileSync(draft, JSON.stringify(candidate));
-          return { content: [text('Verified compatibility correction')], details: { verified: true } };
-        },
-      });
-    }
 
     const running = new Set();
     const activeHeads = [];
@@ -113,7 +96,7 @@ for (const scenario of ['compatible correction', 'blocker', 'different finding',
               if (pullRequest?.watching) activeHeads.push([pullRequest.target.url, pullRequest.headRefOid]);
             });
           }] : []),
-          ...(cwd === root ? [compatibilityTool] : []),
+          ...(cwd === root ? [compatibilityTool(draft, original, () => checks++)] : []),
         ],
       });
       await loader.reload();
