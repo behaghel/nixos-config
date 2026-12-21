@@ -13,7 +13,7 @@ const review = {
   head: "a".repeat(40),
 };
 const deploy = { kind: "deployment", subject: "org/repo#43", key: "receipt" };
-function fixture() {
+function fixture(confirm = true) {
   const events = new EventEmitter(),
     hooks = new EventEmitter(),
     notes = [],
@@ -32,7 +32,7 @@ function fixture() {
     isIdle: () => !busy,
     hasPendingMessages: () => pending,
     isProjectTrusted: () => true,
-    ui: { notify: (text) => notes.push(text) },
+    ui: { notify: (text) => notes.push(text), confirm: async () => confirm },
     sessionManager: { getBranch: () => entries, getLeafId: () => String(entries.length) },
     model: { id: "local" },
     modelRegistry: {
@@ -82,8 +82,63 @@ function fixture() {
   };
 }
 
-test("no assessment during work, queued input or dialogs; one tool-free decision, no stale checkout", async () => {
+test("hold names its limits without a participating watcher; resume does not opt into a model", async () => {
   const h = fixture();
+  await h.run("hold");
+  assert.match(h.notes.at(-1), /deployment.*conflict.*held/i);
+  assert.match(h.notes.at(-1), /older pi-prs.*review.*CI/i);
+  assert.match(h.notes.at(-1), /\/remote-pi stop/);
+  assert.equal(h.allow(deploy), false);
+  await h.run("resume");
+  assert.match(h.notes.at(-1), /triage off/i);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(h.allow(deploy), true);
+    assert.equal(h.offer(review), true);
+    assert.equal(h.offer({...review, observeOnly: true}), false);
+  }
+  h.busy(true);
+  assert.equal(h.offer(review), false);
+  h.busy(false);
+  h.local.branch = "other";
+  assert.equal(h.offer(review), false);
+  assert.equal(h.requests.length, 0);
+});
+
+async function optedIn() {
+  const h = fixture();
+  await h.run("triage on");
+  h.notes.length = 0;
+  return h;
+}
+
+test("declining triage or changing models leaves no permission for assessment calls", async () => {
+  const declined = fixture(false);
+  await declined.run("triage on");
+  const changed = await optedIn();
+  changed.fire("model_select");
+  for (const h of [declined, changed]) {
+    assert.equal(h.allow(deploy), true);
+    assert.equal(h.requests.length, 0);
+  }
+});
+
+test("triage is independent of hold and opt-out aborts an in-flight call", async () => {
+  const h = await optedIn();
+  assert.equal(h.allow(deploy), false);
+  await h.run("triage off");
+  assert.ok(h.requests[0].options.signal.aborted);
+  await h.run("hold");
+  await h.run("triage on");
+  assert.equal(h.allow(deploy), false);
+  await h.run("triage off");
+  assert.equal(h.allow(deploy), false);
+  await h.run("resume");
+  assert.equal(h.allow(deploy), true);
+  assert.equal(h.requests.length, 1);
+});
+
+test("no assessment during work, queued input or dialogs; one tool-free decision, no stale checkout", async () => {
+  const h = await optedIn();
   h.busy(true);
   assert.equal(h.offer(review), false);
   h.busy(false);
@@ -113,7 +168,7 @@ test("no assessment during work, queued input or dialogs; one tool-free decision
 });
 
 test("unrelated work notifies once and is reconsidered after human input; errors fail closed", async () => {
-  const h = fixture();
+  const h = await optedIn();
   assert.equal(h.allow(deploy), false);
   h.requests[0].reply("DEFER");
   await tick();
@@ -134,7 +189,7 @@ test("unrelated work notifies once and is reconsidered after human input; errors
 });
 
 test("hold survives restart, cancels in-flight assessment and is not cleared by a human correction", async () => {
-  const h = fixture();
+  const h = await optedIn();
   h.offer(review);
   await h.run("hold");
   assert.equal(held(h.entries), true);
@@ -157,7 +212,7 @@ test("hold survives restart, cancels in-flight assessment and is not cleared by 
 });
 
 test("a human steer invalidates approval; Escape stops retries until interactive input", async () => {
-  const h = fixture();
+  const h = await optedIn();
   h.offer(review);
   h.fire("input", { source: "interactive", streamingBehavior: "steer" });
   assert.ok(h.requests[0].options.signal.aborted);
@@ -176,7 +231,7 @@ test("a human steer invalidates approval; Escape stops retries until interactive
 });
 
 test("even a relevant observation does not authorize an off-checkout agent turn", async () => {
-  const h = fixture(),
+  const h = await optedIn(),
     other = { ...review, observeOnly: true };
   assert.equal(h.offer(other), false);
   h.requests[0].reply("RELEVANT");

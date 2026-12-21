@@ -232,6 +232,7 @@ async function exercise(t, scenario) {
     mode: "tui",
     onError: (error) => errors.push(error),
     uiContext: {
+      confirm: async () => true,
       notify(text, type) {
         notices.push(text);
         if (type === "warning" || type === "error") setImmediate(() => delivered.resolve(text));
@@ -245,6 +246,10 @@ async function exercise(t, scenario) {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(assessments.length, 0);
     await session.prompt("/availability resume");
+    await session.prompt("/pr watch --babysit 41");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(assessments.length, 0, "resume alone never enables provider calls");
+    await session.prompt("/availability triage on");
     await session.prompt("/pr watch --babysit 41");
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(errors, []);
