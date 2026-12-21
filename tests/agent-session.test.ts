@@ -128,7 +128,7 @@ function runCli(cwd: string, args: string[], env: Record<string, string> = {}) {
 		env: {
 			...process.env,
 			// Fixtures opt into Pi provenance explicitly, never the test runner's chat.
-			PI_SESSION_ID: "", PI_SESSION_FILE: "",
+			PI_SESSION_ID: "", PI_SESSION_FILE: "", AGENT_SESSION_PI_PEERS: "",
 			...(configPath && existsSync(configPath) ? { AGENT_SESSION_CONFIG: configPath } : {}),
 			...env,
 		},
@@ -9064,6 +9064,33 @@ _agent_session
 });
 
 describe("agent-session status, launch, and resume", () => {
+	it("applies the personal Pi peer preference only to plain Pi start", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			const bin = installFixtureCLI(fixture);
+			for (const name of ["pi", "pi-peers"]) {
+				writeFileSync(join(bin, name), `#!/usr/bin/env bash\necho "${name}:$*"\n`, { mode: 0o755 });
+			}
+			writeConfig(fixture.checkout, "pi");
+			const invoke = (slug: string, args: string[], preference = "1") => {
+				const result = runCli(fixture.checkout, [slug, ...args], {
+					PATH: `${bin}:${process.env.PATH}`, AGENT_SESSION_PI_PEERS: preference,
+				});
+				if (result.status !== 0) throw new Error(result.stderr);
+				return result.stdout.trim();
+			};
+			expect(invoke("collaboration", ["start"])).toBe("pi-peers:");
+			expect(invoke("isolated", ["start"], "0")).toBe("pi:");
+			expect(invoke("default", ["start"], "")).toBe("pi:");
+			expect(invoke("collaboration", ["launch"])).toBe("pi:");
+			expect(invoke("prepare", ["start", "--no-agent"])).not.toContain("pi-peers:");
+			const path = runtimeConfigPath(fixture.checkout);
+			const config = JSON.parse(readFileSync(path, "utf8"));
+			writeFileSync(path, JSON.stringify({ ...config, agent_command: ["pi", "--offline"] }));
+			expect(invoke("custom", ["start"])).toBe("pi:--offline");
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 30000);
+
 	it("reports managed state as human text and stable JSON without fetching by default", () => {
 		const fixture = createRepositoryFixture();
 		try {

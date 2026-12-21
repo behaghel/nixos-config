@@ -1455,6 +1455,8 @@ There are no `--fix`, `--repair`, or `--refresh` options.
 
 ## Human creation and preparation
 
+For trusted local collaboration, set `AGENT_SESSION_PI_PEERS=1` in your personal environment after [installing pi-peers](../../home/pi/peer/README.md#local-collaboration-with-remote-pi). Only `start` with exactly `agentCommand = [ "pi" ];` launches `pi-peers` instead. It does not change `launch`, `resume`, `run`, `--no-agent` or commands with arguments. If the launcher is unavailable, the launch fails; use `as <slug> launch` to open the prepared worktree with the configured agent. To opt out before creation, run `AGENT_SESSION_PI_PEERS=0 as <slug> start`.
+
 `create` and `start` show one updating preparation line on capable terminals.
 Redirected output has one plain preparation notice. Successful Git/worktree and
 configured preparation output stays hidden by default; `create` and
