@@ -1,13 +1,13 @@
 // Resume the owner that actually commissioned the mesh worker. Use the existing
 // Pi watch and wake decision with simulated Herdr, model and provider I/O.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { checkout, delegation, version as sessionVersion } from '../goto-pr/park.ts';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { check } from '../goto-pr/wake.mjs';
 
 import { call, quit as shutdown, text } from './sdk-fixture.mjs';
@@ -15,7 +15,8 @@ import { call, quit as shutdown, text } from './sdk-fixture.mjs';
 const automatic = ['publisher interrupted', 'quit before readback'];
 const recipients = ['competing session', 'independent watch', 'changed checkout', 'revoked after quit'];
 export const forced = ['killed before verification', 'killed then revoked'];
-const guarded = [...forced, 'exclusive review', 'review withdrawal', 'withdraw during delivery', 'publication withdrawal', 'review transfer'];
+export const reporting = ['offline coordinator', 'offline coordinator stale head'];
+const guarded = [...reporting, ...forced, 'exclusive review', 'review withdrawal', 'withdraw during delivery', 'publication withdrawal', 'review transfer'];
 export const reviews = [...guarded, ...recipients, ...automatic, 'unwatch before quit', 'unconfirmed write', 'authorized', 'lost review grant', 'changed index'];
 
 export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes }) {
@@ -42,9 +43,9 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
   }
   async function start(cwd, next, file, execution) {
     const manager = file ? sdk.SessionManager.open(file) : sdk.SessionManager.create(cwd, join(homedir(), 'history'));
-    // Review does not need discovery, sending or another peer investigation.
+    const tools = reporting.includes(scenario) ? ['check_review', 'agent_send'] : ['check_review'];
     const extension = protectedReview ? trial.forExecution(manager, execution) : trial.extension;
-    const session = await open({ cwd, next, manager, tools: ['check_review'], extensions: [extension, pi => capture(pi, execution ?? null)] });
+    const session = await open({ cwd, next, manager, tools, extensions: [extension, pi => capture(pi, execution ?? null)] });
     running.add(session);
     return session;
   }
@@ -113,11 +114,34 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
     }
     const first = trial.receipt.head;
     await quit(a);
+    async function coordinator(saved) {
+      const args = [join(import.meta.dirname, 'coordinator-fixture.mjs')];
+      if (saved) args.push(saved.file);
+      const { stdout } = await promisify(execFile)(process.execPath, args, {
+        cwd: join(homedir(), 'coordinator'), timeout: 10000,
+        env: { PATH: process.env.PATH, HOME: homedir(), TMPDIR: homedir(), REMOTE_PI_HOME: homedir(),
+          REMOTE_PI_DIRECT_CONFIG: JSON.stringify({ agent_name: 'coordinator', auto_start_relay: false }),
+          FIXTURE_PROVIDER: trial.host, FIXTURE_EXTENSION: process.env.FIXTURE_EXTENSION, FIXTURE_SDK: process.env.FIXTURE_SDK },
+      });
+      return JSON.parse(stdout);
+    }
+    const offline = reporting.includes(scenario) && await coordinator();
     let feedback = trial.review();
-    let resumed;
-    const reviewResponse = message => message.role !== 'toolResult' &&
-      JSON.stringify(message.content).includes('schemaVersion')
-      ? call('check_review', {}) : text('No further action');
+    let resumed, requestId;
+    const reviewResponse = message => {
+      const data = message.content[0]?.text;
+      if (offline && data?.split('\n')[1] === `Report verified revision of ${trial.url}`) {
+        const [, from, incoming] = data.match(/message from "([^"]+)" \(id=([^)]+)\)/);
+        assert.equal(requestId, undefined);
+        requestId = incoming;
+        const verified = resumed.messages.find(m => m.toolName === 'check_review')?.details;
+        assert.equal(verified.status, 'confirmed');
+        assert.equal(verified.pr, trial.receipt.pr);
+        return call('agent_send', { to: from, re: incoming, body: `${trial.url} ${verified.head}` });
+      }
+      return message.role !== 'toolResult' && JSON.stringify(message.content).includes('schemaVersion')
+        ? call('check_review', {}) : text('No further action');
+    };
     const wake = () => {
       let execution;
       const { saved, tree, ticket, execution: previous } = parked.get(file);
@@ -256,6 +280,35 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       await resumed.prompt('/pr unwatch');
       await quit(resumed);
       assert.equal(parked.get(file).ticket, undefined);
+      return;
+    }
+    if (reporting.includes(scenario)) {
+      assert.deepEqual(delivered(resumed), ['r1']);
+      assert.deepEqual(trial.effects(), ['branch', 'pr', 'revision']);
+      assert.equal(trial.revisionSubmissions, 1);
+      assert.equal(checkout(root).head, trial.head);
+      const head = trial.head;
+      if (scenario === 'offline coordinator stale head') {
+        execFileSync('git', ['--git-dir', join(trial.host, 'provider.git'), 'update-ref', 'refs/heads/producer', first, head]);
+      }
+      // The scripted reporting turn can send evidence but cannot revise again.
+      resumed.setActiveToolsByName(['agent_send']);
+      await resumed.prompt('/remote-pi');
+      assert.deepEqual(resumed.getActiveToolNames(), ['agent_send']);
+      const report = await coordinator(offline);
+      await resumed.waitForIdle();
+      assert.equal(report.id, offline.id);
+      assert.equal(report.file, offline.file);
+      assert.notEqual(report.id, id);
+      assert.ok(requestId && report.inbox.includes(`re=${requestId}`));
+      assert.equal(report.inbox.split('\n')[1], `${trial.url} ${head}`);
+      assert.equal(report.result, scenario === 'offline coordinator' ? 'verified' : 'blocked');
+      assert.equal(trial.revisionSubmissions, 1);
+      const sends = resumed.messages.filter(m => m.toolName === 'agent_send');
+      assert.equal(sends.length, 2, 'one original investigation and one reply to the coordinator');
+      assert.equal(sends.at(-1).details.status, 'received');
+      assert.equal(resumed.messages.filter(m => m.toolName === 'check_review').length, 1);
+      assert.equal(checkout(root).head, head, 'the report must not change the checkout');
       return;
     }
     if (scenario === 'exclusive review') assert.deepEqual(delivered(resumed), ['r1']);

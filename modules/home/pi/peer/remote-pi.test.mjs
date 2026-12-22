@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { delegation } from '../goto-pr/park.ts';
 import { compatibilityTool } from './compatibility-fixture.mjs';
-import { forced, reviewFixture, reviews } from './review-fixture.mjs';
+import { forced, reporting, reviewFixture, reviews } from './review-fixture.mjs';
 import { call, quit, sdkFixture, text } from './sdk-fixture.mjs';
 
 const question = 'Which response field does the importer require?';
@@ -127,6 +127,10 @@ async function runPi(role) {
         if (forced.includes(scenario)) process.send({ checkpoint: {
           report, file: session.sessionFile, id: session.sessionManager.getSessionId(), host: trial.host,
         } });
+        if (reporting.includes(scenario)) {
+          process.send('investigation complete');
+          await release.promise;
+        }
         await recovery.run(session);
         assert.ok(!forced.includes(scenario), 'owner survived the interruption point');
         process.send({ ...report, review: scenario });
@@ -175,6 +179,7 @@ if (process.send && process.env.FIXTURE_ROLE) {
   const owner = join(home, 'owner'), worker = join(home, 'worker');
   execFileSync('git', ['init', '-q', '-b', 'producer', owner]);
   execFileSync('git', ['-C', owner, 'worktree', 'add', '-q', '--orphan', '-b', 'consumer', worker]);
+  if (reporting.includes(scenario)) execFileSync('git', ['-C', owner, 'worktree', 'add', '-q', '--orphan', '-b', 'coordination', join(home, 'coordinator')]);
   writeFileSync(join(worker, 'importer.txt'), evidence);
   writeFileSync(join(owner, 'response.json'), '{"displayName":"Ada"}');
   const busy = Promise.withResolvers(), ack = Promise.withResolvers(), done = Promise.withResolvers();
@@ -195,6 +200,10 @@ if (process.send && process.env.FIXTURE_ROLE) {
     child.on('message', m => {
       if (m === 'busy') busy.resolve();
       else if (m.ack) ack.resolve(m.ack);
+      else if (child === original && reporting.includes(scenario) && m === 'investigation complete') {
+        b.once('exit', code => { if (code === 0) original.send('release'); });
+        b.send('quit');
+      }
       else if (child === original && m.checkpoint && forced.includes(scenario)) checkpoint = m.checkpoint;
       else if (child === original && checkpoint && m === 'before verification') {
         interrupted = child.kill('SIGKILL');
@@ -267,6 +276,7 @@ if (process.send && process.env.FIXTURE_ROLE) {
   assert.ok(reports.worker.replyTo);
   assert.ok(reports.owner.inbox[0].includes(`re=${reports.worker.replyTo}`));
   const exits = await Promise.all(children.filter(child => !child.signalCode).map(child => new Promise(resolve => {
+    if (child.exitCode !== null) return resolve(child.exitCode);
     child.once('exit', code => resolve(code));
     child.send('quit');
   })));
