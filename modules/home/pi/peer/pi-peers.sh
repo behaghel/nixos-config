@@ -39,4 +39,10 @@ fi
 (umask 077; mkdir -p "$REMOTE_PI_HOME")
 REMOTE_PI_DIRECT_CONFIG=$(jq -cn --arg name "$slug" '{agent_name:$name, auto_start_relay:false}')
 export REMOTE_PI_DIRECT_CONFIG
-exec pi -e "$pkg/dist/index.js" "$@" /remote-pi
+unset PI_CONTRIBUTION_FD
+profile="$HOME/.pi/contribution"
+set -- -e "$pkg/dist/index.js" "$@" /remote-pi
+if [[ ${PI_CONTRIBUTION:-1} == 1 && -x $profile/connect && -f $profile/extension.ts ]]; then
+  exec "${contribution_launcher[@]}" "$@"
+fi
+exec pi "$@"
