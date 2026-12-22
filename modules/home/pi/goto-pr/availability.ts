@@ -10,7 +10,7 @@ export function held(entries: readonly SessionEntry[]) {
 // The source retains its event, rechecks it, and asks again. No message bodies
 // or grants are queued here. A decision only applies to this session context.
 export type Candidate = {
-  kind: "review" | "ci" | "conflict" | "deployment";
+  kind: "review" | "ci" | "conflict" | "deployment" | "creation";
   key: string;
   subject: string;
   summary?: string;
@@ -179,6 +179,9 @@ export function registerAvailability(pi: ExtensionAPI, local = (cwd: string) => 
     const ctx = owner;
     if (!ctx) return true; // Noninteractive sessions retain their existing contract.
     if (!available(ctx) || running) return false;
+    // Enrollment records the user's preference. Triage applies to subsequent
+    // findings, not the one-time registration event.
+    if (event.kind === "creation") return true;
     const leaf = ctx.sessionManager.getLeafId();
     const key = JSON.stringify([
       leaf,
