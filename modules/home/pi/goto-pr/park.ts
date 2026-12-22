@@ -1,14 +1,34 @@
 import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { statSync, realpathSync, mkdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, statSync, realpathSync, mkdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 import { outstanding, repository } from "./deployment.ts";
 
 export const root = join(homedir(), ".pi", "agent", "pr-wake");
 type Target = { url: string; host: string; owner: string; name: string; number: number };
+
+type AttentionProvider = {
+  attentionProtocol: 1;
+  captureAttention(entries: readonly SessionEntry[], checkout: {
+    repository?: string; branch: string; head: string; url?: string;
+  }): unknown;
+  checkAttention(ticket: unknown, cwd: string): Promise<"ready" | "waiting" | "closed" | "retry">;
+};
+
+// Only the personal package is executable. Never load code from a ticket or worktree.
+export function loadAttention(pkg = join(dirname(root), "git/github.com/behaghel/pi-prs")): AttentionProvider | undefined {
+  const path = join(pkg, "src/attention.ts");
+  if (!existsSync(path)) return;
+  const provider = createRequire(path)(path);
+  if (provider.attentionProtocol !== 1 || typeof provider.captureAttention !== "function" ||
+      typeof provider.checkAttention !== "function") throw Error("Unsupported pi-prs attention provider");
+  return provider;
+}
+
 // pi-prs 0.7.1 writes a watch entry before delivering the babysit prompt.
 // A stop, a different watch or a subsequent plain restart breaks that delegation.
 export function delegation(entries: readonly SessionEntry[]) {
@@ -115,10 +135,14 @@ export function checkout(cwd: string, deployments = false) {
       timeout: 3000,
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
+  // Independent PRs do not require an origin. Still detect an origin added
+  // after quit, and fail closed on Git errors rather than guessing identity.
+  const origin = deployments && git("remote").split("\n").includes("origin")
+    ? repository(git("remote", "get-url", "origin")) : undefined;
   return {
     ...(deployments
       ? {
-          repository: repository(git("remote", "get-url", "origin")),
+          repository: origin,
           common: git("rev-parse", "--path-format=absolute", "--git-common-dir"),
         }
       : {}),
@@ -135,6 +159,8 @@ export function registerWake(
   let ticket: string | undefined;
   let binding: { url: string; branch: string } | undefined;
   pi.on("session_start", (_, ctx) => {
+    ticket = undefined;
+    binding = undefined;
     const file = ctx.sessionManager.getSessionFile();
     if (!file?.startsWith(join(homedir(), ".pi", "agent", "sessions") + sep)) return;
     ticket = join(root, createHash("sha256").update(file).digest("hex") + ".json");
@@ -171,14 +197,25 @@ export function registerWake(
     if (!file) return;
     const entries = ctx.sessionManager.getBranch(),
       session = ctx.sessionManager.getSessionId();
-    if (held(entries)) return;
-    const watch = binding && delegation(entries);
-    const pending = ctx.isProjectTrusted() && outstanding(entries, session, true).size > 0;
-    const multi =
-      ctx.isProjectTrusted() && sessionWatches(entries).some((row) => row?.babysit === true);
-    if ((!watch && !pending && !multi) || realpathSync(file) !== file) return;
-    const cwd = realpathSync(ctx.cwd),
-      repo = checkout(cwd, pending || multi);
+    if (held(entries) || !ctx.isProjectTrusted() || realpathSync(file) !== file) return;
+    const pending = outstanding(entries, session, true).size > 0;
+    let provider: AttentionProvider | undefined;
+    let legacy = false;
+    try {
+      provider = loadAttention();
+      legacy = !provider;
+    } catch (error) {
+      ctx.ui.notify(`PR wake unavailable: ${error}`, "warning");
+      if (!pending) return;
+    }
+    // Compatibility only for installations predating the portable provider.
+    const watch = legacy && binding && delegation(entries);
+    const multi = legacy && sessionWatches(entries).some((row) => row?.babysit === true);
+    if (!provider && !watch && !pending && !multi) return;
+    const cwd = realpathSync(ctx.cwd);
+    let repo: ReturnType<typeof checkout>;
+    try { repo = checkout(cwd, !!provider || pending || multi); }
+    catch { return; }
     if (["main", "master"].includes(repo.branch)) return;
     const review =
       watch && binding?.url === watch.target.url && binding.branch === repo.branch
@@ -191,9 +228,19 @@ export function registerWake(
             (w) => w.target.url.toLowerCase() !== review?.target.url.toLowerCase(),
           )
         : [];
-    if (!review && !deployments.length && !watches.length) return;
+    let attention: unknown;
+    try {
+      attention = provider?.captureAttention(entries, {
+        repository: repo.repository, branch: repo.branch, head: repo.head,
+        url: binding?.branch === repo.branch ? binding.url : undefined,
+      });
+    } catch (error) {
+      ctx.ui.notify(`PR wake unavailable: ${error}`, "warning");
+    }
+    if (!attention && !review && !deployments.length && !watches.length) return;
     const task = {
       ...review,
+      attention,
       watches,
       deployments,
       ...repo,

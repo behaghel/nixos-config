@@ -275,7 +275,8 @@ async function exercise(t, scenario) {
     assert.match(notices.at(-1), /repo#41/);
     previous = false;
   }
-  if (scenario !== "offer") await session.prompt("/pr auto on");
+  // Isolate this fixture from the operator's global Always/Never preference.
+  await session.prompt(scenario === "offer" ? "/pr auto offer" : "/pr auto on");
   if (scenario === "held") await session.prompt("/availability hold");
   await session.prompt("create");
   assert.ok(

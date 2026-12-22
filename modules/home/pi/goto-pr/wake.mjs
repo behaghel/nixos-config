@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, basename } from "node:path";
 import { pathToFileURL } from "node:url";
-import { checkout, identity, root, version } from "./park.ts";
+import { checkout, identity, loadAttention, root, version } from "./park.ts";
 
 export function loadPrs() {
   const agent = dirname(root),
@@ -95,7 +95,11 @@ export async function check(task, ops) {
   if (!ops.unchanged() || !ops.matching()) return "changed";
   if (ops.occupied()) return "busy";
   if (!deployed(task)) {
-    const status = await sessionStatus(task, ops);
+    // A portable ticket is opaque. Never reinterpret it using legacy readers.
+    const status = task.attention
+      ? await ops.attention(task.attention, task.cwd)
+      : await sessionStatus(task, ops);
+    if (status === "closed" && task.deployments?.length) return "waiting";
     if (status !== "ready") return status;
   }
   if (!ops.unchanged() || !ops.matching() || ops.occupied() || !ops.claim()) return "cancelled";
@@ -143,7 +147,7 @@ export function launch(task, ready = () => true) {
     task,
     "agent",
     "start",
-    `pr-${task.target?.number ?? task.watches?.[0]?.target.number ?? "deploy"}-${task.nonce.slice(0, 8)}`,
+    `pr-${task.attention ? "session" : task.target?.number ?? task.watches?.[0]?.target.number ?? "deploy"}-${task.nonce.slice(0, 8)}`,
     "--kind",
     "pi",
     "--pane",
@@ -161,7 +165,7 @@ function operations(path, task, getPrs) {
   const owns = (p) => existsSync(p) && JSON.parse(readFileSync(p, "utf8")).nonce === task.nonce;
   const unchanged = () => version(file) === task.version;
   const matching = () =>
-    Object.entries(checkout(cwd, !!task.deployments?.length || !!task.watches?.length)).every(
+    Object.entries(checkout(cwd, !!task.attention || !!task.deployments?.length || !!task.watches?.length)).every(
       ([k, v]) => v === task[k],
     );
   const starting = path + ".starting";
@@ -169,6 +173,7 @@ function operations(path, task, getPrs) {
     unchanged,
     matching,
     occupied: () => occupied(task),
+    attention: (ticket, path) => loadAttention()?.checkAttention(ticket, path) ?? "retry",
     async observe() {
       const prs = getPrs();
       const ci = (await prs.fetchCiSnapshot(pi, cwd, target)).value;

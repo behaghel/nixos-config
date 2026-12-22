@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { delegation, parkedDeployments, parkedWatches } from "./park.ts";
+import { delegation, parkedDeployments, parkedWatches, loadAttention } from "./park.ts";
 import { registerCheckoutConflicts } from "./babysit.ts";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, fresh, loadPrs } from "./wake.mjs";
@@ -32,6 +33,104 @@ const ticket = {
   cwd: "/work",
   branch: "feature",
 };
+test("portable decisions respect occupancy, claims and independent deployment waits", async () => {
+  const task = {attention:{opaque:true}, cwd:"/work"};
+  let starts = 0;
+  const ops = {
+    unchanged: () => true, matching: () => true, occupied: () => false,
+    observe: assert.fail, observeWatch: assert.fail,
+    attention: async (value, cwd) => {
+      assert.equal(value, task.attention);
+      assert.equal(cwd, task.cwd);
+      return "ready";
+    },
+    claim: () => starts === 0, launch: () => { starts++; },
+  };
+  for (const status of ["waiting", "closed", "retry"]) {
+    assert.equal(await check(task, {...ops, attention: async () => status}), status);
+  }
+  assert.equal(await check({...task,common:"/nonexistent",deployments:["sample/repo#10"]},
+    {...ops, attention: async () => "closed"}), "waiting");
+  let calls = 0;
+  assert.equal(await check(task, {...ops, occupied: () => ++calls === 2}), "cancelled");
+  assert.equal(await check(task, {...ops, matching: () => false, attention: assert.fail}), "changed");
+  assert.equal(await check(task, ops), "launched");
+  assert.equal(await check(task, ops), "cancelled");
+  assert.equal(starts, 1);
+});
+
+test("normal quit captures one portable ticket; holds and manual resume suppress it", {
+  skip: !process.env.PI_PR_WAKE_SMOKE || !process.env.PI_PRS_TEST_DIR,
+}, t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "portable-quit-")));
+  t.after(() => rmSync(home, {recursive:true, force:true}));
+  const agent = join(home, ".pi/agent");
+  const dir = join(agent, "git/github.com/behaghel");
+  mkdirSync(dir, {recursive:true});
+  symlinkSync(realpathSync(process.env.PI_PRS_TEST_DIR), join(dir,"pi-prs"));
+  mkdirSync(join(agent,"sessions"));
+  const file = join(agent,"sessions/saved.jsonl");
+  writeFileSync(file, "");
+  const cwd = join(home,"checkout");
+  const env = {...process.env, HOME:home, HERDR_ENV:"1", HERDR_SOCKET_PATH:file, HERDR_WORKSPACE_ID:"fixture"};
+  execFileSync("git", ["clone","--quiet","--shared","--no-checkout",process.cwd(),cwd], {env});
+  execFileSync("git", ["symbolic-ref","HEAD","refs/heads/portable-fixture"], {env,cwd});
+  execFileSync("git", ["update-ref","HEAD",execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim()], {env,cwd});
+  execFileSync("git", ["remote","set-url","origin","https://github.com/sample/repo.git"], {env,cwd});
+  execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import {registerWake,root} from ${JSON.stringify(new URL("./park.ts",import.meta.url).href)};
+    import {existsSync,readdirSync,readFileSync} from "node:fs";
+    import assert from "node:assert/strict";
+    const events = {};
+    const pi = {on:(name,fn)=>events[name]=fn,events:{on:()=>{}}};
+    let held = true;
+    registerWake(pi,()=>held);
+    const entries = [{type:"custom",customType:"pi-prs-deferred-watches",data:[
+      {url:"https://github.com/other/project/pull/10",babysit:true,independent:true},
+      {url:"https://github.com/sample/repo/pull/10",babysit:true,independent:true},
+    ]}];
+    const ctx = {cwd:process.cwd(),mode:"tui",isProjectTrusted:()=>true,sessionManager:{
+      getSessionFile:()=>process.env.HERDR_SOCKET_PATH,getSessionId:()=>"fixture",getBranch:()=>entries,
+    }};
+    const tickets = () => existsSync(root) ? readdirSync(root) : [];
+    events.session_start({},ctx);
+    events.session_shutdown({reason:"quit"},ctx);
+    assert.deepEqual(tickets(),[]);
+    held = false;
+    events.session_shutdown({reason:"quit"},ctx);
+    assert.equal(tickets().length,1);
+    const ticket = JSON.parse(readFileSync(root+"/"+tickets()[0],"utf8"));
+    assert.equal(ticket.attention.watches.length,2);
+    assert.deepEqual(ticket.watches,[]);
+    events.session_start({},ctx);
+    assert.deepEqual(tickets(),[]);
+  `], {env,cwd});
+});
+
+test("portable fork wakes once on an independent merged PR without consulting the local PR", {
+  skip: !process.env.PI_PR_WAKE_SMOKE || !process.env.PI_PRS_TEST_DIR,
+}, async () => {
+  const provider = loadAttention(process.env.PI_PRS_TEST_DIR);
+  assert.ok(provider);
+  const url = "https://github.com/other/project/pull/10";
+  const entries = [{type:"custom",customType:"pi-prs-deferred-watches",data:[{url,babysit:true,independent:true}]}];
+  const attention = provider.captureAttention(entries,{repository:"sample/repo", branch:"topic", head:"a".repeat(40)});
+  assert.ok(attention);
+  const task = JSON.parse(JSON.stringify({attention, cwd:"/work"}));
+  let starts = 0;
+  const result = await check(task, {
+    unchanged: () => true, matching: () => true, occupied: () => false,
+    attention: (value,cwd) => provider.checkAttention(value,cwd,async (cmd,args) => {
+      assert.equal(cmd, "gh");
+      assert.deepEqual(args.slice(0,3),["pr","view",url]);
+      return {code:0,stderr:"",stdout:JSON.stringify({number:10,url,state:"MERGED",headRefOid:"b".repeat(40)})};
+    }),
+    claim: () => true, launch: () => { starts++; },
+  });
+  assert.equal(result,"launched");
+  assert.equal(starts,1);
+});
+
 test("park only active undelivered waits from this session and origin", () => {
   const wait = (n, action = "wait") => ({
     type: "custom",
