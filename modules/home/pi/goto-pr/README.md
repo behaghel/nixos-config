@@ -23,6 +23,8 @@ Only a babysat PR with a confirmed conflict on the matching branch and HEAD trig
 
 Metadata stays in `~/.pi/agent/{goto-pr,pr-wake}`. Check `launchctl print gui/$(id -u)/local.pi.pr-wake`, `~/Library/Logs/pi-pr-wake.log` and `~/.pi/agent/pr-wake/wake.log`. A `.starting` record means launch was claimed but startup has not cleared it. Inspect Herdr before manually resuming; uncertain starts are not retried automatically.
 
+For a disposable restoration check, run `devenv -q shell -- env PI_HERDR_SMOKE=1 node --test modules/home/pi/goto-pr/herdr.test.mjs` from the repository root. It requires the managed Pi installation, the installed Herdr Pi integration and the background pi-prs package. A private headless Herdr server runs offline Pi with tools disabled. The test seeds a fictional watch, quits normally, verifies a competing session defers the wake, then runs the wake command again. It checks the original session ID and file, no focus change or duplicate launch, and `/goto-pr` navigation from another pane. GitHub responses and the watch state are synthetic. This does not exercise launchd scheduling, desktop notifications, model turns or recovery from a crash.
+
 Run `PI_PR_WAKE_SMOKE=1 node --test navigation.test.ts wake.test.mjs deployment.test.ts smoke.test.mjs` here to include the installed-package check. To check a live wake, babysit a test PR, quit Pi normally, add an unresolved review from another account, and verify one background tab opens with the original session. Never test with an untrusted PR.
 
 ## When automatic follow-ups can interrupt
