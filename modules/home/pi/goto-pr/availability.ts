@@ -193,16 +193,15 @@ export function registerAvailability(pi: ExtensionAPI, local = (cwd: string) => 
     ]);
     if (!triage || decisions.has(key)) {
       if (event.observeOnly || (triage && !decisions.get(key))) return false;
+      // The watcher verifies session targets with GitHub. Timing policy
+      // must work even when this conversation has no Git checkout.
+      if (event.sessionWatch && ["review", "ci", "conflict"].includes(event.kind))
+        return /^[a-f\d]{40}$/i.test(event.head ?? "");
       if (["review", "ci", "conflict"].includes(event.kind)) {
         try {
           const repo = local(ctx.cwd);
           const sameOrigin = repo.repository && repo.repository === event.subject.split("#")[0].toLowerCase();
-          // For a session watch the producer verified the open PR's URL and
-          // head against GitHub. Its head need not be checked out here.
-          const sessionWatch = event.sessionWatch && (event.kind === "review" || event.kind === "ci");
-          const matches = sessionWatch
-            ? /^[a-f\d]{40}$/i.test(event.head ?? "")
-            : event.head && repo.head === event.head && repo.branch === event.branch;
+          const matches = event.head && repo.head === event.head && repo.branch === event.branch;
           if (sameOrigin && matches) return true;
         } catch {
           // Missing or detached checkout: leave the event with the producer.
