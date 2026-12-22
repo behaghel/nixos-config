@@ -14,7 +14,8 @@ import { call, quit as shutdown, text } from './sdk-fixture.mjs';
 
 const automatic = ['publisher interrupted', 'quit before readback'];
 const recipients = ['competing session', 'independent watch', 'changed checkout', 'revoked after quit'];
-const guarded = ['exclusive review', 'review withdrawal', 'withdraw during delivery', 'publication withdrawal', 'review transfer'];
+export const forced = ['killed before verification', 'killed then revoked'];
+const guarded = [...forced, 'exclusive review', 'review withdrawal', 'withdraw during delivery', 'publication withdrawal', 'review transfer'];
 export const reviews = [...guarded, ...recipients, ...automatic, 'unwatch before quit', 'unconfirmed write', 'authorized', 'lost review grant', 'changed index'];
 
 export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes }) {
@@ -52,7 +53,40 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
     assert.deepEqual(errors, []);
     assert.ok(check(), JSON.stringify(notes));
   }
-  return { capture, protectedReview, async run(a) {
+  // Explicit test supervisor restart, never a normal-quit wake. Exercise the
+  // native watch with the original r1 still open before inspecting the result.
+  async function restore({ file, id }) {
+    const history = sdk.SessionManager.open(file);
+    assert.equal(history.getSessionId(), id);
+    assert.equal(history.getCwd(), root);
+    assert.equal(delegation(history.getBranch()).target.url, trial.url);
+    const head = trial.head;
+    let turns = 0;
+    const session = await start(root, () => { turns++; return text('Unexpected retry'); }, file, trial.original);
+    try {
+      await waitFor(() => activeHeads.some(([url, sha]) => url === trial.url && sha === head));
+      await session.waitForIdle();
+      assert.equal(turns, 0);
+      assert.equal(trial.lateBlocks, 0);
+      assert.deepEqual(delegation(session.sessionManager.getBranch()).seen, ['r1']);
+      assert.equal(session.messages.filter(m => m.customType === 'remote-pi:mesh-message').length, 1);
+      const recovered = checkout(root).head === head;
+      const load = key => JSON.parse(readFileSync(join(trial.host, key), 'utf8'));
+      if (recovered) {
+        assert.equal(git('rev-parse', 'HEAD^').toString().trim(), trial.receipt.head);
+        assert.equal(git('status', '--porcelain').length, 0);
+        const { result } = load('revision-confirmed');
+        assert.equal(result.pr, trial.receipt.pr);
+        assert.equal(result.head, head);
+      } else {
+        assert.equal(checkout(root).head, trial.receipt.head);
+        assert.equal(git('write-tree').toString().trim(), load('revision-request').tree);
+        assert.equal(git('diff', '--name-only').length, 0);
+      }
+      return { id: session.sessionManager.getSessionId(), file: session.sessionFile, recovered };
+    } finally { await quit(session); }
+  }
+  return { capture, protectedReview, restore, async run(a) {
     running.add(a);
     try { await exercise(a); }
     finally { for (const session of running) await quit(session); }
