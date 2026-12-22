@@ -80,125 +80,17 @@ function sessionWatches(entries: readonly SessionEntry[]) {
   return latest?.type === "custom" && Array.isArray(latest.data) ? latest.data : [];
 }
 
-export type Binding = {
-  cwd: string;
-  session: string;
-  branch: string;
-  tree: string;
-  gitDir: string;
-};
-export const boundCheckout = (cwd: string) => checkout(cwd, true, true);
-
-export async function matchesPull(
-  pi: Pick<ExtensionAPI, "exec">,
-  binding: Binding,
-  url: string,
-  head: string,
-) {
-  const result = await pi.exec(
-    "gh",
-    [
-      "pr",
-      "view",
-      url,
-      "--json",
-      "number,url,state,headRefOid,headRefName,viewerDidAuthor,isCrossRepository",
-    ],
-    { cwd: binding.cwd, timeout: 10000 },
-  );
-  if (result.code !== 0) throw Error(`GitHub PR verification exited ${result.code}`);
-  const pr = JSON.parse(result.stdout);
-  return (
-    pr?.state === "OPEN" &&
-    pr.url === url &&
-    pr.number === Number(url.split("/").at(-1)) &&
-    pr.viewerDidAuthor === true &&
-    pr.isCrossRepository === false &&
-    pr.headRefName === binding.branch &&
-    pr.headRefOid === head
-  );
-}
-
-// The initial SHA is not a permanent filter: a verified worktree may advance.
-export function verifiedHead(
-  binding: Binding,
-  url: string,
-  session: string,
-  local = boundCheckout,
-) {
-  if (
-    !binding ||
-    !session ||
-    session !== binding.session ||
-    typeof binding.cwd !== "string" ||
-    !binding.cwd.startsWith("/") ||
-    /[\p{Cc}\p{Cf}]/u.test(binding.cwd)
-  )
-    return;
-  try {
-    const repo = local(binding.cwd);
-    if (
-      repo.root === binding.cwd &&
-      repo.tree === binding.tree &&
-      repo.gitDir === binding.gitDir &&
-      repo.branch === binding.branch &&
-      repo.repository &&
-      /^[a-f\d]{40}$/.test(repo.head) &&
-      url.toLowerCase().startsWith(`https://github.com/${repo.repository}/pull/`)
-    )
-      return repo.head;
-  } catch {
-    /* Missing, detached or replaced checkout: no authorization. */
-  }
-}
-
-export function delegatedHead(
-  entries: readonly SessionEntry[],
-  binding: Binding,
-  url: string,
-  session: string,
-  local = boundCheckout,
-) {
-  const active = sessionWatches(entries).some(
-    (row) =>
-      row?.babysit === true &&
-      typeof row.url === "string" &&
-      row.url.toLowerCase() === url.toLowerCase() &&
-      row.binding?.cwd === binding.cwd &&
-      row.binding.session === binding.session &&
-      row.binding.branch === binding.branch &&
-      row.binding.tree === binding.tree &&
-      row.binding.gitDir === binding.gitDir,
-  );
-  if (active) return verifiedHead(binding, url, session, local);
-}
-
-export function parkedWatches(
-  entries: readonly SessionEntry[],
-  repo: string,
-  session = "",
-  local = boundCheckout,
-) {
-  const watches = new Map<string, { target: Target; seen: string[]; binding?: Binding }>();
+export function parkedWatches(entries: readonly SessionEntry[], repo: string) {
+  const watches = new Map<number, { target: Target; seen: string[] }>();
   for (const row of sessionWatches(entries)) {
     if (row?.babysit !== true || typeof row.url !== "string") continue;
     const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/([1-9]\d{0,14})$/.exec(
       row.url,
     );
-    if (!match) continue;
-    if (
-      row.binding
-        ? !verifiedHead(row.binding, row.url, session, local)
-        : `${match[1]}/${match[2]}`.toLowerCase() !== repo
-    )
-      continue;
+    if (!match || `${match[1]}/${match[2]}`.toLowerCase() !== repo) continue;
     const number = Number(match[3]);
     const target = { host: "github.com", owner: match[1], name: match[2], number, url: row.url };
-    watches.set(row.url.toLowerCase(), {
-      target,
-      seen: delivered(entries, target),
-      ...(row.binding ? { binding: row.binding } : {}),
-    });
+    watches.set(number, { target, seen: delivered(entries, target) });
   }
   return [...watches.values()];
 }
@@ -215,7 +107,7 @@ export function parkedDeployments(entries: readonly SessionEntry[], session: str
     (pr) => pr.startsWith(`${repo}#`) && /^[1-9]\d{0,14}$/.test(pr.slice(repo.length + 1)),
   );
 }
-export function checkout(cwd: string, deployments = false, verifyRoot = false) {
+export function checkout(cwd: string, deployments = false) {
   const git = (...args: string[]) =>
     execFileSync("git", ["--no-optional-locks", ...args], {
       cwd,
@@ -230,7 +122,6 @@ export function checkout(cwd: string, deployments = false, verifyRoot = false) {
           common: git("rev-parse", "--path-format=absolute", "--git-common-dir"),
         }
       : {}),
-    ...(verifyRoot ? { root: realpathSync(git("rev-parse", "--show-toplevel")) } : {}),
     tree: identity(cwd),
     gitDir: identity(git("rev-parse", "--absolute-git-dir")),
     branch: git("symbolic-ref", "--short", "HEAD"),
@@ -296,14 +187,13 @@ export function registerWake(
     const deployments = repo.repository ? parkedDeployments(entries, session, repo.repository) : [];
     const watches =
       multi && repo.repository
-        ? parkedWatches(entries, repo.repository, session).filter(
+        ? parkedWatches(entries, repo.repository).filter(
             (w) => w.target.url.toLowerCase() !== review?.target.url.toLowerCase(),
           )
         : [];
     if (!review && !deployments.length && !watches.length) return;
     const task = {
       ...review,
-      session,
       watches,
       deployments,
       ...repo,

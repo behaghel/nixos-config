@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { checkout, boundCheckout, delegatedHead, type Binding } from "./park.ts";
+import { checkout } from "./park.ts";
 
 const HOLD = "pi-availability-hold";
 export function held(entries: readonly SessionEntry[]) {
@@ -18,7 +18,6 @@ export type Candidate = {
   head?: string;
   observeOnly?: boolean;
   sessionWatch?: boolean;
-  binding?: Binding;
 };
 export type Allow = (event: Candidate) => boolean;
 
@@ -83,11 +82,7 @@ async function assess(ctx: ExtensionContext, event: Candidate, signal: AbortSign
   if (decision === "DEFER") return false;
 }
 
-export function registerAvailability(
-  pi: ExtensionAPI,
-  local = (cwd: string) => checkout(cwd, true),
-  bound = boundCheckout,
-): Allow {
+export function registerAvailability(pi: ExtensionAPI, local = (cwd: string) => checkout(cwd, true)): Allow {
   let owner: ExtensionContext | undefined;
   let triage = false;
   let paused = false,
@@ -148,8 +143,7 @@ export function registerAvailability(
     prompting = false;
   });
   pi.registerCommand("availability", {
-    description:
-      "Hold/resume deployment, conflict and compatible pi-prs follow-ups; peers use /remote-pi stop",
+    description: "Hold/resume deployment, conflict and compatible pi-prs follow-ups; peers use /remote-pi stop",
     handler: async (args, ctx) => {
       const action = args.trim();
       if (action === "hold" || action === "resume") {
@@ -160,13 +154,7 @@ export function registerAvailability(
       } else if (action === "triage off") {
         triage = false;
         invalidate();
-      } else if (
-        action === "triage on" &&
-        owner &&
-        !triage &&
-        ctx.isProjectTrusted() &&
-        ctx.model
-      ) {
+      } else if (action === "triage on" && owner && !triage && ctx.isProjectTrusted() && ctx.model) {
         const session = owner;
         const model = ctx.model;
         const confirmed = await ctx.ui.confirm(
@@ -191,22 +179,6 @@ export function registerAvailability(
     const ctx = owner;
     if (!ctx) return true; // Noninteractive sessions retain their existing contract.
     if (!available(ctx) || running) return false;
-    if (event.binding) {
-      const target = /^([\w.-]+\/[\w.-]+)#([1-9]\d{0,14})$/.exec(event.subject);
-      if (!target || !event.head || !event.sessionWatch || !["review", "ci"].includes(event.kind))
-        return false;
-      const url = `https://github.com/${target[1]}/pull/${target[2]}`;
-      if (
-        delegatedHead(
-          ctx.sessionManager.getBranch(),
-          event.binding,
-          url,
-          ctx.sessionManager.getSessionId(),
-          bound,
-        ) !== event.head
-      )
-        return false;
-    }
     const leaf = ctx.sessionManager.getLeafId();
     const key = JSON.stringify([
       leaf,
@@ -217,34 +189,26 @@ export function registerAvailability(
       event.head,
       event.observeOnly,
       event.sessionWatch,
-      event.binding,
       event.summary,
     ]);
     if (!triage || decisions.has(key)) {
       if (event.observeOnly || (triage && !decisions.get(key))) return false;
-      if (event.binding) return true;
+      // The watcher verifies session targets with GitHub. Timing policy
+      // must work even when this conversation has no Git checkout.
+      if (event.sessionWatch && ["review", "ci", "conflict"].includes(event.kind))
+        return /^[a-f\d]{40}$/i.test(event.head ?? "");
       if (["review", "ci", "conflict"].includes(event.kind)) {
         try {
           const repo = local(ctx.cwd);
-          const sameOrigin =
-            repo.repository && repo.repository === event.subject.split("#")[0].toLowerCase();
-          // For a session watch the producer verified the open PR's URL and
-          // head against GitHub. Its head need not be checked out here.
-          const sessionWatch =
-            event.sessionWatch && (event.kind === "review" || event.kind === "ci");
-          const matches = sessionWatch
-            ? /^[a-f\d]{40}$/i.test(event.head ?? "")
-            : event.head && repo.head === event.head && repo.branch === event.branch;
+          const sameOrigin = repo.repository && repo.repository === event.subject.split("#")[0].toLowerCase();
+          const matches = event.head && repo.head === event.head && repo.branch === event.branch;
           if (sameOrigin && matches) return true;
         } catch {
           // Missing or detached checkout: leave the event with the producer.
         }
         if (!mismatches.has(key)) {
           mismatches.add(key);
-          ctx.ui.notify(
-            `${event.subject} · ${event.kind} deferred: checkout no longer matches`,
-            "warning",
-          );
+          ctx.ui.notify(`${event.subject} · ${event.kind} deferred: checkout no longer matches`, "warning");
         }
         return false;
       }

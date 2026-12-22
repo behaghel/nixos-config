@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { delegation, parkedDeployments, parkedWatches, verifiedHead } from "./park.ts";
-import { registerBabysitting, registerCrossRepo } from "./babysit.ts";
+import { delegation, parkedDeployments, parkedWatches } from "./park.ts";
+import { registerBabysitting } from "./babysit.ts";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -133,127 +133,6 @@ test("only current babysat origin watches qualify; seen items belong to one PR",
   assert.deepEqual(parkedWatches([latest, deferred()], "sample/repo"), []);
 });
 
-test("#1279: cross-repository delegation requires confirmation and matching PR, target and revision", async () => {
-  const url = "https://github.com/acme/other/pull/1279";
-  const input = { url, cwd: "/other worktree", head: otherHead };
-  const local = {
-    root: input.cwd,
-    repository: "acme/other",
-    tree: "1",
-    gitDir: "2",
-    branch: "topic",
-    head: otherHead,
-  };
-  const view = {
-    url,
-    number: 1279,
-    state: "OPEN",
-    viewerDidAuthor: true,
-    isCrossRepository: false,
-    headRefName: "topic",
-    headRefOid: otherHead,
-  };
-  for (const mode of [
-    "deny",
-    "fork",
-    "author",
-    "changed",
-    "branch",
-    "url",
-    "stale",
-    "no listener",
-    "ok",
-  ]) {
-    let tool,
-      calls = 0,
-      linked;
-    const ctx = {
-      mode: "tui",
-      cwd: "/source",
-      isProjectTrusted: () => true,
-      sessionManager: {
-        getSessionId: () => "session",
-        getLeafId: () => "leaf",
-        getBranch: () => [],
-      },
-      ui: { confirm: async () => mode !== "deny" },
-    };
-    const repo = { ...local };
-    const pi = {
-      registerTool: (t) => {
-        tool = t;
-      },
-      on: (name, fn) => {
-        if (name === "session_start") fn({}, ctx);
-      },
-      events: {
-        on: () => () => {},
-        emit: (name, r) => {
-          assert.equal(name, "pi-prs:delegate:v1");
-          calls++;
-          r.accepted = mode !== "no listener";
-        },
-      },
-      exec: async () => {
-        if (mode === "changed") repo.tree = "3";
-        const changes = {
-          fork: { isCrossRepository: true },
-          author: { viewerDidAuthor: false },
-          branch: { headRefName: "wrong" },
-          url: { url: target.url },
-          stale: { headRefOid: "a".repeat(40) },
-        };
-        return { code: 0, stdout: JSON.stringify({ ...view, ...changes[mode] }) };
-      },
-    };
-    registerCrossRepo(
-      pi,
-      (id) => {
-        linked = id;
-      },
-      (cwd) => (cwd === ctx.cwd ? { repository: "sample/repo" } : { ...repo }),
-    );
-    const result = tool.execute("id", input, undefined, undefined, ctx);
-    if (mode === "ok") {
-      await result;
-      assert.equal(linked, "acme/other#1279");
-    } else {
-      await assert.rejects(result, undefined, mode);
-      assert.equal(linked, undefined);
-    }
-    assert.equal(calls, Number(["ok", "no listener"].includes(mode)), mode);
-  }
-});
-
-test("foreign watches need the original session, exact tree, Git directory, origin and branch", () => {
-  const binding = { cwd: "/other", session: "s", branch: "topic", tree: "1", gitDir: "2" };
-  const other = { url: "https://github.com/acme/other/pull/11", babysit: true, binding };
-  const latest = deferred(11);
-  latest.data.push(other);
-  const local = { ...binding, repository: "acme/other", head: otherHead, root: "/other" };
-  const verify = (change = {}) =>
-    verifiedHead(binding, other.url, "s", () => ({ ...local, ...change }));
-  assert.equal(verify(), otherHead);
-  for (const change of [
-    { repository: "other/repo" },
-    { branch: "other" },
-    { tree: "9" },
-    { gitDir: "3" },
-    { root: "/" },
-  ])
-    assert.equal(verify(change), undefined);
-  assert.equal(
-    verifiedHead(binding, other.url, "fork", () => local),
-    undefined,
-  );
-  const all = parkedWatches([latest], "sample/repo", "s", () => local);
-  assert.deepEqual(
-    all.map((w) => w.target.url),
-    [target.url.replace(/10$/, "11"), other.url],
-  );
-  assert.equal(parkedWatches([latest], "sample/repo", "fork", () => local).length, 1);
-});
-
 test("one session launch for multiple babysat findings even after the checkout PR closes", async () => {
   let claimed = false,
     launches = 0;
@@ -316,37 +195,6 @@ test("off-branch only: ignore seen and self feedback, isolate errors, recheck oc
     await check(task, { ...ops, occupied: () => ++calls === 2, launch: assert.fail }),
     "cancelled",
   );
-  assert.equal(await check(task, ops), "launched");
-});
-
-test("a foreign wake verifies target identity independently of the session checkout", async () => {
-  const watch = {
-    ...watches[0],
-    binding: { cwd: "/other", session: "s", branch: "topic", tree: "1", gitDir: "2" },
-  };
-  const task = { ...multi, target: undefined, session: "s", watches: [watch] };
-  let head;
-  const ops = {
-    unchanged: () => true,
-    matching: () => true,
-    occupied: () => false,
-    claim: () => true,
-    launch: () => {},
-    boundHead: () => head,
-    matchesPull: async () => true,
-    observeWatch: async (target, cwd) => {
-      assert.equal(cwd, watch.binding.cwd);
-      return {
-        ci: { open: true, headRefOid: otherHead, failures: [{ id: "failure" }] },
-        feedback: { lifecycle: "open", openFeedback: [] },
-      };
-    },
-  };
-  assert.equal(await check(task, { ...ops, observeWatch: assert.fail }), "waiting");
-  head = "c".repeat(40);
-  assert.equal(await check(task, ops), "waiting");
-  head = otherHead;
-  assert.equal(await check(task, { ...ops, matchesPull: async () => false }), "waiting");
   assert.equal(await check(task, ops), "launched");
 });
 

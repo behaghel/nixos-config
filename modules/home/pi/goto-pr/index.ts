@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { registerWake } from "./park.ts";
 import { held, registerAvailability } from "./availability.ts";
-import { registerBabysitting, registerCrossRepo } from "./babysit.ts";
+import { registerBabysitting } from "./babysit.ts";
 import { registerDeployment } from "./deployment.ts";
 
 // One local navigation record per Pi session, never keyed by branch or pane.
@@ -50,7 +50,6 @@ export default function gotoPr(pi: ExtensionAPI) {
   const allow = registerAvailability(pi);
   registerDeployment(pi, navigation.links, navigation.record, navigation.link, allow);
   registerBabysitting(pi, navigation.link, undefined, allow);
-  registerCrossRepo(pi, navigation.link);
 }
 
 export function install(pi: ExtensionAPI, dir: string, inside: boolean) {
