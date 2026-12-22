@@ -4,6 +4,7 @@ import { checkout, delegation } from "./park.ts";
 
 type Repo = { repository?: string; branch: string; head: string };
 type State = {
+  checkoutConflicts?: boolean;
   protocol: number;
   source: string;
   health: string;
@@ -17,7 +18,8 @@ type State = {
   };
 };
 
-// Only the primary, checkout-derived watch. pi-prs owns creation and session watches.
+// Compatibility for older pins only. Native providers own the entire decision,
+// including deferrals: never turn a veto into a second delivery attempt.
 export function registerCheckoutConflicts(
   pi: ExtensionAPI,
   allow: Allow,
@@ -84,7 +86,7 @@ export function registerCheckoutConflicts(
   pi.events.on("pi-prs:state", (raw) => {
     const next = raw as State;
     if (next?.source !== "pi-prs" || next.protocol !== 1) return;
-    state = next;
+    state = next.checkoutConflicts === true ? undefined : next;
     conflict();
   });
   pi.on("agent_settled", event => {
