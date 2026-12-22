@@ -356,6 +356,22 @@ describe("creator conversation trees", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("resumes peers in the creator worktree with its exact conversation as one argument", () => {
+		const fixture = setup();
+		try {
+			expect(fixture.createChild().status).toBe(0);
+			const bin = installFixtureCLI(fixture);
+			writeConfig(fixture.checkout, "pi");
+			writeFileSync(join(bin, "pi-peers"), `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@"\n`, { mode: 0o755 });
+			writeFileSync(join(bin, "pi"), "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+			const result = runCli(fixture.checkout, ["child", "resume"], {
+				PATH: `${bin}:${process.env.PATH}`, AGENT_SESSION_PI_PEERS: "1",
+			});
+			expect(result.stdout.trim().split("\n")).toEqual([fixture.parent.worktree, "--session", realpathSync(fixture.origin)]);
+			expect(result.status).toBe(0);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 30000);
+
 	it("resumes the exact creator in its parent worktree rather than the newer conversation, and keeps child launch local", () => {
 		const fixture = setup();
 		try {
@@ -9064,7 +9080,7 @@ _agent_session
 });
 
 describe("agent-session status, launch, and resume", () => {
-	it("applies the personal Pi peer preference only to plain Pi start", () => {
+	it("applies the personal Pi peer preference only to plain Pi start and resume", () => {
 		const fixture = createRepositoryFixture();
 		try {
 			const bin = installFixtureCLI(fixture);
@@ -9083,11 +9099,15 @@ describe("agent-session status, launch, and resume", () => {
 			expect(invoke("isolated", ["start"], "0")).toBe("pi:");
 			expect(invoke("default", ["start"], "")).toBe("pi:");
 			expect(invoke("collaboration", ["launch"])).toBe("pi:");
+			expect(invoke("collaboration", ["resume"])).toBe("pi-peers:--continue");
+			expect(invoke("collaboration", ["resume"], "0")).toBe("pi:--continue");
+			expect(invoke("collaboration", ["resume"], "")).toBe("pi:--continue");
 			expect(invoke("prepare", ["start", "--no-agent"])).not.toContain("pi-peers:");
 			const path = runtimeConfigPath(fixture.checkout);
 			const config = JSON.parse(readFileSync(path, "utf8"));
 			writeFileSync(path, JSON.stringify({ ...config, agent_command: ["pi", "--offline"] }));
 			expect(invoke("custom", ["start"])).toBe("pi:--offline");
+			expect(invoke("custom", ["resume"])).toBe("pi:--offline --continue");
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 30000);
 

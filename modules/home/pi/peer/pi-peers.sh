@@ -2,12 +2,14 @@
 set -euo pipefail
 
 common=$(git rev-parse --path-format=absolute --git-common-dir)
+scope="clone:$(realpath "$common")"
 if [[ $# == 2 && $1 == --peer-group && $2 =~ ^[a-zA-Z0-9_-]{1,48}$ ]]; then
   scope="group:$2"
-elif [[ $# == 0 ]]; then
-  scope="clone:$(realpath "$common")"
-else
-  echo 'Usage: pi-peers [--peer-group NAME]' >&2
+  shift 2
+elif [[ $# == 2 && $1 == --session && $2 == /* && -f $2 ]]; then
+  : # Exact creator conversation verified by agent-session.
+elif [[ $# != 0 && ! ( $# == 1 && $1 == --continue ) ]]; then
+  echo 'Usage: pi-peers [--peer-group NAME | --continue | --session ABSOLUTE_FILE]' >&2
   exit 64
 fi
 
@@ -37,4 +39,4 @@ fi
 (umask 077; mkdir -p "$REMOTE_PI_HOME")
 REMOTE_PI_DIRECT_CONFIG=$(jq -cn --arg name "$slug" '{agent_name:$name, auto_start_relay:false}')
 export REMOTE_PI_DIRECT_CONFIG
-exec pi -e "$pkg/dist/index.js" /remote-pi
+exec pi -e "$pkg/dist/index.js" "$@" /remote-pi

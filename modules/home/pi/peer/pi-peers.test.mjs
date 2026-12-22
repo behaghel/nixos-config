@@ -41,6 +41,14 @@ test('pi-peers scopes stock remote-pi at launch, without changing plain Pi', t =
   const [scope, config, ...args] = launch(owner);
   assert.deepEqual(args, ['-e', join(pkg, 'dist/index.js'), '/remote-pi']);
   assert.deepEqual(JSON.parse(config), { agent_name: 'owner', auto_start_relay: false });
+  const file = join(dir, 'creator conversation.jsonl');
+  writeFileSync(file, '');
+  for (const selection of [['--continue'], ['--session', file]]) {
+    assert.deepEqual(launch(owner, ...selection), [scope, config, '-e', join(pkg, 'dist/index.js'), ...selection, '/remote-pi']);
+  }
+  for (const invalid of [['--continue', 'prompt'], ['--session'], ['--session', '--print'], ['--session', file, 'prompt'], ['--print']]) {
+    assert.throws(() => launch(owner, ...invalid), /Usage/);
+  }
   assert.equal(launch(worker)[0], scope);
   assert.notEqual(launch(other)[0], scope);
   const shared = launch(owner, '--peer-group', 'review')[0];

@@ -176,6 +176,15 @@ export function launch(
 	return launchAgent(root, prepared.config, prepared.metadata, additionalArguments, options, prepared.warnings);
 }
 
+// Apply only to interactive start/resume. Preserve custom agents and Pi
+// arguments, which may restrict the available tools or extensions.
+function preferredAgent(config: AgentSessionConfig): AgentSessionConfig {
+	return process.env.AGENT_SESSION_PI_PEERS === "1" &&
+		config.agent_command.length === 1 && config.agent_command[0] === "pi"
+		? { ...config, agent_command: ["pi-peers"] }
+		: config;
+}
+
 export function resume(root: string, slug: string, options: PresentationOptions = {}): number {
 	const prepared = withPreparation("resume", slug, false, options, (report) => runPhase(report, "inspect-resume", () => withOperationLock(root, "resume", () => {
 		const creator = readMetadata(root, slug).creatorConversation;
@@ -199,7 +208,7 @@ export function resume(root: string, slug: string, options: PresentationOptions 
 		}
 		return { ...target, args: ["--session", creator.sessionFile] };
 	})));
-	return launchAgent(root, prepared.config, prepared.metadata, prepared.args, options, prepared.warnings, prepared.branch);
+	return launchAgent(root, preferredAgent(prepared.config), prepared.metadata, prepared.args, options, prepared.warnings, prepared.branch);
 }
 
 export async function runInSession(root: string, slug: string, command: string[]): Promise<number> {
@@ -747,12 +756,7 @@ export function start(
 		prepareSession(root, slug, report, false, selection, trustPr, options.verbose),
 	));
 	if (launchConfiguredAgent) {
-		// A personal start preference must never replace a project's custom agent
-		// or discard Pi arguments (especially tool and extension restrictions).
-		const { config, metadata } = prepared;
-		const peers = process.env.AGENT_SESSION_PI_PEERS === "1" &&
-			config.agent_command.length === 1 && config.agent_command[0] === "pi";
-		return launchAgent(root, peers ? { ...config, agent_command: ["pi-peers"] } : config, metadata, [], options);
+		return launchAgent(root, preferredAgent(prepared.config), prepared.metadata, [], options);
 	}
 	reportCreated(prepared.metadata, false, prepared.reused, options);
 	return 0;
