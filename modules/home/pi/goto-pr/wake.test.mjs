@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { delegation, parkedDeployments, parkedWatches, loadAttention } from "./park.ts";
 import { registerCheckoutConflicts } from "./babysit.ts";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, realpathSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +59,7 @@ test("portable decisions respect occupancy, claims and independent deployment wa
   assert.equal(starts, 1);
 });
 
-test("normal quit captures one portable ticket; holds and manual resume suppress it", {
+test("portable quit to launch: hold, manual resume, occupancy and one claim for an external merge", {
   skip: !process.env.PI_PR_WAKE_SMOKE || !process.env.PI_PRS_TEST_DIR,
 }, t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "portable-quit-")));
@@ -77,6 +77,31 @@ test("normal quit captures one portable ticket; holds and manual resume suppress
   execFileSync("git", ["symbolic-ref","HEAD","refs/heads/portable-fixture"], {env,cwd});
   execFileSync("git", ["update-ref","HEAD",execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim()], {env,cwd});
   execFileSync("git", ["remote","set-url","origin","https://github.com/sample/repo.git"], {env,cwd});
+  execFileSync("git", ["sparse-checkout","set","--no-cone","/README.md"], {env,cwd});
+  execFileSync("git", ["read-tree","-mu","HEAD"], {env,cwd});
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  symlinkSync(execFileSync("which", ["git"], {encoding:"utf8"}).trim(), join(bin,"git"));
+  // Exercise the real child process boundary without access to gh, Herdr or Pi.
+  env.PATH = bin;
+  writeFileSync(join(bin,"gh"), `#!/bin/sh
+[ "$1 $2 $3" = 'pr view https://github.com/other/project/pull/10' ] || exit 1
+printf '%s\\n' '{"number":10,"url":"https://github.com/other/project/pull/10","state":"MERGED","headRefOid":"${"b".repeat(40)}"}'
+`, {mode:0o700});
+  writeFileSync(join(bin,"herdr"), `#!/bin/sh
+case "$1 $2" in
+  'agent list')
+    if [ -f "$HOME/busy" ]; then
+      printf '{"result":{"agents":[{"cwd":"%s"}]}}' "$FIXTURE_CWD"
+    elif [ -f "$HOME/starts" ]; then
+      printf '{"result":{"agents":[{"pane_id":"p1","agent_session":{"value":"%s"}}]}}' "$HERDR_SOCKET_PATH"
+    else printf '{"result":{"agents":[]}}'; fi ;;
+  'tab create') printf '{"result":{"root_pane":{"pane_id":"p1"}}}' ;;
+  'agent start') printf '%s\\n' "$*" >> "$HOME/starts"; printf '{"result":{}}' ;;
+  *) exit 1 ;;
+esac
+`, {mode:0o700});
+  env.FIXTURE_CWD = cwd;
   execFileSync(process.execPath, ["--input-type=module", "-e", `
     import {registerWake,root} from ${JSON.stringify(new URL("./park.ts",import.meta.url).href)};
     import {existsSync,readdirSync,readFileSync} from "node:fs";
@@ -104,7 +129,23 @@ test("normal quit captures one portable ticket; holds and manual resume suppress
     assert.deepEqual(ticket.watches,[]);
     events.session_start({},ctx);
     assert.deepEqual(tickets(),[]);
+    events.session_shutdown({reason:"quit"},ctx);
   `], {env,cwd});
+  // The ticket writer has exited. Use separate worker processes just like launchd.
+  const worker = () => execFileSync(process.execPath, [join(import.meta.dirname,"wake.mjs")], {env,cwd});
+  const busy = join(home,"busy"), starts = join(home,"starts");
+  writeFileSync(busy, "occupied");
+  worker();
+  assert.equal(existsSync(starts),false);
+  rmSync(busy);
+  worker();
+  assert.ok(existsSync(starts), readFileSync(join(agent,"pr-wake/wake.log"),"utf8"));
+  const launch = readFileSync(starts,"utf8").trim();
+  assert.equal(launch.split("\n").length, 1);
+  assert.ok(launch.endsWith(`--session ${file}`));
+  worker();
+  assert.equal(readFileSync(starts,"utf8").trim(),launch);
+  assert.equal(readdirSync(join(agent,"pr-wake")).filter(n => n.endsWith(".starting")).length,1);
 });
 
 test("portable fork wakes once on an independent merged PR without consulting the local PR", {
