@@ -15,7 +15,9 @@ import { call, quit as shutdown, text } from './sdk-fixture.mjs';
 const automatic = ['publisher interrupted', 'quit before readback'];
 const recipients = ['competing session', 'independent watch', 'changed checkout', 'revoked after quit'];
 export const forced = ['killed before verification', 'killed then revoked'];
-export const reporting = ['offline coordinator', 'offline coordinator stale head'];
+const silent = ['offline coordinator held', 'offline coordinator cancelled', 'offline coordinator revoked',
+  'offline coordinator text only'];
+export const reporting = ['offline coordinator', 'offline coordinator stale head', ...silent];
 const guarded = [...reporting, ...forced, 'exclusive review', 'review withdrawal', 'withdraw during delivery', 'publication withdrawal', 'review transfer'];
 export const reviews = [...guarded, ...recipients, ...automatic, 'unwatch before quit', 'unconfirmed write', 'authorized', 'lost review grant', 'changed index'];
 
@@ -121,11 +123,16 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
         cwd: join(homedir(), 'coordinator'), timeout: 10000,
         env: { PATH: process.env.PATH, HOME: homedir(), TMPDIR: homedir(), REMOTE_PI_HOME: homedir(),
           REMOTE_PI_DIRECT_CONFIG: JSON.stringify({ agent_name: 'coordinator', auto_start_relay: false }),
-          FIXTURE_PROVIDER: trial.host, FIXTURE_EXTENSION: process.env.FIXTURE_EXTENSION, FIXTURE_SDK: process.env.FIXTURE_SDK },
+          FIXTURE_SCENARIO: scenario, FIXTURE_PROVIDER: trial.host, FIXTURE_EXTENSION: process.env.FIXTURE_EXTENSION, FIXTURE_SDK: process.env.FIXTURE_SDK },
       });
       return JSON.parse(stdout);
     }
     const offline = reporting.includes(scenario) && await coordinator();
+    // Synthetic operator decision, separate from both the owner's grants and
+    // the coordinator's saved intent. No result or prompt travels this way.
+    if (offline) writeFileSync(join(trial.host, 'coordinator-grant'), JSON.stringify({
+      session: offline.id, file: offline.file, url: trial.url, prior: first,
+    }));
     let feedback = trial.review();
     let resumed, requestId;
     const reviewResponse = message => {
@@ -295,11 +302,20 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       resumed.setActiveToolsByName(['agent_send']);
       await resumed.prompt('/remote-pi');
       assert.deepEqual(resumed.getActiveToolNames(), ['agent_send']);
+      if (scenario === 'offline coordinator revoked') writeFileSync(join(trial.host, 'coordinator-grant'), 'null');
       const report = await coordinator(offline);
       await resumed.waitForIdle();
       assert.equal(report.id, offline.id);
       assert.equal(report.file, offline.file);
       assert.notEqual(report.id, id);
+      assert.equal(report.newUserInputs, 0, 'restoration must not inject a new prompt');
+      if (silent.includes(scenario)) {
+        assert.equal(report.turns, 0);
+        assert.equal(report.inbox, undefined);
+        assert.equal(requestId, undefined);
+        assert.equal(trial.revisionSubmissions, 1);
+        return;
+      }
       assert.ok(requestId && report.inbox.includes(`re=${requestId}`));
       assert.equal(report.inbox.split('\n')[1], `${trial.url} ${head}`);
       assert.equal(report.result, scenario === 'offline coordinator' ? 'verified' : 'blocked');
@@ -309,6 +325,10 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       assert.equal(sends.at(-1).details.status, 'received');
       assert.equal(resumed.messages.filter(m => m.toolName === 'check_review').length, 1);
       assert.equal(checkout(root).head, head, 'the report must not change the checkout');
+      const again = await coordinator(offline);
+      assert.equal(again.state, report.result, 'the terminal decision must survive restart');
+      assert.equal(again.turns, 0, 'a completed or blocked check must not repeat');
+      assert.equal(again.inbox, report.inbox);
       return;
     }
     if (scenario === 'exclusive review') assert.deepEqual(delivered(resumed), ['r1']);

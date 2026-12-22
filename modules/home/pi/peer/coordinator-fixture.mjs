@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { delegation } from '../goto-pr/park.ts';
+import { held, registerAvailability } from '../goto-pr/availability.ts';
 import { call, quit, sdkFixture, text } from './sdk-fixture.mjs';
 
 const sdk = await import(process.env.FIXTURE_SDK);
@@ -19,10 +20,39 @@ const saved = process.argv[2];
 const manager = saved ? sdk.SessionManager.open(saved) : sdk.SessionManager.create(cwd, join(homedir(), 'coord-history'));
 assert.equal(manager.getCwd(), cwd);
 const finish = Promise.withResolvers();
-const resume = 'Resume the outstanding review check.';
-let reply, result, requested = false;
+const commitment = 'fixture-review-follow-up';
+const resume = `Verify the pending review outcome for ${url}.`;
+let onJoined;
+let reply, result, prior, requested = false, turns = 0;
+
+// One disposable commitment. Session history records intent, not permission.
+// A restored session waits for the launcher's ordinary /remote-pi command;
+// it cannot infer a working connection from session_start alone.
+function followUp(pi) {
+  registerAvailability(pi);
+  let interrupted = false;
+  pi.on('input', () => { interrupted = true; });
+  pi.on('session_shutdown', () => { interrupted = true; });
+  pi.on('session_start', (_, ctx) => {
+    onJoined = () => {
+      const entries = ctx.sessionManager.getBranch();
+      const intent = entries.findLast(e => e.type === 'custom' && e.customType === commitment)?.data;
+      if (interrupted || ctx.mode !== 'tui' || !ctx.isProjectTrusted() || held(entries) ||
+          !ctx.isIdle() || ctx.hasPendingMessages() || intent?.state !== 'pending' || intent.url !== url)
+        return false;
+      const grant = JSON.parse(readFileSync(join(host, 'coordinator-grant'), 'utf8'));
+      if (!grant || grant.session !== ctx.sessionManager.getSessionId() || grant.file !== ctx.sessionManager.getSessionFile() ||
+          grant.url !== url || grant.prior !== intent.prior) return false;
+      prior = intent.prior;
+      pi.appendEntry(commitment, { ...intent, state: 'checking' });
+      pi.sendMessage({ customType: 'fixture-review-check', content: resume, display: true },
+        { triggerTurn: true, deliverAs: 'followUp' });
+      return true;
+    };
+  });
+}
 const session = await open({ cwd, manager, tools: saved ? ['list_peers', 'agent_send', 'verify_public'] : [],
-  extensions: [pi => pi.registerTool({
+  extensions: [followUp, pi => pi.registerTool({
     name: 'verify_public', label: 'Verify', description: 'Read only the assigned fictional PR',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     async execute() {
@@ -33,10 +63,13 @@ const session = await open({ cwd, manager, tools: saved ? ['list_peers', 'agent_
         reply === `${url} ${current}` && git('show', '-s', '--format=%P', current) === prior &&
         git('show', '-s', '--format=%an', current) === 'Fixture App' &&
         JSON.parse(git('show', `${current}:response.json`)).schemaVersion === 1 && head() === current;
-      return { content: [text(valid ? 'verified' : 'blocked')], details: {} };
+      const state = valid ? 'verified' : 'blocked';
+      pi.appendEntry(commitment, { state, url, prior });
+      return { content: [text(state)], details: {} };
     },
   })],
   next(message) {
+    turns++;
     if (!saved) return text('Follow-up pending.');
     const data = message.content[0].text;
     // Pi renders both extension input and mesh reports as user messages.
@@ -60,20 +93,22 @@ const session = await open({ cwd, manager, tools: saved ? ['list_peers', 'agent_
     return call('verify_public', {});
   },
 });
+const inputs = () => session.messages.filter(m => m.role === 'user').length;
+const initialInputs = inputs();
 const assignment = `Recheck ${url} after review of `;
-let prior;
 try {
   await session.prompt('/remote-pi');
   assert.ok(notes.some(n => n.includes('Joined local mesh')));
+  const dispatched = onJoined();
   if (!saved) {
-    await session.prompt(assignment + head());
-  } else {
-    const task = session.messages.find(m => m.role === 'user')?.content[0]?.text;
-    assert.ok(task?.startsWith(assignment));
-    prior = task.slice(assignment.length);
-    assert.match(prior, /^[a-f0-9]{40}$/);
-    assert.equal(session.messages.some(m => m.customType === 'remote-pi:mesh-message'), false);
-    await session.prompt(resume, { source: 'extension' });
+    assert.equal(dispatched, false);
+    const intent = { state: 'pending', url, prior: head() };
+    await session.prompt(assignment + intent.prior);
+    if (process.env.FIXTURE_SCENARIO !== 'offline coordinator text only') manager.appendCustomEntry(commitment, intent);
+    if (process.env.FIXTURE_SCENARIO === 'offline coordinator held') await session.prompt('/availability hold');
+    if (process.env.FIXTURE_SCENARIO === 'offline coordinator cancelled')
+      manager.appendCustomEntry(commitment, { ...intent, state: 'cancelled' });
+  } else if (dispatched) {
     const timeout = setTimeout(() => finish.reject(Error('No verified result or blocker after reconnect')), 5000);
     try { await finish.promise; } finally { clearTimeout(timeout); }
     await session.waitForIdle();
@@ -84,6 +119,9 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(delegation(manager.getBranch()), undefined);
   const inbox = session.messages.filter(m => m.customType === 'remote-pi:mesh-message');
-  assert.equal(inbox.length, saved ? 1 : 0);
-  process.stdout.write(JSON.stringify({ file: session.sessionFile, id: manager.getSessionId(), result, inbox: inbox[0]?.content }));
+  assert.equal(inbox.length, session.messages.filter(m => m.customType === 'fixture-review-check').length);
+  assert.ok(inbox.length <= 1);
+  const state = manager.getBranch().findLast(e => e.type === 'custom' && e.customType === commitment)?.data.state;
+  process.stdout.write(JSON.stringify({ file: session.sessionFile, id: manager.getSessionId(), result,
+    state, turns, newUserInputs: inputs() - initialInputs, inbox: inbox[0]?.content }));
 } finally { await quit(session); }
