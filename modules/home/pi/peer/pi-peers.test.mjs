@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +32,10 @@ test('pi-peers scopes stock remote-pi at launch, without changing plain Pi', t =
   const owner = first('owner'), worker = first('worker'), other = second('worker');
   // Capture the actual exec boundary without starting a live model.
   writeFileSync(join(dir, 'pi'), `#!/bin/sh\nprintf '%s\\n' "$REMOTE_PI_HOME" "$REMOTE_PI_DIRECT_CONFIG" "$@"\n`, { mode: 0o700 });
-  const launch = (cwd, ...args) => run(cwd, 'bash', launcher, ...args).split('\n');
+  const wrapper = join(dir, 'pi-peers');
+  const helper = fileURLToPath(new URL('./contribution-launch.py', import.meta.url));
+  writeFileSync(wrapper, `contribution_launcher=(python3 -I "$1"); shift\n${readFileSync(launcher, 'utf8')}`);
+  const launch = (cwd, ...args) => run(cwd, 'bash', wrapper, helper, ...args).split('\n');
   assert.throws(() => launch(owner), /remote-pi@0.7.0/);
   const pkg = join(dir, '.pi/remote-pi-local/agent/npm/node_modules/remote-pi');
   mkdirSync(join(pkg, 'dist'), { recursive: true });
@@ -57,6 +60,46 @@ test('pi-peers scopes stock remote-pi at launch, without changing plain Pi', t =
   assert.notEqual(launch(other, '--peer-group', 'another')[0], shared);
   assert.throws(() => launch(owner, '--peer-group', '../bad'), /Usage/);
   assert.throws(() => launch(seed), /managed worktree/);
+  // Only an installed personal pair can participate, never a project executable.
+  const profile = join(dir, '.pi/contribution');
+  const extension = join(profile, 'extension.ts');
+  const personal = join(dir, '.pi/agent/bin');
+  mkdirSync(personal, {recursive: true});
+  mkdirSync(profile, {mode: 0o700});
+  writeFileSync(extension, '', {mode: 0o600});
+  assert.deepEqual(launch(owner), [scope, config, ...args]);
+  const python = run(dir, 'python3', '-c', 'import sys; print(sys.executable)');
+  writeFileSync(join(profile, 'connect'), `#!${python} -I
+import json, os, secrets, socket, sys
+s = socket.socket(fileno=int(sys.argv[1]))
+s.settimeout(4)
+assert s.recv(32) == b'ready'
+s.sendall(json.dumps([secrets.token_hex(16), os.getcwd(), os.getenv('PROJECT_ONLY')]).encode())
+`, {mode: 0o700});
+  writeFileSync(join(personal, 'pi'), `#!${python} -I
+import json, os, socket, sys
+s = socket.socket(fileno=int(os.environ['PI_CONTRIBUTION_FD']))
+s.settimeout(4)
+s.sendall(b'ready')
+print(json.dumps([sys.argv[1:], json.loads(s.recv(4096)), os.getenv('PROJECT_ONLY')]))
+`, {mode: 0o700});
+  env.PROJECT_ONLY = 'workspace';
+  env.PI_CONTRIBUTION_FD = '900';
+  const launches = new Set();
+  for (const selection of [[], ['--continue'], ['--session', file]]) {
+    const [argv, [nonce, cwd, inherited], project] = JSON.parse(launch(owner, ...selection)[0]);
+    assert.deepEqual(argv, ['-e', extension, '-e', join(pkg, 'dist/index.js'), ...selection, '/remote-pi']);
+    assert.equal(cwd, '/');
+    assert.equal(inherited, null);
+    assert.equal(project, 'workspace');
+    launches.add(nonce);
+  }
+  assert.equal(launches.size, 3);
+  chmodSync(extension, 0o666);
+  assert.deepEqual(launch(owner), [scope, config, ...args]);
+  chmodSync(extension, 0o600);
+  env.PI_CONTRIBUTION = '0';
+  assert.deepEqual(launch(owner), [scope, config, ...args]);
   writeFileSync(join(pkg, 'package.json'), '{"name":"remote-pi","version":"0.8.0"}');
   assert.throws(() => launch(owner), /remote-pi@0.7.0/);
 });
