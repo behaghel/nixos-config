@@ -6,11 +6,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { checkout, delegation, version as sessionVersion } from '../goto-pr/park.ts';
+import { checkout, version as sessionVersion } from '../goto-pr/park.ts';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { check } from '../goto-pr/wake.mjs';
 
-import { call, quit as shutdown, text } from './sdk-fixture.mjs';
+import { call, delegation, quit as shutdown, text } from './sdk-fixture.mjs';
 
 const automatic = ['publisher interrupted', 'quit before readback'];
 const recipients = ['competing session', 'independent watch', 'changed checkout', 'revoked after quit'];
@@ -37,7 +37,7 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       const file = ctx.sessionManager.getSessionFile();
       if (file) parked.set(file, { tree: checkout(root), saved: sessionVersion(file), execution,
         ticket: !protectedReview || trial.mayPark(execution, ctx.sessionManager.getSessionId())
-          ? delegation(ctx.sessionManager.getBranch()) : undefined });
+          ? delegation(ctx.sessionManager.getBranch(), checkout(root).head) : undefined });
     });
     pi.events.on('pi-prs:state', ({ pullRequest }) => {
       if (pullRequest?.watching) activeHeads.push([pullRequest.target.url, pullRequest.headRefOid]);
@@ -133,7 +133,7 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
     if (offline) writeFileSync(join(trial.host, 'coordinator-grant'), JSON.stringify({
       session: offline.id, file: offline.file, url: trial.url, prior: first,
     }));
-    let feedback = trial.review();
+    trial.review();
     let resumed, requestId;
     const reviewResponse = message => {
       const data = message.content[0]?.text;
@@ -153,7 +153,7 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       let execution;
       const { saved, tree, ticket, execution: previous } = parked.get(file);
       const { head } = tree;
-      return check({ ...ticket, head }, {
+      return check({ attention: ticket?.ticket, cwd: root }, {
         unchanged: () => sessionVersion(file) === saved,
         matching: () => sdk.SessionManager.open(file).getSessionId() === id &&
           tree.head === head && isDeepStrictEqual(checkout(root), tree),
@@ -164,8 +164,7 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
           execution = trial.renew(previous, id, ticket.target.url, head);
           return !!execution;
         },
-        observe: async () => ({ ci: { open: true, headRefOid: trial.head, failures: [] }, feedback }),
-        samePR: async () => ({ matches: trial.url === ticket.target.url, conflicting: false }),
+        attention: trial.attention,
         launch: async () => {
           resumed = await start(root, reviewResponse, file, execution);
         },
@@ -391,7 +390,7 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       assert.equal(parked.get(file).tree.head, head, 'adopt before parking the watch');
       assert.equal(git('rev-parse', 'HEAD^').toString().trim(), first);
       assert.equal(await wake(), 'waiting', 'old review must not wake A');
-      feedback = trial.review('r2');
+      trial.review('r2');
       activeHeads.length = 0;
       assert.equal(await wake(), 'launched');
       assertOwner(resumed);
@@ -410,7 +409,7 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
     }
     assert.equal(git('rev-parse', 'HEAD').toString().trim(), first, 'reply lost before adoption');
     await quit(resumed);
-    assert.equal(await wake(), 'head differs');
+    assert.equal(await wake(), 'waiting', 'a moved head must not wake the checkout');
 
     // Explicit harness restart, not an automatic wake of a stale checkout.
     if (scenario === 'lost review grant') trial.revokeReview();

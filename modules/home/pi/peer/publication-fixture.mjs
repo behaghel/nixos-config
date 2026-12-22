@@ -2,7 +2,8 @@
 // neither a matching Git object nor a Pi report proves who wrote a remote ref.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { delegation } from '../goto-pr/park.ts';
+import { delegation } from './sdk-fixture.mjs';
+import { loadAttention } from '../goto-pr/park.ts';
 import { registerAvailability } from '../goto-pr/availability.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -177,7 +178,7 @@ export async function publicationTrial(t, cwd, scenario, agentDir, { restart, be
   // Mock only the watcher's Git/GitHub transport. A second PR at the same
   // commit must still be rejected by the installed targeted watch command.
   const result = v => ({ code: 0, stderr: '', stdout: typeof v === 'string' ? v : JSON.stringify(v) });
-  async function exec(cmd, args) {
+  async function exec(cmd, args, options, background = false) {
     if (cmd === 'git') return result(args.includes('symbolic-ref') ? 'producer' : args.includes('rev-parse')
       ? 'origin/producer' : 'remote.origin.url https://github.com/sample/demo.git');
     assert.equal(cmd, 'gh');
@@ -189,7 +190,7 @@ export async function publicationTrial(t, cwd, scenario, agentDir, { restart, be
       headRepositoryOwner: { login: 'sample' }, headRefOid: remote('rev-parse', 'refs/heads/producer'),
       viewerDidAuthor: false, isCrossRepository: false, mergeStateStatus: 'CLEAN', statusCheckRollup: [] };
     if (args[0] === 'pr') return result(meta);
-    if (comment && scenario === 'withdraw during delivery') save('review-owner', null);
+    if (!background && comment && scenario === 'withdraw during delivery') save('review-owner', null);
     return result({ data: { repository: { open: { nodes: [meta] }, pullRequests: { nodes: [meta] },
       pullRequest: { state: 'OPEN', reviewThreads: { nodes: comment ? [{ isResolved: false, path: 'response.json',
         comments: { nodes: [comment] } }] : [], pageInfo: { hasNextPage: false } } } } } });
@@ -204,6 +205,8 @@ export async function publicationTrial(t, cwd, scenario, agentDir, { restart, be
       save('review-owner', { session: owner.session, url });
     },
     original, host,
+    attention: (ticket, cwd) => loadAttention(join(agentDir, 'git/github.com/behaghel/pi-prs'))
+      .checkAttention(ticket, cwd, (cmd, args, opts) => exec(cmd, args, opts, true)),
     get deferredFeedback() { return deferredFeedback; },
     get lateBlocks() { return lateBlocks; },
     renew(previous, session, target, head) {

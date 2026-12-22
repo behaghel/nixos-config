@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { createRequire } from "node:module";
 import { registerAvailability } from "./availability.ts";
-import { parkedWatches } from "./park.ts";
+import { loadAttention } from "./park.ts";
 
 const options = { skip: !process.env.PI_PR_WAKE_SMOKE, timeout: 15000 };
 
@@ -283,7 +283,11 @@ async function exercise(t, scenario) {
     created,
     JSON.stringify(session.state.messages.find((m) => m.role === "toolResult")?.content),
   );
-  const active = () => parkedWatches(session.sessionManager.getBranch(), "acme/repo").map(w => w.target.url);
+  const provider = loadAttention(dir);
+  assert.ok(provider);
+  const active = () => provider.captureAttention(session.sessionManager.getBranch(), {
+    repository: "acme/repo", head, branch: "feature",
+  })?.watches.map(w => w.target.url) ?? [];
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(errors, []);
   assert.equal(commands, 0);

@@ -76,7 +76,7 @@ To exercise the installed Pi SDK, run `devenv -q shell -- env PI_PEER_SMOKE=1 no
 
 ## Publication and review rehearsal
 
-For the optional publication rehearsal, also set `PI_PEER_PUBLISHER` to the absolute path of `tests/publication-recovery-fixture.mjs` from the separate #154 experiment at `578f599`. This input is not distributed here; the test checks its digest before use. The [pi-prs fork](../goto-pr/README.md) must support targeted watches and synchronous availability checks. Without the input the publication cases skip. The fixture supplies independent synthetic submission and review grants before the assignment, runs the publisher against a disposable file-only Git remote, and substitutes Git/GitHub responses for native watch discovery. It does not install a publisher or enforce exclusive ownership outside the test.
+For the optional publication rehearsal, also set `PI_PEER_PUBLISHER` to the absolute path of `tests/publication-recovery-fixture.mjs` from the separate #154 experiment at `578f599`. This input is not distributed here; the test checks its digest before use. The [pi-prs fork](../goto-pr/README.md) must support targeted watches, synchronous availability checks and attention protocol 1. Without the input the publication cases skip. The fixture supplies independent synthetic submission and review grants before the assignment, runs the publisher against a disposable file-only Git remote, and substitutes Git/GitHub responses for native watch discovery. It does not install a publisher or enforce exclusive ownership outside the test.
 
 Run the complete controlled path with the profile above and an absolute fixture path:
 

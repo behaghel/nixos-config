@@ -83,9 +83,8 @@ enabled = false
   run('git', '-C', cwd, 'remote', 'set-url', 'origin', 'https://github.com/sample/demo.git');
   const head = run('git', '-C', cwd, 'rev-parse', 'HEAD').trim();
   const target = { host: 'github.com', owner: 'sample', name: 'demo', number: 7, url: 'https://github.com/sample/demo/pull/7' };
-  mkdirSync(join(agent, 'npm/node_modules'), { recursive: true });
-  symlinkSync(join(installed, 'install'), join(agent, 'install'));
-  symlinkSync(join(installed, 'npm/node_modules/pi-prs'), join(agent, 'npm/node_modules/pi-prs'));
+  mkdirSync(join(agent, 'git/github.com/behaghel'), { recursive: true });
+  symlinkSync(join(installed, 'git/github.com/behaghel/pi-prs'), join(agent, 'git/github.com/behaghel/pi-prs'));
   const meta = { number: target.number, url: target.url, headRefOid: head, state: 'OPEN',
     mergeStateStatus: 'CLEAN', headRepositoryOwner: { login: target.owner }, statusCheckRollup: [] };
   const thread = { isResolved: false, path: 'README.md', comments: { nodes: [{ id: 'r1', author: { login: 'reviewer' },
@@ -140,7 +139,7 @@ exec "${process.execPath}" "$PI_DIST/cli.js" --offline --no-tools --no-extension
   assert.equal(saved.file, file);
   assert.equal(saved.socket, socket);
   assert.equal(saved.head, head);
-  assert.equal(saved.target.url, target.url);
+  assert.equal(saved.attention.watches[0].target.url, target.url);
   const wake = () => run(process.execPath, join(import.meta.dirname, 'wake.mjs'));
   const log = () => readFileSync(join(tickets, 'wake.log'), 'utf8');
   // A different session in the checkout must neither inherit the review nor
