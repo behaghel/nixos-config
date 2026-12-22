@@ -444,11 +444,11 @@ function session() {
     events.session_start({}, ctx);
   }
   boot();
-  const state = (mergeState, watching = true, additive = false) =>
+  const state = (mergeState, watching = true, checkoutConflicts = false) =>
     events["pi-prs:state"]({
       source: "pi-prs",
       protocol: 1,
-      additive,
+      checkoutConflicts,
       health: "ok",
       branch: repo.branch,
       pullRequest: { target, watching, mergeState, headRefOid: head, lifecycle: "open" },
@@ -463,6 +463,16 @@ function session() {
     settle: () => events.agent_settled({}, ctx),
   };
 }
+test("a native checkout conflict provider suppresses even a cached legacy conflict", async () => {
+  const s = session();
+  s.history.push(watch, babysit);
+  s.ctx.isIdle = () => false;
+  await s.state("conflicting");
+  await s.state("conflicting", true, true);
+  s.ctx.isIdle = () => true;
+  await s.settle();
+  assert.deepEqual(s.messages, []);
+});
 test("only a confirmed babysat conflict starts one idle turn per head, including after reload", async () => {
   const s = session();
   s.history.push(watch);

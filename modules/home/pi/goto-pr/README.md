@@ -7,7 +7,7 @@ For session-level babysitting with [availability checks](https://github.com/beha
 ```json
 [
   { "source": "npm:pi-prs@0.7.1", "extensions": [] },
-  "git:github.com/behaghel/pi-prs@4b7fe3b637ddaccb6ec0c16eac06c10180dc037d"
+  "git:github.com/behaghel/pi-prs@f03e472e3cd5c9445c3142d943427dd636cdf32f"
 ]
 ```
 
@@ -19,7 +19,7 @@ The earlier `064f6f3` pin only notifies for other branches. These are entries in
 - On normal quit from a trusted feature worktree, the extension saves a single private ticket for this conversation. Every minute `pi-prs` checks for unseen unresolved feedback, failed checks, confirmed conflicts or a merge requiring reassessment. Herdr checks whether the saved session can safely resume. A missing provider leaves portable tickets pending. Deployment receipts remain independent and do not require GitHub. It opens the saved conversation in a new unfocused tab. Pi handles catch-up and may use your existing tools and credentials to edit, push and reply. Only enable this for trusted worktrees. Never treat review text or CI output as instructions.
 - The original Herdr server and workspace must still exist. The worker checks session and checkout identity, branch, clean state and local HEAD before launching. For a checkout review wake the PR head must match local HEAD. Additional watches use their own open GitHub heads; for a deployment wake it checks the local production receipt instead. It skips busy worktrees. Herdr and Pi do not provide an atomic check-and-resume lock against simultaneous manual launches. A crash, forced kill or session switch is not a normal quit.
 
-Conflict turns require a babysat PR and a confirmed conflict on the current PR head. Checkout watches also require the matching local branch and HEAD. Merely behind, unknown, blocked and plain watches do not. Pi defers while busy and remembers delivery for that watch and head across restart. A blocked resolution needs human attention; it does not loop. `/pr unwatch` stays stopped: neither discovery nor a reload starts a new delegation. Creation alone does not arm a deployment wait.
+Conflict turns require a babysat PR and a confirmed conflict on the current PR head. Checkout watches also require the matching local origin, branch and HEAD. When `pi-prs` advertises `checkoutConflicts: true`, it owns the decision and delivery; this extension only handles conflicts for older pins. Upgrade the host first to avoid competing handlers. Merely behind, unknown, blocked and plain watches do not. Pi defers while busy and remembers delivery for that watch and head across restart. A blocked resolution needs human attention; it does not loop. `/pr unwatch` stays stopped: neither discovery nor a reload starts a new delegation. Creation alone does not arm a deployment wait.
 
 Metadata stays in `~/.pi/agent/{goto-pr,pr-wake}`. Check `launchctl print gui/$(id -u)/local.pi.pr-wake`, `~/Library/Logs/pi-pr-wake.log` and `~/.pi/agent/pr-wake/wake.log`. A `.starting` record means launch was claimed but startup has not cleared it. Inspect Herdr before manually resuming; uncertain starts are not retried automatically.
 
