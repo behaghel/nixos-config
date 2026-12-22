@@ -82,6 +82,17 @@ function fixture(confirm = true) {
   };
 }
 
+test("availability cannot override an earlier veto or send the rejected review for triage", async () => {
+  const h = fixture();
+  const rejected = { ...review, allowed: false };
+  assert.equal(h.offer(rejected), false);
+  h.local.branch = "other";
+  assert.equal(h.offer({ ...rejected, sessionWatch: true }), false);
+  await h.run("triage on");
+  assert.equal(h.offer(rejected), false);
+  assert.equal(h.requests.length, 0);
+});
+
 test("hold names its limits without a participating watcher; resume does not opt into a model", async () => {
   const h = fixture();
   await h.run("hold");

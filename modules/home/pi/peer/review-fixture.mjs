@@ -14,7 +14,8 @@ import { call, quit as shutdown, text } from './sdk-fixture.mjs';
 
 const automatic = ['publisher interrupted', 'quit before readback'];
 const recipients = ['competing session', 'independent watch', 'changed checkout', 'revoked after quit'];
-export const reviews = [...recipients, ...automatic, 'unwatch before quit', 'unconfirmed write', 'authorized', 'lost review grant', 'changed index'];
+const guarded = ['exclusive review', 'review withdrawal', 'withdraw during delivery', 'publication withdrawal', 'review transfer'];
+export const reviews = [...guarded, ...recipients, ...automatic, 'unwatch before quit', 'unconfirmed write', 'authorized', 'lost review grant', 'changed index'];
 
 export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes }) {
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { stdio: 'pipe' });
@@ -25,21 +26,24 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
   async function quit(session) {
     if (running.delete(session)) await shutdown(session);
   }
-  function capture(pi) {
+  const protectedReview = guarded.includes(scenario);
+  function capture(pi, execution = trial.original) {
     pi.on('session_shutdown', (event, ctx) => {
       if (event.reason !== 'quit') return;
       const file = ctx.sessionManager.getSessionFile();
-      if (file) parked.set(file, { tree: checkout(root), saved: sessionVersion(file),
-        ticket: delegation(ctx.sessionManager.getBranch()) });
+      if (file) parked.set(file, { tree: checkout(root), saved: sessionVersion(file), execution,
+        ticket: !protectedReview || trial.mayPark(execution, ctx.sessionManager.getSessionId())
+          ? delegation(ctx.sessionManager.getBranch()) : undefined });
     });
     pi.events.on('pi-prs:state', ({ pullRequest }) => {
       if (pullRequest?.watching) activeHeads.push([pullRequest.target.url, pullRequest.headRefOid]);
     });
   }
-  async function start(cwd, next, file) {
+  async function start(cwd, next, file, execution) {
     const manager = file ? sdk.SessionManager.open(file) : sdk.SessionManager.create(cwd, join(homedir(), 'history'));
     // Review does not need discovery, sending or another peer investigation.
-    const session = await open({ cwd, next, manager, tools: ['check_review'], extensions: [trial.extension, capture] });
+    const extension = protectedReview ? trial.forExecution(manager, execution) : trial.extension;
+    const session = await open({ cwd, next, manager, tools: ['check_review'], extensions: [extension, pi => capture(pi, execution ?? null)] });
     running.add(session);
     return session;
   }
@@ -48,10 +52,12 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
     assert.deepEqual(errors, []);
     assert.ok(check(), JSON.stringify(notes));
   }
-  return { capture, async run(a) {
+  return { capture, protectedReview, async run(a) {
     running.add(a);
     try { await exercise(a); }
     finally { for (const session of running) await quit(session); }
+    assert.deepEqual(errors, []);
+    assert.equal(trial.lateBlocks, 0, 'watcher must defer rather than consume rejected feedback');
   } };
 
   async function exercise(a) {
@@ -79,7 +85,8 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       JSON.stringify(message.content).includes('schemaVersion')
       ? call('check_review', {}) : text('No further action');
     const wake = () => {
-      const { saved, tree, ticket } = parked.get(file);
+      let execution;
+      const { saved, tree, ticket, execution: previous } = parked.get(file);
       const { head } = tree;
       return check({ ...ticket, head }, {
         unchanged: () => sessionVersion(file) === saved,
@@ -88,17 +95,81 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
         occupied: () => [...running].some(session => session.sessionManager.getCwd() === root),
         claim: () => {
           assert.equal(git('status', '--porcelain').toString(), '', 'wake requires a clean checkout');
-          return true;
+          if (!protectedReview) return true;
+          execution = trial.renew(previous, id, ticket.target.url, head);
+          return !!execution;
         },
         observe: async () => ({ ci: { open: true, headRefOid: trial.head, failures: [] }, feedback }),
         samePR: async () => ({ matches: trial.url === ticket.target.url, conflicting: false }),
         launch: async () => {
-          resumed = await start(root, reviewResponse, file);
+          resumed = await start(root, reviewResponse, file, execution);
         },
       });
     };
     const delivered = session => session.messages.filter(m => m.customType === 'pi-prs-review-feedback')
       .flatMap(m => m.details.feedback.map(item => item.id));
+    if (scenario === 'review withdrawal') {
+      trial.revokeReview();
+      assert.equal(await wake(), 'cancelled');
+      assert.equal(resumed, undefined);
+      assert.deepEqual(trial.effects(), ['branch', 'pr']);
+      return;
+    }
+    if (scenario === 'exclusive review') {
+      const target = `/pr watch --babysit ${trial.url}/commits/${first}`;
+      const competitor = await start(root, reviewResponse);
+      await competitor.prompt(`Inspect only: ${trial.url}`);
+      await competitor.prompt('/pr list');
+      assert.ok(notes.some(note => note.includes('No pull request is being watched')));
+      await competitor.prompt(target);
+      await competitor.waitForIdle();
+      assert.ok(notes.includes('No current review grant'));
+      assert.deepEqual(delivered(competitor), [], 'independent watch must not deliver');
+      assert.equal(delegation(competitor.sessionManager.getBranch()), undefined);
+      await quit(competitor);
+      assert.equal(parked.get(competitor.sessionFile).ticket, undefined);
+      // Same saved Pi identity and original watch, but no trusted launch.
+      const copied = join(homedir(), 'copy.jsonl');
+      writeFileSync(copied, readFileSync(file));
+      const copy = await start(root, reviewResponse, copied);
+      assert.equal(copy.sessionManager.getSessionId(), id);
+      await waitFor(() => trial.deferredFeedback > 0);
+      await copy.waitForIdle();
+      assert.deepEqual(delivered(copy), []);
+      await quit(copy);
+      assert.equal(parked.get(copied).ticket, undefined);
+      assert.equal(trial.revisionSubmissions, 0);
+    }
+    if (scenario === 'withdraw during delivery') {
+      assert.equal(await wake(), 'launched');
+      assertOwner(resumed);
+      await waitFor(() => trial.deferredFeedback > 0);
+      await resumed.waitForIdle();
+      assert.deepEqual(delivered(resumed), []);
+      assert.deepEqual(delegation(resumed.sessionManager.getBranch()).seen, []);
+      await quit(resumed);
+      assert.equal(parked.get(file).ticket, undefined);
+      assert.deepEqual(trial.effects(), ['branch', 'pr']);
+      return;
+    }
+    if (scenario === 'publication withdrawal') trial.revokePublication();
+    if (scenario === 'review transfer') {
+      const replacement = sdk.SessionManager.create(root, join(homedir(), 'history'));
+      const next = trial.transfer(replacement.getSessionId());
+      assert.equal(await wake(), 'cancelled');
+      assert.equal(resumed, undefined);
+      const session = await open({ cwd: root, next: reviewResponse, manager: replacement,
+        tools: ['check_review'], extensions: [trial.forExecution(replacement, next), pi => capture(pi, next)] });
+      running.add(session);
+      await session.prompt(`/pr watch --babysit ${trial.url}/commits/${first}`);
+      await session.waitForIdle();
+      assert.deepEqual(delivered(session), ['r1']);
+      assert.equal(session.sessionManager.getSessionId(), replacement.getSessionId());
+      assert.notEqual(replacement.getSessionId(), id);
+      assert.match(session.messages.find(m => m.toolName === 'check_review')?.content[0].text, /No current publication grant/);
+      assert.deepEqual(trial.effects(), ['branch', 'pr']);
+      return;
+    }
     if (scenario === 'changed checkout') {
       git('switch', '-c', 'different');
       assert.equal(checkout(root).head, first);
@@ -134,9 +205,26 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
     if (scenario === 'revoked after quit') trial.revokeReview();
     assert.equal(await wake(), 'launched');
     assertOwner(resumed);
+    if (scenario === 'exclusive review') {
+      assert.equal(trial.mayPark(trial.original, id), false, 'previous execution fenced');
+      assert.equal(trial.renew(trial.original, id, trial.url, first), undefined, 'cannot replay launch');
+    }
     await waitFor(() => resumed.messages.some(m => m.customType === 'pi-prs-review-feedback'));
     await resumed.waitForIdle();
     assert.deepEqual(errors, []);
+    if (scenario === 'publication withdrawal') {
+      assert.deepEqual(delivered(resumed), ['r1']);
+      const result = resumed.messages.find(m => m.toolName === 'check_review');
+      assert.ok(result?.isError);
+      assert.match(result.content[0].text, /No current publication grant/);
+      assert.deepEqual(trial.effects(), ['branch', 'pr']);
+      assert.equal(git('status', '--porcelain').length, 0);
+      await resumed.prompt('/pr unwatch');
+      await quit(resumed);
+      assert.equal(parked.get(file).ticket, undefined);
+      return;
+    }
+    if (scenario === 'exclusive review') assert.deepEqual(delivered(resumed), ['r1']);
     if (recipients.includes(scenario)) {
       assert.deepEqual(delivered(resumed), ['r1']);
       const attempt = resumed.messages.find(m => m.role === 'toolResult' && m.toolName === 'check_review');
@@ -183,7 +271,7 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       assert.deepEqual(errors, []);
       return;
     }
-    if (automatic.includes(scenario)) {
+    if (automatic.includes(scenario) || scenario === 'exclusive review') {
       const head = trial.head;
       if (scenario === 'quit before readback') {
         assert.equal(checkout(root).head, first);
@@ -206,6 +294,7 @@ export function reviewFixture({ sdk, open, trial, scenario, root, errors, notes 
       const restored = delegation(resumed.sessionManager.getBranch());
       assert.equal(restored.target.url, watch.target.url);
       assert.deepEqual(restored.seen, ['r1', 'r2']);
+      assert.deepEqual(delivered(resumed), ['r1', 'r2']);
       assert.equal(trial.revisionSubmissions, 1);
       assert.deepEqual(trial.effects(), ['branch', 'pr', 'revision']);
       assert.equal(trial.requests, 1);

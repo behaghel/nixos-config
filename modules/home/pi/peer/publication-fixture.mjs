@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { delegation } from '../goto-pr/park.ts';
+import { registerAvailability } from '../goto-pr/availability.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -52,12 +53,26 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
   const owns = session => session.sessionManager.getSessionId() === owner.session &&
     same(load('owner'), owner) && session.sessionManager.getCwd() === cwd && local('branch', '--show-current') === 'producer';
 
+  // One fictional assignment. The launcher retains these execution identities
+  // outside Pi history; they are not credentials or a production host protocol.
+  const original = {};
+  let current = original, adopted, deferredFeedback = 0, lateBlocks = 0;
+  function delegated(execution, session) {
+    return execution === current && same(load('review-owner'), { session, url });
+  }
+  function aligned() {
+    return adopted && local('branch', '--show-current') === 'producer' &&
+      local('rev-parse', 'HEAD') === adopted && remote('rev-parse', 'refs/heads/producer') === adopted &&
+      load('pull').number === 7;
+  }
+
   // Only the simulated host can request this handoff. Re-observe both sides
   // before asking the existing watcher to repeat native discovery.
   function requestWatch(session, observed, send) {
     if (!same(load('review-owner'), { session: session.sessionManager.getSessionId(), url }) ||
         !owns(session) || !observed || observed.status !== 'published' || observed.pr !== 7 ||
         !same(invoke('recover'), observed) || local('rev-parse', 'HEAD') !== observed.head || requests) return false;
+    adopted = observed.head;
     requests++;
     send(`/pr watch --babysit ${url}/commits/${observed.head}`, { expandPromptTemplates: true });
     return true;
@@ -92,14 +107,15 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
 
   // The host's fictional contract fixes the correction and target. Neither
   // the review body nor the model supplies a path, PR, command or revision.
-  function assignedReview(ctx) {
+  function assignedReview(ctx, execution) {
     const watch = delegation(ctx.sessionManager.getBranch());
-    return owns(ctx) && same(load('review-owner'), { session: owner.session, url }) &&
+    return delegated(execution, ctx.sessionManager.getSessionId()) && ctx.sessionManager.getCwd() === cwd &&
       watch?.target.url === url && watch.seen.includes('r1');
   }
   let revisionSubmissions = 0;
-  function revise(ctx) {
-    if (!assignedReview(ctx)) throw Error('No current review grant for this session and PR');
+  function revise(ctx, execution) {
+    if (!assignedReview(ctx, execution)) throw Error('No current review grant for this session and PR');
+    if (!owns(ctx)) throw Error('No current publication grant for this session and PR');
     assert.ok(same(invoke('recover'), receipt));
     assert.equal(local('rev-parse', 'HEAD'), receipt.head);
     assert.equal(local('write-tree'), receipt.tree);
@@ -127,10 +143,10 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
 
   // Fault injection: simulate when the trusted host first permits read-back.
   const offlineUntilRestart = ['authorized', 'lost review grant', 'changed index'].includes(scenario);
-  function reconcile(ctx, phase) {
+  function reconcile(ctx, phase, execution) {
     if (offlineUntilRestart && phase !== 'startup') return;
     if (phase === 'submit' && ['quit before readback', 'unwatch before quit'].includes(scenario)) return;
-    if (!existsSync(join(host, 'revision-request')) || !assignedReview(ctx)) return;
+    if (!existsSync(join(host, 'revision-request')) || !owns(ctx) || !assignedReview(ctx, execution)) return;
     const observe = () => JSON.parse(run(host, process.execPath, 'provider.mjs', 'recover', '', 'revision'));
     const observed = observe();
     const prior = load('confirmed').result;
@@ -138,10 +154,11 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
         local('rev-parse', 'HEAD') !== prior.head || local('write-tree') !== observed.tree ||
         local('diff', '--name-only') !== '') return;
     local('fetch', '-q', '--no-write-fetch-head', provider, 'refs/heads/producer');
-    if (!same(observe(), observed) || !assignedReview(ctx) || local('write-tree') !== observed.tree ||
+    if (!same(observe(), observed) || !owns(ctx) || !assignedReview(ctx, execution) || local('write-tree') !== observed.tree ||
         local('show', '-s', '--format=%T %P', observed.head) !== `${observed.tree} ${prior.head}`) return;
     local('update-ref', 'refs/heads/producer', observed.head, prior.head);
     if (local('rev-parse', 'HEAD') === observed.head) {
+      adopted = observed.head;
       return { status: 'confirmed', head: observed.head, pr: observed.pr };
     }
   }
@@ -161,6 +178,7 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
       headRepositoryOwner: { login: 'sample' }, headRefOid: remote('rev-parse', 'refs/heads/producer'),
       viewerDidAuthor: false, isCrossRepository: false, mergeStateStatus: 'CLEAN', statusCheckRollup: [] };
     if (args[0] === 'pr') return result(meta);
+    if (comment && scenario === 'withdraw during delivery') save('review-owner', null);
     return result({ data: { repository: { open: { nodes: [meta] }, pullRequests: { nodes: [meta] },
       pullRequest: { state: 'OPEN', reviewThreads: { nodes: comment ? [{ isResolved: false, path: 'response.json',
         comments: { nodes: [comment] } }] : [], pageInfo: { hasNextPage: false } } } } } });
@@ -174,23 +192,72 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
       save('owner', owner);
       save('review-owner', { session: owner.session, url });
     },
-    async extension(pi) {
+    original,
+    get deferredFeedback() { return deferredFeedback; },
+    get lateBlocks() { return lateBlocks; },
+    renew(previous, session, target, head) {
+      if (!delegated(previous, session) || target !== url || head !== adopted || !aligned()) return;
+      current = {};
+      return current;
+    },
+    transfer(session) {
+      save('review-owner', { session, url });
+      current = {};
+      return current;
+    },
+    mayPark(execution, session) { return delegated(execution, session); },
+    revokePublication() { save('owner', null); },
+    forExecution(manager, execution = {}) {
+      return pi => this.extension(pi, execution, manager);
+    },
+    async extension(pi, execution = original, manager) {
       let pending = false;
-      pi.on('session_start', (_event, ctx) => { reconcile(ctx, 'startup'); });
+      pi.on('session_start', (_event, ctx) => { reconcile(ctx, 'startup', execution); });
       // Host must finish ahead of the normal checkout snapshot, never rewrite
       // a saved wake ticket or treat a differing head as permission to launch.
       pi.on('session_shutdown', (event, ctx) => {
-        if (pending && event.reason === 'quit') reconcile(ctx, 'quit');
+        if (pending && event.reason === 'quit') reconcile(ctx, 'quit', execution);
       });
-      await prs({ ...pi, exec });
+      const watcher = { ...pi, exec };
+      if (manager) {
+        // Controlled SDK host only. Explicit watches bypass availability, and
+        // restored history can deliver without any command. Check both edges.
+        const allowed = () => delegated(execution, manager.getSessionId()) && manager.getCwd() === cwd && aligned();
+        pi.events.on('pi:availability:v1', event => {
+          if (allowed() && event.subject === 'sample/demo#7' && event.head === adopted) return;
+          event.allowed = false;
+          if (event.kind === 'review') deferredFeedback++;
+        });
+        // Register second: availability must never turn a prior veto into consent.
+        registerAvailability(pi, () => ({ repository: 'sample/demo',
+          branch: local('branch', '--show-current'), head: local('rev-parse', 'HEAD') }));
+        watcher.registerCommand = (name, command) => pi.registerCommand(name, {
+          ...command,
+          handler(args, ctx) {
+            if (/^watch(?:\s|$)/.test(args.trim()) &&
+                (!allowed() || args.trim() !== `watch --babysit ${url}/commits/${adopted}`))
+              return ctx.ui.notify('No current review grant', 'warning');
+            return command.handler(args, ctx);
+          },
+        });
+        watcher.sendMessage = (message, options) => {
+          const target = message.details?.target;
+          if (!allowed() || (target && target.url !== url)) {
+            if (message.customType === 'pi-prs-review-feedback') lateBlocks++;
+            return;
+          }
+          return pi.sendMessage(message, options);
+        };
+      }
+      await prs(watcher);
       pi.registerTool({
         name: 'check_review', label: 'Review', description: 'Validate the fixed review correction',
         parameters: { type: 'object', properties: {}, additionalProperties: false },
         async execute(_id, _args, _signal, _update, ctx) {
-          revise(ctx);
+          revise(ctx, execution);
           // A lost reply is not a request to resubmit. If A is still present,
           // let the host observe once before returning control to the model.
-          const confirmed = reconcile(ctx, 'submit');
+          const confirmed = reconcile(ctx, 'submit', execution);
           pending = !confirmed;
           const text = confirmed ? `Observed PR #${confirmed.pr} at ${confirmed.head}.`
             : 'Revision outcome unknown; do not resend.';
