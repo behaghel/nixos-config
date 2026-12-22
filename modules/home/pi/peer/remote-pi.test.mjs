@@ -2,13 +2,13 @@
 // process gets a disposable checkout, a scripted model and a shared test HOME.
 import assert from 'node:assert/strict';
 import { execFileSync, fork } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { delegation } from '../goto-pr/park.ts';
 import { compatibilityTool } from './compatibility-fixture.mjs';
-import { reviewFixture, reviews } from './review-fixture.mjs';
+import { forced, reviewFixture, reviews } from './review-fixture.mjs';
 import { call, quit, sdkFixture, text } from './sdk-fixture.mjs';
 
 const question = 'Which response field does the importer require?';
@@ -27,8 +27,21 @@ async function runPi(role) {
   let trial, recovery;
   if (process.env.PI_PEER_PUBLISHER && role === 'owner') {
     const { publicationTrial } = await import('./publication-fixture.mjs');
-    trial = await publicationTrial({ after: fn => cleanups.push(fn) }, cwd, scenario || 'mesh', process.env.FIXTURE_AGENT);
+    const restart = process.env.FIXTURE_RESTART && JSON.parse(process.env.FIXTURE_RESTART);
+    trial = await publicationTrial({ after: fn => cleanups.push(fn) }, cwd, scenario || 'mesh', process.env.FIXTURE_AGENT, {
+      restart,
+      beforeVerification: !restart && forced.includes(scenario) ? async () => {
+        process.send('before verification');
+        await new Promise(() => {}); // The parent kills this process. No quit hooks.
+      } : undefined,
+    });
     if (scenario) recovery = reviewFixture({ sdk, open, trial, scenario, root: cwd, errors, notes });
+    if (restart) {
+      const outcome = await recovery.restore(restart);
+      process.on('message', command => { if (command === 'quit') process.exit(0); });
+      process.send({ ...outcome, review: scenario, errors, effects: trial.effects(), submissions: trial.revisionSubmissions });
+      return;
+    }
   }
   // This is a scripted, closed-world fixture, not authentication. 0.7.0
   // renders mesh envelopes as custom message text without structured details.
@@ -111,7 +124,11 @@ async function runPi(role) {
       if (!recovery) return process.send(report);
       setImmediate(async () => {
         await session.waitForIdle();
+        if (forced.includes(scenario)) process.send({ checkpoint: {
+          report, file: session.sessionFile, id: session.sessionManager.getSessionId(), host: trial.host,
+        } });
         await recovery.run(session);
+        assert.ok(!forced.includes(scenario), 'owner survived the interruption point');
         process.send({ ...report, review: scenario });
       });
     }
@@ -162,33 +179,53 @@ if (process.send && process.env.FIXTURE_ROLE) {
   writeFileSync(join(owner, 'response.json'), '{"displayName":"Ada"}');
   const busy = Promise.withResolvers(), ack = Promise.withResolvers(), done = Promise.withResolvers();
   const reports = {};
-  // IPC only controls the scripted busy/quit boundaries and observes effects.
-  // Pi's native agent_send carries the question, finding and reply ID.
-  function start(role, cwd) {
+  // IPC controls the simulated launcher and observes effects. Only native
+  // agent_send carries the question, finding and reply ID between Pi sessions.
+  let original, checkpoint, interrupted = false;
+  function start(role, cwd, restart) {
     const child = fork(import.meta.filename, [], { cwd, execArgv: [], env: {
       PATH: process.env.PATH, HOME: home, TMPDIR: home, REMOTE_PI_HOME: home,
       REMOTE_PI_DIRECT_CONFIG: JSON.stringify({ agent_name: role, auto_start_relay: false }),
       FIXTURE_EXTENSION: join(pkg, 'dist/index.js'), FIXTURE_ROLE: role, FIXTURE_SDK: sdk,
       FIXTURE_AGENT: join(homedir(), '.pi/agent'), PI_PEER_PUBLISHER: process.env.PI_PEER_PUBLISHER,
       FIXTURE_REVIEW: review ? scenario : '',
+      FIXTURE_RESTART: restart && JSON.stringify(restart),
     } });
     children.push(child);
     child.on('message', m => {
       if (m === 'busy') busy.resolve();
       else if (m.ack) ack.resolve(m.ack);
-      else {
+      else if (child === original && m.checkpoint && forced.includes(scenario)) checkpoint = m.checkpoint;
+      else if (child === original && checkpoint && m === 'before verification') {
+        interrupted = child.kill('SIGKILL');
+      } else {
         reports[role] = m;
         if (reports.owner && reports.worker) done.resolve();
       }
     });
-    child.once('exit', code => {
-      if (code !== 0) done.reject(Error(`${role} exited ${code}`));
+    child.once('exit', (code, signal) => {
+      if (signal === 'SIGKILL' && child === original && interrupted) {
+        try {
+          const { host, id, file } = checkpoint;
+          assert.equal(dirname(realpathSync(host)), realpathSync(home));
+          assert.equal(dirname(realpathSync(file)), realpathSync(join(home, 'history')));
+          const load = key => JSON.parse(readFileSync(join(host, key), 'utf8'));
+          assert.equal(load('owner').session, id);
+          assert.equal(existsSync(join(host, 'revision-confirmed')), false);
+          assert.deepEqual(load('effects').map(e => e.kind), ['branch', 'pr', 'revision']);
+          assert.equal(load('revision-ref-attempt').sha, load('effects').at(-1).head);
+          assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: owner, encoding: 'utf8' }).trim(),
+            load('confirmed').result.head, 'owner died before adopting the new head');
+          if (scenario === 'killed then revoked') writeFileSync(join(host, 'review-owner'), 'null');
+          start('owner', owner, { host, id, file });
+        } catch (error) { done.reject(error); }
+      } else if (code !== 0) done.reject(Error(`${role} exited ${code ?? signal}`));
     });
     return child;
   }
   const b = start('worker', worker);
   await Promise.race([busy.promise, done.promise]);
-  start('owner', owner);
+  original = start('owner', owner);
   const delivery = await Promise.race([ack.promise, done.promise]);
   assert.equal(delivery.status, 'received');
   assert.equal(delivery.id, undefined, '0.7.0 ACK does not expose the request ID');
@@ -196,6 +233,17 @@ if (process.send && process.env.FIXTURE_ROLE) {
   assert.deepEqual(JSON.parse(readFileSync(join(owner, 'response.json'), 'utf8')), { displayName: 'Ada' });
   b.send('release');
   await done.promise;
+  if (forced.includes(scenario)) {
+    assert.equal(original.signalCode, 'SIGKILL');
+    assert.equal(reports.owner.recovered, scenario === 'killed before verification');
+    assert.equal(existsSync(join(checkpoint.host, 'revision-confirmed')), reports.owner.recovered);
+    assert.equal(reports.owner.id, checkpoint.id);
+    assert.equal(reports.owner.file, checkpoint.file);
+    assert.deepEqual(reports.owner.effects, ['branch', 'pr', 'revision']);
+    assert.equal(reports.owner.submissions, 1);
+    assert.deepEqual(reports.owner.errors, []);
+    reports.owner = { ...checkpoint.report, review: reports.owner.review };
+  }
   for (const report of Object.values(reports)) {
     assert.deepEqual(report.errors, []);
     assert.equal(report.status, 'received');
@@ -218,7 +266,7 @@ if (process.send && process.env.FIXTURE_ROLE) {
   if (review) assert.equal(reports.owner.review, scenario, 'review must complete on the original mesh session');
   assert.ok(reports.worker.replyTo);
   assert.ok(reports.owner.inbox[0].includes(`re=${reports.worker.replyTo}`));
-  const exits = await Promise.all(children.map(child => new Promise(resolve => {
+  const exits = await Promise.all(children.filter(child => !child.signalCode).map(child => new Promise(resolve => {
     child.once('exit', code => resolve(code));
     child.send('quit');
   })));
