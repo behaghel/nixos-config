@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { delegation } from '../goto-pr/park.ts';
+import { delegation } from './sdk-fixture.mjs';
 import { held, registerAvailability } from '../goto-pr/availability.ts';
 import { call, quit, sdkFixture, text } from './sdk-fixture.mjs';
 

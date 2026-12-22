@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { registerWake } from "./park.ts";
 import { held, registerAvailability } from "./availability.ts";
-import { registerCheckoutConflicts } from "./babysit.ts";
 import { registerDeployment } from "./deployment.ts";
 
 // One local navigation record per Pi session, never keyed by branch or pane.
@@ -49,7 +48,6 @@ export default function gotoPr(pi: ExtensionAPI) {
   );
   const allow = registerAvailability(pi);
   registerDeployment(pi, navigation.links, navigation.record, navigation.link, allow);
-  registerCheckoutConflicts(pi, allow);
   pi.events.on("pi-prs:created", raw => {
     const id = key(raw as Target);
     if (id) navigation.link(id);

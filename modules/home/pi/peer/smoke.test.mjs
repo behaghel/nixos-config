@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { delegation } from '../goto-pr/park.ts';
+import { delegation } from './sdk-fixture.mjs';
 import { compatibilityTool } from './compatibility-fixture.mjs';
 import { call, quit, sdkFixture, text } from './sdk-fixture.mjs';
 

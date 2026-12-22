@@ -191,7 +191,7 @@ let
   prWakeExtension = builtins.path {
     path = ./goto-pr;
     name = "pi-goto-pr";
-    filter = path: _: builtins.elem (baseNameOf path) [ "availability.ts" "babysit.ts" "deployment.ts" "index.ts" "park.ts" "wake.mjs" ];
+    filter = path: _: builtins.elem (baseNameOf path) [ "availability.ts" "deployment.ts" "index.ts" "park.ts" "wake.mjs" ];
   };
 
   tmuxAttentionExtension = ''
@@ -210,7 +210,7 @@ in
 {
   options.hub.pi = {
     enable = lib.mkEnableOption "Pi coding agent";
-    prWake.enable = lib.mkEnableOption "PR navigation and background resumption in Herdr on macOS (requires managed Pi and pi-prs@0.7.1)";
+    prWake.enable = lib.mkEnableOption "PR navigation and background resumption in Herdr on macOS (requires managed Pi and pi-prs attention protocol 1)";
 
     package = lib.mkOption {
       type = lib.types.package;

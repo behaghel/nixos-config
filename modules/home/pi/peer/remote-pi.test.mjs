@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { delegation } from '../goto-pr/park.ts';
+import { delegation } from './sdk-fixture.mjs';
 import { compatibilityTool } from './compatibility-fixture.mjs';
 import { forced, reporting, reviewFixture, reviews } from './review-fixture.mjs';
 import { call, quit, sdkFixture, text } from './sdk-fixture.mjs';

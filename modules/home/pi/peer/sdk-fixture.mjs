@@ -1,6 +1,20 @@
 // Real Pi dispatch, scripted responses and a disposable, offline model store.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { loadAttention } from '../goto-pr/park.ts';
+
+// The synthetic publisher controls this checkout; use the installed provider
+// to decide whether the saved history actually delegates its PR.
+export function delegation(entries, head = '') {
+  const url = entries.findLast(e => e.type === 'custom' && e.customType === 'pi-prs-watch-state')?.data?.target?.url;
+  if (!url) return;
+  const base = process.env.FIXTURE_AGENT;
+  const provider = loadAttention(base && join(base, 'git/github.com/behaghel/pi-prs'));
+  assert.ok(provider, 'install the portable pi-prs fork');
+  const ticket = provider.captureAttention(entries, {url, branch:'producer', head});
+  const watch = ticket?.watches.find(w => w.checkout && w.target.url === url);
+  if (watch) return {target:watch.target, seen:watch.feedbackIds, ticket};
+}
 
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 export const call = (name, args) => ({ type: 'toolCall', id: name, name, arguments: args });
