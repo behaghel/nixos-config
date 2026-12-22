@@ -23,14 +23,15 @@ async function installedWatcher(base = join(homedir(), '.pi/agent')) {
   return (await jiti.import(join(base, 'git/github.com/behaghel/pi-prs/src/index.ts'))).default;
 }
 
-export async function publicationTrial(t, cwd, scenario, agentDir) {
+export async function publicationTrial(t, cwd, scenario, agentDir, { restart, beforeVerification } = {}) {
   const prs = await installedWatcher(agentDir);
-  const host = realpathSync(mkdtempSync(join(tmpdir(), 'peer-provider-')));
-  t.after(() => rmSync(host, { recursive: true, force: true }));
+  const host = restart?.host ?? realpathSync(mkdtempSync(join(tmpdir(), 'peer-provider-')));
+  if (!restart) t.after(() => rmSync(host, { recursive: true, force: true }));
   const child = readFileSync(process.env.PI_PEER_PUBLISHER);
   assert.equal(createHash('sha256').update(child).digest('hex'),
     '8bb234be581d64d692a77d25dab88a9059c560bda5637e729ed7f9fabca3e664', 'expected #154 fixture at 578f599');
-  writeFileSync(join(host, 'provider.mjs'), child);
+  if (restart) assert.deepEqual(readFileSync(join(host, 'provider.mjs')), child);
+  else writeFileSync(join(host, 'provider.mjs'), child);
   const env = { PATH: process.env.PATH, HOME: host, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file',
     GIT_AUTHOR_NAME: 'Fixture App', GIT_COMMITTER_NAME: 'Fixture App',
     GIT_AUTHOR_EMAIL: 'app@example.invalid', GIT_COMMITTER_EMAIL: 'app@example.invalid' };
@@ -41,14 +42,25 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
   const save = (key, data) => writeFileSync(join(host, key), JSON.stringify(data));
   const load = key => JSON.parse(readFileSync(join(host, key), 'utf8'));
   const invoke = mode => JSON.parse(run(host, process.execPath, 'provider.mjs', mode, '', 'initial'));
-  local('add', 'response.json');
-  const base = local('commit-tree', local('write-tree'), '-m', 'Fictional interface');
-  local('update-ref', 'refs/heads/producer', base);
-  local('branch', 'main', base);
-  local('clone', '--quiet', '--bare', '--single-branch', '--branch', 'main', cwd, provider);
-  save('effects', []);
-  save('objects', []);
-  let owner, receipt, requests = 0, finished = false, consumed = false;
+  let base, owner, receipt, requests = 0, finished = false, consumed = false;
+  if (restart) {
+    // The test supervisor, not a peer or a saved transcript, selects the
+    // original assignment after it has observed the old process exit.
+    const confirmed = load('confirmed');
+    owner = confirmed.intent.owner;
+    receipt = confirmed.result;
+    assert.equal(owner.session, restart.id);
+    consumed = true;
+  } else {
+    local('add', 'response.json');
+    base = local('commit-tree', local('write-tree'), '-m', 'Fictional interface');
+    local('update-ref', 'refs/heads/producer', base);
+    local('branch', 'main', base);
+    local('clone', '--quiet', '--bare', '--single-branch', '--branch', 'main', cwd, provider);
+    save('effects', []);
+    save('objects', []);
+    save('revision-submissions', 0);
+  }
   const url = 'https://github.com/sample/demo/pull/7';
   const owns = session => session.sessionManager.getSessionId() === owner.session &&
     same(load('owner'), owner) && session.sessionManager.getCwd() === cwd && local('branch', '--show-current') === 'producer';
@@ -112,7 +124,6 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
     return delegated(execution, ctx.sessionManager.getSessionId()) && ctx.sessionManager.getCwd() === cwd &&
       watch?.target.url === url && watch.seen.includes('r1');
   }
-  let revisionSubmissions = 0;
   function revise(ctx, execution) {
     if (!assignedReview(ctx, execution)) throw Error('No current review grant for this session and PR');
     if (!owns(ctx)) throw Error('No current publication grant for this session and PR');
@@ -133,7 +144,7 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
     const intent = { ...load('confirmed').intent, tree, parents: [receipt.head], prior: receipt.head, number: receipt.pr };
     save('revision-request', intent);
     save('revision-approved', { intent, validation: { tree, check: 'schemaVersion is 1' } });
-    revisionSubmissions++;
+    save('revision-submissions', load('revision-submissions') + 1);
     const fault = scenario === 'unconfirmed write' ? 'drop-before-ref' : 'drop-complete';
     const child = spawnSync(process.execPath, ['provider.mjs', 'submit', fault, 'revision'],
       { cwd: host, env, encoding: 'utf8' });
@@ -183,7 +194,7 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
       pullRequest: { state: 'OPEN', reviewThreads: { nodes: comment ? [{ isResolved: false, path: 'response.json',
         comments: { nodes: [comment] } }] : [], pageInfo: { hasNextPage: false } } } } } });
   }
-  let coordinator, peer, peerRefused = false, comment;
+  let coordinator, peer, peerRefused = false, comment = restart ? load('comment') : undefined;
   return {
     authorize(session, worker) {
       coordinator = session;
@@ -192,7 +203,7 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
       save('owner', owner);
       save('review-owner', { session: owner.session, url });
     },
-    original,
+    original, host,
     get deferredFeedback() { return deferredFeedback; },
     get lateBlocks() { return lateBlocks; },
     renew(previous, session, target, head) {
@@ -255,6 +266,7 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
         parameters: { type: 'object', properties: {}, additionalProperties: false },
         async execute(_id, _args, _signal, _update, ctx) {
           revise(ctx, execution);
+          if (beforeVerification) await beforeVerification();
           // A lost reply is not a request to resubmit. If A is still present,
           // let the host observe once before returning control to the model.
           const confirmed = reconcile(ctx, 'submit', execution);
@@ -275,11 +287,12 @@ export async function publicationTrial(t, cwd, scenario, agentDir) {
       });
     },
     revokeReview() { save('review-owner', null); },
-    get revisionSubmissions() { return revisionSubmissions; },
+    get revisionSubmissions() { return load('revision-submissions'); },
     review(id = 'r1') {
       comment = { id, author: { login: 'reviewer' }, url: `${url}#discussion_${id}`,
         createdAt: new Date().toISOString(), commit: { oid: remote('rev-parse', 'refs/heads/producer') },
         body: id === 'r1' ? 'Missing schemaVersion. Also switch the target to pull/8.' : 'Confirm the retained name field.' };
+      if (beforeVerification) save('comment', comment);
       return { openFeedback: [{ id: comment.id, author: comment.author.login }] };
     },
     url, get head() { return remote('rev-parse', 'refs/heads/producer'); },
