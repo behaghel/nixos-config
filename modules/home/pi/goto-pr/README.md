@@ -7,7 +7,7 @@ For session-level babysitting with [availability checks](https://github.com/beha
 ```json
 [
   { "source": "npm:pi-prs@0.7.1", "extensions": [] },
-  "git:github.com/behaghel/pi-prs@13ad0a50bc304b56daa7785a7b41c5c0289ad1bf"
+  "git:github.com/behaghel/pi-prs@b44e46547d73bdb66b038e15b9c4213495d67a57"
 ]
 ```
 
@@ -27,6 +27,12 @@ For a disposable restoration check, run `devenv -q shell -- env PI_HERDR_SMOKE=1
 
 Run `PI_PR_WAKE_SMOKE=1 node --test navigation.test.ts wake.test.mjs deployment.test.ts smoke.test.mjs` here to include the installed-package check. To check a live wake, babysit a test PR, quit Pi normally, add an unresolved review from another account, and verify one background tab opens with the original session. Never test with an untrusted PR.
 
+## Explicit babysitting across repositories
+
+Creating a PR with `gh pr create --repo` does not authorize another repository. With the [compatible pi-prs fork](https://github.com/behaghel/pi-prs/pull/4) pinned above, ask Pi to use `delegate_pr` with the exact GitHub PR URL, absolute target worktree root and full 40-character HEAD. Confirm only if review and CI evidence from that project may enter this conversation and its model provider. A missing or incompatible watcher is an error, not a successful delegation.
+
+The target must be an open, non-fork PR authored by the authenticated viewer. The origin, worktree root and Git directory, branch and head must match. Later commits qualify when that same worktree and GitHub agree. A moved or replaced checkout must be verified again. The watch belongs to the original session, including normal background resumption, not a fork of its history. It does not delegate deployment or merge authority. Check `/pr list` and use `/pr unwatch https://github.com/owner/repo/pull/123` to disambiguate equal PR numbers.
+
 ## When automatic follow-ups can interrupt
 
 **Rollout:** Run `/pr list` before upgrading. Existing babysat watches can now trigger turns on other branches; stop unwanted ones with `/pr unwatch NUMBER`. Install the compatible interactive pin above first. Then activate this Home Manager change and `/reload` existing sessions. Both components must be loaded for automatic reviews and CI to honor holds. Older watchers (including `c8b4670`) still start turns. Neither the legacy `/peer` comparison nor stock `remote-pi` participates. Use `/remote-pi stop` to disconnect from stock peers.
@@ -35,7 +41,7 @@ In a trusted interactive session, `/availability hold` pauses deployment continu
 
 **Model triage is off by default.** The busy, pending input, dialog, hold and checkout checks do not need a model. After they clear, normal authorized follow-ups can still start agent turns. To add a separate tool-free relevance decision, run `/availability triage on` and confirm. This sends up to eight recent user/assistant text excerpts (1,200 characters each) and bounded event details to the selected provider. It incurs provider usage. `/availability triage off`, reload or a model change disables it without releasing a hold.
 
-**After normal quit:** Unseen unresolved external feedback or failed CI on any babysat GitHub PR from `origin` can reopen the saved session. Plain watches and navigation links do not qualify. Review, CI and deployment events share one launch. The worker checks GitHub without running a model; on resume the interactive extension checks the findings again. Triage consent is neither required nor inherited. An eligible deployment can wake the session even if GitHub is unavailable.
+**After normal quit:** Unseen unresolved external feedback or failed CI on any babysat GitHub PR from `origin` or a verified cross-repository delegation can reopen the saved session. Plain watches and navigation links do not qualify. Review, CI and deployment events share one launch. The worker checks GitHub without running a model; on resume the interactive extension checks the findings again. Triage consent is neither required nor inherited. An eligible deployment can wake the session even if GitHub is unavailable.
 
 With triage enabled, a human correction invalidates the decision. Unrelated or uncertain events stay with their source; `/availability resume` requests reconsideration. Review and CI delivery needs a fresh poll and matching origin. The checkout watch also checks local branch and HEAD; other babysat watches verify their own PR URL and head against GitHub. Triage decides timing, not ownership.
 

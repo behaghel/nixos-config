@@ -13,7 +13,7 @@ const review = {
   head: "a".repeat(40),
 };
 const deploy = { kind: "deployment", subject: "org/repo#43", key: "receipt" };
-function fixture(confirm = true) {
+function fixture(confirm = true, bound) {
   const events = new EventEmitter(),
     hooks = new EventEmitter(),
     notes = [],
@@ -33,7 +33,11 @@ function fixture(confirm = true) {
     hasPendingMessages: () => pending,
     isProjectTrusted: () => true,
     ui: { notify: (text) => notes.push(text), confirm: async () => confirm },
-    sessionManager: { getBranch: () => entries, getLeafId: () => String(entries.length) },
+    sessionManager: {
+      getBranch: () => entries,
+      getLeafId: () => String(entries.length),
+      getSessionId: () => "saved",
+    },
     model: { id: "local" },
     modelRegistry: {
       streamSimple: (_model, context, options) => {
@@ -60,7 +64,7 @@ function fixture(confirm = true) {
     registerCommand: (_, def) => (command = def.handler),
     appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
   };
-  const allow = registerAvailability(pi, () => local);
+  const allow = registerAvailability(pi, () => local, bound);
   function offer(e) {
     const request = { ...e };
     events.emit("pi:availability:v1", request);
@@ -105,7 +109,7 @@ test("hold names its limits without a participating watcher; resume does not opt
   for (let i = 0; i < 3; i++) {
     assert.equal(h.allow(deploy), true);
     assert.equal(h.offer(review), true);
-    assert.equal(h.offer({...review, observeOnly: true}), false);
+    assert.equal(h.offer({ ...review, observeOnly: true }), false);
   }
   h.busy(true);
   assert.equal(h.offer(review), false);
@@ -241,15 +245,45 @@ test("a human steer invalidates approval; Escape stops retries until interactive
   assert.equal(h.offer(review), false);
 });
 
+test("only a matching persisted cross-repository delegation passes availability", async () => {
+  const binding = { cwd: "/other", session: "saved", branch: "topic", tree: "1", gitDir: "2" };
+  const repo = { ...binding, root: binding.cwd, repository: "acme/other", head: "a".repeat(40) };
+  const h = fixture(true, () => repo);
+  const event = {
+    ...review,
+    sessionWatch: true,
+    binding,
+    subject: "acme/other#1279",
+    head: repo.head,
+  };
+  assert.equal(h.offer(event), false);
+  h.entries.push({
+    type: "custom",
+    customType: "pi-prs-deferred-watches",
+    data: [{ url: "https://github.com/acme/other/pull/1279", babysit: true, binding }],
+  });
+  assert.equal(h.offer(event), true);
+  assert.equal(h.offer({ ...event, subject: "acme/other#1280" }), false);
+  assert.equal(h.offer({ ...event, kind: "conflict" }), false);
+  await h.run("hold");
+  assert.equal(h.offer(event), false);
+  await h.run("resume");
+  repo.head = "b".repeat(40);
+  assert.equal(h.offer(event), false);
+  assert.equal(h.offer({ ...event, head: repo.head }), true);
+  h.entries.push({ type: "custom", customType: "pi-prs-deferred-watches", data: [] });
+  assert.equal(h.offer({ ...event, head: repo.head }), false);
+});
+
 test("session babysitting is gated by availability and origin, not current branch or head", async () => {
   const h = fixture();
-  const event = {...review, sessionWatch: true, branch: undefined, head: "b".repeat(40)};
+  const event = { ...review, sessionWatch: true, branch: undefined, head: "b".repeat(40) };
   assert.equal(h.offer(event), true);
   assert.equal(h.requests.length, 0);
   await h.run("hold");
   assert.equal(h.offer(event), false);
   await h.run("resume");
-  assert.equal(h.offer({...event, kind: "ci"}), true);
+  assert.equal(h.offer({ ...event, kind: "ci" }), true);
   h.local.repository = "other/repo";
   assert.equal(h.offer(event), false);
 });

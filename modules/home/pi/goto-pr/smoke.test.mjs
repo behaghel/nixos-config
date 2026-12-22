@@ -6,19 +6,35 @@ import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { createRequire } from "node:module";
 import { registerAvailability } from "./availability.ts";
-import { registerBabysitting } from "./babysit.ts";
+import { registerBabysitting, registerCrossRepo } from "./babysit.ts";
 import { delegation } from "./park.ts";
 
 const options = { skip: !process.env.PI_PR_WAKE_SMOKE, timeout: 15000 };
 
-test("real SDK routes a successful creation through the native watch command and honors unwatch",
-  options, (t) => exercise(t, "match"));
-test("real SDK adds automatic babysitting without replacing the previous watch",
-  { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR }, (t) => exercise(t, "add"));
-test("real SDK holds, triages and then delivers a different branch's CI failure once",
-  { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR }, (t) => exercise(t, "triage"));
+test(
+  "real SDK routes a successful creation through the native watch command and honors unwatch",
+  options,
+  (t) => exercise(t, "match"),
+);
+test(
+  "real SDK adds automatic babysitting without replacing the previous watch",
+  { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR },
+  (t) => exercise(t, "add"),
+);
+test(
+  "real SDK delegates another repository, delivers to this conversation and stops by URL",
+  { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR },
+  (t) => exercise(t, "foreign"),
+);
+test(
+  "real SDK holds, triages and then delivers a different branch's CI failure once",
+  { ...options, skip: options.skip || !process.env.PI_PRS_TEST_DIR },
+  (t) => exercise(t, "triage"),
+);
 for (const scenario of ["replaced PR", "changed head", "unsupported watcher"]) {
-  test(`no delegation or fallback after dispatch: ${scenario}`, options, (t) => exercise(t, scenario));
+  test(`no delegation or fallback after dispatch: ${scenario}`, options, (t) =>
+    exercise(t, scenario),
+  );
 }
 
 async function exercise(t, scenario) {
@@ -32,8 +48,12 @@ async function exercise(t, scenario) {
       "@earendil-works/pi-tui": join(n, "@earendil-works/pi-tui/dist/index.js"),
     },
   });
-  const source = scenario === "unsupported watcher" ? "npm/node_modules/pi-prs" : "git/github.com/behaghel/pi-prs";
-  const dir = (scenario !== "unsupported watcher" && process.env.PI_PRS_TEST_DIR) || join(base, source);
+  const source =
+    scenario === "unsupported watcher"
+      ? "npm/node_modules/pi-prs"
+      : "git/github.com/behaghel/pi-prs";
+  const dir =
+    (scenario !== "unsupported watcher" && process.env.PI_PRS_TEST_DIR) || join(base, source);
   const prs = (await jiti.import(join(dir, "src/index.ts"))).default;
   const cwd = mkdtempSync(join(tmpdir(), "auto-watch-")),
     agentDir = cwd;
@@ -93,20 +113,50 @@ async function exercise(t, scenario) {
     stderr: "",
     stdout: typeof v === "string" ? v : JSON.stringify(v),
   });
+  const foreign = { url: "https://github.com/acme/other/pull/1279", cwd: "/other worktree", head };
   const exec = async (cmd, args) => {
+    if (args[0] === "pr" && args[2] === foreign.url)
+      return result({
+        ...meta,
+        number: 1279,
+        url: foreign.url,
+        headRefName: "topic",
+        statusCheckRollup: [
+          {
+            __typename: "CheckRun",
+            name: "parser",
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            detailsUrl: "https://ci.example/parser",
+          },
+        ],
+      });
     if (cmd === "git" && args[0] === "remote") return result("origin");
     if (cmd === "git")
       return result(
         args.includes("symbolic-ref")
-          ? (previous ? "earlier" : "feature")
+          ? previous
+            ? "earlier"
+            : "feature"
           : args.includes("rev-parse")
             ? "origin/feature"
             : "remote.origin.url https://github.com/acme/repo.git",
       );
+    if (scenario === "foreign" && args[0] === "pr" && args[2] === old.url)
+      return result({ ...old, statusCheckRollup: [] });
     if (scenario === "triage" && args[0] === "pr" && args[2] === old.url) {
-      return result({ ...old, statusCheckRollup: [
-        { __typename: "CheckRun", name: checkName, status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci.example/parser" },
-      ] });
+      return result({
+        ...old,
+        statusCheckRollup: [
+          {
+            __typename: "CheckRun",
+            name: checkName,
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            detailsUrl: "https://ci.example/parser",
+          },
+        ],
+      });
     }
     if (args[0] === "pr") return result({ ...meta, statusCheckRollup: [] });
     const nodes = previous ? [old] : created ? [meta] : [];
@@ -123,14 +173,17 @@ async function exercise(t, scenario) {
       },
     });
   };
-  const errors = [], notices = [],
+  const errors = [],
+    notices = [],
     links = [];
   const delivered = Promise.withResolvers();
   const assessments = [];
   if (scenario === "triage") {
     modelRuntime.streamSimple = (_model, context) => {
       assessments.push(context);
-      return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "RELEVANT" }] }) };
+      return {
+        result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "RELEVANT" }] }),
+      };
     };
   }
   const loader = new sdk.DefaultResourceLoader({
@@ -159,9 +212,24 @@ async function exercise(t, scenario) {
             pi.sendUserMessage(...args);
           },
         };
-        if (scenario === "triage") registerAvailability(wrapped, () => ({
-          repository: "acme/repo", head: "b".repeat(40), branch: "next-slice",
-        }));
+        if (scenario === "triage")
+          registerAvailability(wrapped, () => ({
+            repository: "acme/repo",
+            head: "b".repeat(40),
+            branch: "next-slice",
+          }));
+        if (scenario === "foreign") {
+          const local = (path) => ({
+            root: path,
+            repository: path === cwd ? "acme/repo" : "acme/other",
+            tree: "1",
+            gitDir: "2",
+            branch: "topic",
+            head,
+          });
+          registerAvailability(wrapped, local, local);
+          registerCrossRepo(wrapped, (id) => links.push(id), local);
+        }
         await prs(wrapped);
         registerBabysitting(
           wrapped,
@@ -169,7 +237,8 @@ async function exercise(t, scenario) {
           () => ({ branch: "feature", head, repository: "acme/repo" }),
         );
         pi.on("agent_settled", () => {
-          if (scenario === "triage" || turns >= 4) setImmediate(delivered.resolve); // Outside the SDK's settled-handler queue.
+          if (scenario === "triage" || (scenario === "foreign" && turns >= 3) || turns >= 4)
+            setImmediate(delivered.resolve); // Outside the SDK's settled-handler queue.
         });
         pi.registerTool({
           name: "bash",
@@ -194,7 +263,7 @@ async function exercise(t, scenario) {
     settingsManager,
     resourceLoader: loader,
     sessionManager: sdk.SessionManager.inMemory(cwd),
-    tools: ["bash"],
+    tools: scenario === "foreign" ? ["bash", "delegate_pr"] : ["bash"],
   }));
   session.agent.streamFunction = async (m) => {
     const first = ++turns === 1 && scenario !== "triage";
@@ -205,8 +274,9 @@ async function exercise(t, scenario) {
             {
               type: "toolCall",
               id: "creation",
-              name: "bash",
-              arguments: { command: "gh pr create --title fixture" },
+              name: scenario === "foreign" ? "delegate_pr" : "bash",
+              arguments:
+                scenario === "foreign" ? foreign : { command: "gh pr create --title fixture" },
             },
           ]
         : [{ type: "text", text: "Done" }],
@@ -243,29 +313,51 @@ async function exercise(t, scenario) {
     },
   });
   assert.equal(session.getAllTools().find((tool) => tool.name === "bash")?.description, "test");
+  if (scenario === "foreign") {
+    await session.prompt("Delegate the verified PR");
+    assert.deepEqual(
+      links,
+      ["acme/other#1279"],
+      JSON.stringify(session.state.messages.find((m) => m.role === "toolResult")?.content),
+    );
+    await session.prompt("/pr watch 41"); // Trigger another poll after the tool turn settles.
+    await delivered.promise;
+    assert.deepEqual(errors, []);
+    const delivery = session.sessionManager
+      .getBranch()
+      .find((e) => e.customType === "pi-prs-ci-failure");
+    assert.ok(delivery, JSON.stringify(notices));
+    assert.equal(delivery.details.target.url, foreign.url);
+    assert.match(delivery.content, /other worktree/);
+    await session.prompt(`/pr unwatch ${foreign.url}`);
+    assert.match(notices.at(-1), /Stopped watching acme\/other#1279/);
+    return;
+  }
   if (scenario === "triage") {
     await session.prompt("/availability hold");
     await session.prompt("/pr watch --babysit 41");
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(assessments.length, 0);
     await session.prompt("/availability resume");
     await session.prompt("/pr watch --babysit 41");
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(assessments.length, 0, "resume alone never enables provider calls");
     await delivered.promise;
     assert.equal(turns, 1);
     assert.equal(created, false);
-    const delivery = session.sessionManager.getBranch().find(e => e.customType === "pi-prs-ci-failure");
+    const delivery = session.sessionManager
+      .getBranch()
+      .find((e) => e.customType === "pi-prs-ci-failure");
     assert.equal(delivery.details.target.url, old.url);
     assert.match(delivery.content, /return to the interrupted/);
     await session.prompt("/availability triage on");
     await session.prompt("/pr watch --babysit 41");
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(errors, []);
     assert.equal(assessments.length, 0, "already delivered failure is not assessed again");
     checkName = "second check";
     await session.prompt("/pr watch --babysit 41");
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(assessments.length, 1, JSON.stringify(notices));
     assert.deepEqual(assessments[0].tools, []);
     assert.match(JSON.stringify(assessments[0].messages), /second check/);
@@ -289,10 +381,15 @@ async function exercise(t, scenario) {
   assert.deepEqual(links, ["acme/repo#42"]);
   assert.equal(commands, 1);
   if (scenario !== "match" && scenario !== "add") {
-    assert.match(refusal, scenario === "unsupported watcher" ? /^Usage:/ : /Cannot watch pull request/);
+    assert.match(
+      refusal,
+      scenario === "unsupported watcher" ? /^Usage:/ : /Cannot watch pull request/,
+    );
     assert.equal(turns, 2, "only the original creation and tool result may reach the model");
     assert.equal(delegation(session.sessionManager.getBranch()), undefined);
-    assert.ok(!session.sessionManager.getBranch().some((e) => e.customType === "pi-prs-watch-state"));
+    assert.ok(
+      !session.sessionManager.getBranch().some((e) => e.customType === "pi-prs-watch-state"),
+    );
     return;
   }
   assert.equal(delegation(session.sessionManager.getBranch())?.target.url, url);
@@ -300,7 +397,13 @@ async function exercise(t, scenario) {
   assert.equal(turns, 4);
   if (scenario === "add") {
     await session.prompt("/pr list");
-    assert.deepEqual(notices.at(-1).match(/repo#\d+/g).sort(), ["repo#41", "repo#42"]);
+    assert.deepEqual(
+      notices
+        .at(-1)
+        .match(/repo#\d+/g)
+        .sort(),
+      ["repo#41", "repo#42"],
+    );
     await session.prompt("/pr unwatch 41");
     assert.equal(delegation(session.sessionManager.getBranch())?.target.url, url);
   }

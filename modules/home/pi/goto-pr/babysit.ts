@@ -1,6 +1,14 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { held, type Allow } from "./availability.ts";
-import { checkout, delegation } from "./park.ts";
+import {
+  boundCheckout,
+  checkout,
+  delegation,
+  delegatedHead,
+  verifiedHead,
+  matchesPull,
+  type Binding,
+} from "./park.ts";
 
 // Observe direct creation only. Never interpret shell fragments, PR mentions or footer discovery as delegation.
 const create = /^\s*(?:devenv\s+(?:-q\s+|--quiet\s+)?shell\s+--\s+)?gh\s+pr\s+create(?:\s|$)/;
@@ -31,6 +39,108 @@ type State = {
     mergeState: string;
   };
 };
+
+// Unlike automatic creation, a foreign URL needs an explicit, confirmed
+// delegation. The interactive watcher owns persistence and selective unwatch.
+export function registerCrossRepo(
+  pi: ExtensionAPI,
+  link: (id: string) => void,
+  local = boundCheckout,
+) {
+  let owner: ExtensionContext | undefined;
+  function start(_: unknown, ctx: ExtensionContext) {
+    owner = ctx.mode === "tui" ? ctx : undefined;
+  }
+  pi.on("session_start", start);
+  pi.on("session_tree", start);
+  const off = pi.events.on("pi-prs:verify-binding:v1", (raw) => {
+    const request = raw as { url: string; binding: Binding; head?: string };
+    if (!owner?.isProjectTrusted() || !request?.binding || typeof request.url !== "string") return;
+    request.head = delegatedHead(
+      owner.sessionManager.getBranch(),
+      request.binding,
+      request.url,
+      owner.sessionManager.getSessionId(),
+      local,
+    );
+  });
+  pi.on("session_shutdown", () => {
+    owner = undefined;
+    off();
+  });
+  pi.registerTool({
+    name: "delegate_pr",
+    label: "Delegate PR babysitting",
+    description:
+      "Request confirmation to babysit an authored GitHub PR in another repository's verified worktree. Does not grant deployment permission.",
+    promptGuidelines: [
+      "For explicitly delegated cross-repository PR work, use delegate_pr with the canonical PR URL, absolute worktree root and full verified HEAD. Never infer delegation from a URL alone.",
+    ],
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["url", "cwd", "head"],
+      properties: { url: { type: "string" }, cwd: { type: "string" }, head: { type: "string" } },
+    } as const,
+    async execute(_, input, signal) {
+      const { url, cwd, head } = input as { url: string; cwd: string; head: string };
+      const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d{0,14})$/.exec(url);
+      const ctx = owner;
+      if (
+        !ctx?.isProjectTrusted() ||
+        !match ||
+        !cwd.startsWith("/") ||
+        /[\p{Cc}\p{Cf}]/u.test(cwd) ||
+        !/^[a-f\d]{40}$/.test(head)
+      )
+        throw Error(
+          "Use a trusted interactive session, canonical GitHub PR URL, absolute worktree root and full SHA.",
+        );
+      const session = ctx.sessionManager.getSessionId(),
+        leaf = ctx.sessionManager.getLeafId();
+      const current = () =>
+        !signal?.aborted &&
+        owner === ctx &&
+        ctx.isProjectTrusted() &&
+        session === ctx.sessionManager.getSessionId() &&
+        leaf === ctx.sessionManager.getLeafId() &&
+        !held(ctx.sessionManager.getBranch());
+      if (
+        !current() ||
+        !(await ctx.ui.confirm(
+          "Babysit this PR across repositories?",
+          `${url}\n${cwd}\n${head}\nReview and CI data will enter this conversation and may be sent to its model provider. Findings can reopen this session and trigger edits, pushes and replies on this PR, including later commits. Stop with /pr unwatch ${url}.`,
+        )) ||
+        !current()
+      )
+        throw Error("Delegation cancelled, held or interrupted.");
+      const repo = local(cwd);
+      const binding = { cwd, session, branch: repo.branch, tree: repo.tree, gitDir: repo.gitDir };
+      const source = local(ctx.cwd).repository;
+      if (
+        !source ||
+        repo.repository === source ||
+        verifiedHead(binding, url, session, local) !== head
+      )
+        throw Error("Expected a different repository with matching origin, worktree and HEAD.");
+      if (
+        !(await matchesPull(pi, binding, url, head)) ||
+        !current() ||
+        verifiedHead(binding, url, session, local) !== head
+      )
+        throw Error("Cannot verify the open authored PR, branch, revision and unchanged worktree.");
+      const request = { url, binding, accepted: false };
+      pi.events.emit("pi-prs:delegate:v1", request);
+      if (!request.accepted) throw Error("No compatible pi-prs watcher accepted the delegation.");
+      const id = `${match[1].toLowerCase()}#${match[2]}`;
+      link(id);
+      return {
+        content: [{ type: "text", text: `Babysitting ${id} in ${cwd}.` }],
+        details: { url, head },
+      };
+    },
+  });
+}
 
 export function registerBabysitting(
   pi: ExtensionAPI,
@@ -112,7 +222,11 @@ export function registerBabysitting(
         current = watch(ctx),
         active = owner;
       if (!repo.repository || ["master", "main"].includes(repo.branch)) return;
-      if (state?.additive !== true && current?.type === "custom" && (current.data as { target?: unknown })?.target)
+      if (
+        state?.additive !== true &&
+        current?.type === "custom" &&
+        (current.data as { target?: unknown })?.target
+      )
         return warn(ctx, "another watch is active");
       const attempt = { repo, watch: current?.id, session: ctx.sessionManager.getSessionId() };
       if ((await open(ctx, repo)).length) return warn(ctx, "this branch already has an open PR");
@@ -159,7 +273,16 @@ export function registerBabysitting(
     if (sent === token) return;
     const { owner: org, name, number } = active.target;
     const id = `${org}/${name}#${number}`;
-    if (!allow({kind: "conflict", subject: id, key: token, branch: state.branch, head: pr.headRefOid})) return;
+    if (
+      !allow({
+        kind: "conflict",
+        subject: id,
+        key: token,
+        branch: state.branch,
+        head: pr.headRefOid,
+      })
+    )
+      return;
     try {
       const repo = local(ctx.cwd);
       if (
@@ -197,6 +320,11 @@ export function registerBabysitting(
     if (!attempt) return conflict();
     try {
       const { repo, url } = attempt;
+      if (!url.toLowerCase().startsWith(`https://github.com/${repo.repository}/pull/`))
+        return warn(
+          ctx,
+          "different repository; use delegate_pr with the target worktree and full SHA for explicit babysitting",
+        );
       const pulls = await open(ctx, repo),
         pr = pulls[0];
       if (
@@ -216,8 +344,7 @@ export function registerBabysitting(
         pr.headRefOid !== repo.head ||
         current.head !== repo.head ||
         current.branch !== repo.branch ||
-        current.repository !== repo.repository ||
-        !url.toLowerCase().startsWith(`https://github.com/${repo.repository}/pull/`)
+        current.repository !== repo.repository
       )
         return warn(ctx, "creation does not match the current checkout");
       link(`${repo.repository}#${url.split("/").at(-1)}`);
@@ -227,7 +354,9 @@ export function registerBabysitting(
         return warn(ctx, "pi-prs is not loaded");
       // Pi dispatches extension commands only at idle with expansion enabled, never as queued text.
       // Native discovery runs again. Never retry a refused target as a bare watch.
-      pi.sendUserMessage(`/pr watch --babysit ${url}/commits/${repo.head}`, { expandPromptTemplates: true });
+      pi.sendUserMessage(`/pr watch --babysit ${url}/commits/${repo.head}`, {
+        expandPromptTemplates: true,
+      });
     } catch (error) {
       warn(ctx, error);
     }

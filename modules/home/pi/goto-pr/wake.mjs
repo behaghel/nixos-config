@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, basename } from "node:path";
 import { pathToFileURL } from "node:url";
-import { checkout, identity, root, version } from "./park.ts";
+import { checkout, identity, root, version, verifiedHead, matchesPull } from "./park.ts";
 
 export function loadPrs() {
   const agent = dirname(root),
@@ -77,13 +77,25 @@ async function sessionStatus(task, ops) {
   }
   for (const watch of watches) {
     try {
-      const { ci, feedback } = await ops.observeWatch(watch.target);
+      const { binding, target } = watch;
+      if (binding && !ops.boundHead(binding, target.url, task.session)) {
+        if (status === "closed") status = "waiting";
+        continue;
+      }
+      const { ci, feedback } = await ops.observeWatch(target, binding?.cwd);
       if (!ci) throw Error("Could not read session PR checks");
       if (!ci.open) continue;
       if (status === "closed") status = "waiting";
       if (!feedback) throw Error("Could not read session PR feedback");
       if (feedback.lifecycle !== "open" || !/^[a-f\d]{40}$/i.test(ci.headRefOid)) continue;
-      if (fresh(watch, feedback, ci)) return "ready";
+      if (!fresh(watch, feedback, ci)) continue;
+      if (
+        binding &&
+        (!(await ops.matchesPull(binding, target.url, ci.headRefOid)) ||
+          ops.boundHead(binding, target.url, task.session) !== ci.headRefOid)
+      )
+        continue;
+      return "ready";
     } catch (error) {
       failure = error;
     }
@@ -178,10 +190,12 @@ function operations(path, task, getPrs) {
           : undefined;
       return { ci, feedback };
     },
-    async observeWatch(other) {
+    boundHead: verifiedHead,
+    matchesPull: (binding, url, head) => matchesPull(pi, binding, url, head),
+    async observeWatch(other, worktree = cwd) {
       const prs = getPrs();
-      const ci = (await prs.fetchCiSnapshot(pi, cwd, other)).value;
-      const feedback = ci?.open ? (await prs.fetchFeedback(pi, cwd, other)).value : undefined;
+      const ci = (await prs.fetchCiSnapshot(pi, worktree, other)).value;
+      const feedback = ci?.open ? (await prs.fetchFeedback(pi, worktree, other)).value : undefined;
       return { ci, feedback };
     },
     async samePR() {
