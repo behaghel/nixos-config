@@ -18,7 +18,7 @@ async function until(read) {
 }
 
 test('Herdr: normal quit, real background wake, same saved Pi session', {
-  skip: process.env.PI_HERDR_SMOKE !== '1', timeout: 100000,
+  skip: process.env.PI_HERDR_SMOKE !== '1' && process.env.PI_HERDR_DISPLAY !== '1', timeout: 100000,
 }, async t => {
   const installed = join(homedir(), '.pi/agent');
   const release = readFileSync(join(installed, 'install/current-version'), 'utf8').trim();
@@ -27,8 +27,15 @@ test('Herdr: normal quit, real background wake, same saved Pi session', {
   const home = realpathSync(mkdtempSync('/tmp/pi-herdr-'));
   const bin = join(home, 'bin'), cwd = join(home, 'work'), socket = join(home, 'api.sock');
   const agent = join(home, '.pi/agent'), tickets = join(agent, 'pr-wake');
+  // tmux supplies an isolated terminal for a real Herdr client, not a
+  // coordination channel. Only inspect the disposable client's notification.
+  const display = process.env.PI_HERDR_DISPLAY === '1';
+  const terminal = join(home, 'display.sock');
   let server;
   t.after(async () => {
+    if (display && existsSync(terminal)) {
+      try { tmux('kill-server'); } catch (error) { t.diagnostic(error.message); }
+    }
     if (server && server.exitCode === null && !server.signalCode) {
       server.kill('SIGTERM');
       await new Promise(resolve => server.once('exit', resolve));
@@ -36,7 +43,7 @@ test('Herdr: normal quit, real background wake, same saved Pi session', {
     rmSync(home, { recursive: true, force: true });
   });
   mkdirSync(bin);
-  for (const cmd of ['herdr', 'git', 'bash']) {
+  for (const cmd of ['herdr', 'git', 'bash', ...(display ? ['tmux'] : [])]) {
     symlinkSync(execFileSync('which', [cmd], { encoding: 'utf8' }).trim(), join(bin, cmd));
   }
   const env = {
@@ -48,6 +55,8 @@ test('Herdr: normal quit, real background wake, same saved Pi session', {
     PI_GOTO: join(import.meta.dirname, 'index.ts'),
   };
   const run = (cmd, ...args) => execFileSync(cmd, args, { cwd: home, env, encoding: 'utf8', timeout: 45000 });
+  const tmux = (...args) => run('tmux', '-S', terminal, '-f', '/dev/null', ...args);
+  const screen = () => tmux('capture-pane', '-p');
   const herdr = (...args) => {
     assert.ok(statSync(socket).isSocket());
     return JSON.parse(run('herdr', ...args)).result;
@@ -60,7 +69,10 @@ manifest_check = false
 [terminal]
 shell_mode = "non_login"
 [ui.toast]
-delivery = "off"
+delivery = "${display ? 'herdr' : 'off'}"
+delay_seconds = 1
+[ui.sound]
+enabled = false
 `);
   // Reuse a signed commit without loading project settings, packages or hooks.
   run('git', 'clone', '-q', '--shared', '--no-checkout', process.cwd(), cwd);
@@ -95,12 +107,17 @@ esac
   history.appendCustomMessageEntry('pi-prs-babysit', 'Fixture review', false);
   const file = history.getSessionFile();
   writeFileSync(join(home, 'state.mjs'), `import { appendFileSync } from 'node:fs';
-export default pi => pi.on('session_start', (_, ctx) => {
-  if (ctx.sessionManager.getSessionFile() !== ${JSON.stringify(file)}) return;
-  appendFileSync(process.env.HOME + '/starts', ctx.sessionManager.getSessionId() + '\\n');
-  pi.events.emit('pi-prs:state', { source: 'pi-prs', protocol: 1, health: 'ok', branch: 'fixture-review',
-    pullRequest: { target: ${JSON.stringify(target)}, watching: true, lifecycle: 'open' } });
-});`);
+export default pi => {
+  pi.registerCommand('fixture-blocked', { handler: async () => {
+    pi.events.emit('herdr:blocked', { active: true, label: 'Review 7 paused' });
+  } });
+  pi.on('session_start', (_, ctx) => {
+    if (ctx.sessionManager.getSessionFile() !== ${JSON.stringify(file)}) return;
+    appendFileSync(process.env.HOME + '/starts', ctx.sessionManager.getSessionId() + '\\n');
+    pi.events.emit('pi-prs:state', { source: 'pi-prs', protocol: 1, health: 'ok', branch: 'fixture-review',
+      pullRequest: { target: ${JSON.stringify(target)}, watching: true, lifecycle: 'open' } });
+  });
+};`);
   writeFileSync(join(bin, 'pi'), `#!/bin/sh
 exec "${process.execPath}" "$PI_DIST/cli.js" --offline --no-tools --no-extensions --no-skills --no-context-files --no-prompt-templates --no-themes -e "$PI_STATE" -e "$PI_GOTO" -e "$HOME/state.mjs" "$@"
 `, { mode: 0o700 });
@@ -108,6 +125,10 @@ exec "${process.execPath}" "$PI_DIST/cli.js" --offline --no-tools --no-extension
   await until(() => existsSync(socket));
   const layout = herdr('workspace', 'create', '--cwd', cwd, '--label', 'fixture');
   const pane = layout.root_pane.pane_id;
+  if (display) {
+    tmux('new-session', '-d', '-x', '150', '-y', '42', join(bin, 'herdr'));
+    await until(() => screen().includes('fixture'));
+  }
   herdr('agent', 'start', 'fixture', '--kind', 'pi', '--pane', pane, '--', '--session', file);
   const agents = () => herdr('agent', 'list').agents;
   const initial = agents().find(a => a.pane_id === pane);
@@ -146,6 +167,19 @@ exec "${process.execPath}" "$PI_DIST/cli.js" --offline --no-tools --no-extension
   assert.deepEqual(readFileSync(join(home, 'starts'), 'utf8').trim().split('\n'), [history.getSessionId(), history.getSessionId()]);
   herdr('agent', 'start', 'navigator', '--kind', 'pi', '--pane', pane, '--', '--no-session');
   assert.equal(agents().find(a => a.pane_id === pane)?.focused, true);
+  if (display) {
+    // A watch alone is not a request for attention. Exercise the installed
+    // integration with a fictional blocker, not a direct notification command.
+    assert.match(restored.name, /^pr-7-/);
+    assert.ok(!screen().includes('pi needs attention'));
+    herdr('agent', 'prompt', restored.pane_id, '/fixture-blocked');
+    await until(() => agents().some(a => a.pane_id === restored.pane_id && a.agent_status === 'blocked'));
+    await until(() => {
+      const frame = screen();
+      return frame.includes('pi needs attention') && frame.includes(restored.name);
+    });
+    assert.equal(agents().find(a => a.pane_id === pane)?.focused, true);
+  }
   herdr('agent', 'prompt', pane, '/goto-pr sample/demo#7');
   await until(() => agents().some(a => a.pane_id === restored.pane_id && a.focused));
 });
