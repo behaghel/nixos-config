@@ -339,6 +339,7 @@ in
     self.nixosModules.default
     ./hardware-configuration.nix
     ./apps.nix
+    ./pi-relay.nix
     ./audiobookshelf.nix
     ./static-sites.nix
   ];

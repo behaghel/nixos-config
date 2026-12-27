@@ -53,6 +53,15 @@
     checks.agent-session = import ../../tests/agent-session.nix { inherit pkgs lib; };
     checks.gpg-module = import ../../tests/gpg-module.nix { inherit pkgs lib inputs; };
     checks.shell-module = import ../../tests/shell-module.nix { inherit pkgs; };
+    checks.tailscale-policy = pkgs.runCommand "tailscale-policy-tests"
+      { nativeBuildInputs = [ pkgs.jq ]; } ''
+      mkdir -p tests configurations/tailscale
+      cp ${../../tests/tailscale-policy.sh} tests/tailscale-policy.sh
+      cp ${../../configurations/tailscale/policy.jq} configurations/tailscale/policy.jq
+      bash tests/tailscale-policy.sh
+      touch $out
+    '';
+    checks.mele-pi-relay = import ../../tests/mele-pi-relay.nix { inherit pkgs lib inputs; };
     checks.mele-exit-node = import ../../tests/mele-exit-node.nix { inherit pkgs lib inputs; };
     checks.yknotify-context = pkgs.runCommand "yknotify-context-tests"
       {

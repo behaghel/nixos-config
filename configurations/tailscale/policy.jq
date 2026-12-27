@@ -1,0 +1,35 @@
+# Read only local `tailscale status --json`. Require operator-selected addresses,
+# never grant a new device access based on a reused display name or OS.
+def device($address):
+  [.Self, .Peer[] | select(.TailscaleIPs | index($address))] |
+  if length != 1 then error("missing or ambiguous device: \($address)") else .[0].TailscaleIPs end |
+  if length == 2 and index($address) != null and ($address | test("^100[.]")) and
+      (map(select(startswith("fd7a:115c:a1e0:"))) | length == 1)
+  then [$address, (.[] | select(startswith("fd7a:115c:a1e0:")))]
+  else error("expected a dual-stack Tailscale device: \($address)") end;
+
+if .BackendState != "Running" or (.Self.TailscaleIPs | index($mac)) == null
+then error("run on the intended Mac with Tailscale connected") else . end |
+device($mac) as $m | device($phone) as $p | device($hub) as $h | device($other) as $o |
+if ([$m[], $p[], $h[], $o[]] | unique | length) != 8 then error("device addresses overlap") else . end |
+["mac4", "mac6", "phone4", "phone6"] as $clients |
+["hub4", "hub6"] as $server |
+["hub4:9443", "hub6:9443"] as $relay |
+{
+  hosts: {mac4:$m[0], mac6:$m[1], phone4:$p[0], phone6:$p[1],
+          hub4:$h[0], hub6:$h[1], other4:$o[0], other6:$o[1]},
+  # Grants are additive. Neither address of MeLE may match the broad grant.
+  ipsets: {"ipset:except-mele": ["add 0.0.0.0/0", "add ::/0", "remove \($h[0])", "remove \($h[1])"]},
+  grants: [
+    {src:["*"], dst:["ipset:except-mele"], ip:["*"]},
+    {src:["*"], dst:$server, ip:["tcp:0-9442", "tcp:9444-65535", "udp:*", "icmp:*"]},
+    {src:$clients, dst:$server, ip:["tcp:9443"]}
+  ],
+  ssh: [{action:"check", src:["autogroup:member"], dst:["autogroup:self"],
+         users:["autogroup:nonroot", "root"]}],
+  tests: [
+    ($clients[] | {src:., proto:"tcp", accept:($relay + ["hub4:22", "hub6:22"])}),
+    ("other4", "other6" | {src:., proto:"tcp", deny:$relay,
+      accept:["hub4:22", "hub6:22", "hub4:9442", "hub6:9444", "mac4:9443", "mac6:9443"]})
+  ]
+}
