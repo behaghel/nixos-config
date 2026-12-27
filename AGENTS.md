@@ -91,10 +91,11 @@ unavailable, stop and ask. Delivery and activation policy remain below.
 ## LaunchAgent Verification Pattern
 
 - Purpose: GUI LaunchAgents can silently fail to load, especially after upgrades or plist changes. Verifying and bootstrapping them improves reliability without requiring a logout.
-- Pattern: After agents are installed, iterate plists in `~/Library/LaunchAgents`, read their `Label`, and ensure each is loaded with `launchctl print gui/$UID/$LABEL`. If missing, `launchctl bootstrap gui/$UID $PLIST`.
+- Pattern: After agents are installed, iterate the plists Home Manager manages (`$newGenPath/LaunchAgents`), read the `Label` of each installed copy in `~/Library/LaunchAgents`, and ensure each is loaded with `launchctl print gui/$UID/$LABEL`. If missing, `launchctl bootstrap gui/$UID $PLIST`.
 - Our implementation: See `modules/home/darwin-only.nix` target `home.activation.verifyLaunchAgents`.
   - It tolerates different plist parsers (`PlistBuddy`, `plutil`, `defaults`).
   - Emits a concise per-agent status and bootstraps missing ones.
+  - Ignores agents owned by other software, including nix-darwin's `launchd.user.agents`.
 - Recommended usage for new agents:
   - Rely on this verification step instead of ad‑hoc manual `launchctl bootstrap`.
   - Ensure your agent has a unique, stable `Label` and is idempotent at `RunAtLoad`.
