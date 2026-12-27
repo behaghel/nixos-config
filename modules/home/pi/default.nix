@@ -56,7 +56,9 @@ let
   piPeers = pkgs.writeShellApplication {
     name = "pi-peers";
     runtimeInputs = [ pkgs.coreutils pkgs.git pkgs.jq ];
-    text = builtins.readFile ./peer/pi-peers.sh;
+    text = ''
+      contribution_launcher=( ${pkgs.python3}/bin/python3 -I ${./peer/contribution-launch.py} )
+    '' + builtins.readFile ./peer/pi-peers.sh;
   };
 
   piLocal = pkgs.writeShellApplication {
