@@ -25,7 +25,7 @@ if ([$m[], $p[], $h[], $o[]] | unique | length) != 8 then error("device addresse
     "remove \($h[0])", "remove \($h[1])"
   ]},
   grants: [
-    {src:["*"], dst:["*"], ip:["tcp:0-9442", "tcp:9444-65535", "udp:*", "icmp:*"]},
+    {src:["*"], dst:["*"], ip:["tcp:1-9442", "tcp:9444-65535", "udp:*", "icmp:*"]},
     {src:["*"], dst:["ipset:except-mele"], ip:["tcp:9443"]},
     {src:$clients, dst:$server, ip:["tcp:9443"]}
   ],
