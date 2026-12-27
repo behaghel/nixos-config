@@ -14,7 +14,6 @@ device($mac) as $m | device($phone) as $p | device($hub) as $h | device($other) 
 if ([$m[], $p[], $h[], $o[]] | unique | length) != 8 then error("device addresses overlap") else . end |
 ["mac4", "mac6", "phone4", "phone6"] as $clients |
 ["hub4", "hub6"] as $server |
-["hub4:9443", "hub6:9443"] as $relay |
 {
   hosts: {mac4:$m[0], mac6:$m[1], phone4:$p[0], phone6:$p[1],
           hub4:$h[0], hub6:$h[1], other4:$o[0], other6:$o[1]},
@@ -32,8 +31,11 @@ if ([$m[], $p[], $h[], $o[]] | unique | length) != 8 then error("device addresse
   ssh: [{action:"check", src:["autogroup:member"], dst:["autogroup:self"],
          users:["autogroup:nonroot", "root"]}],
   tests: [
-    ($clients[] | {src:., proto:"tcp", accept:($relay + ["hub4:22", "hub6:22"])}),
-    ("other4", "other6" | {src:., proto:"tcp", deny:$relay,
-      accept:["hub4:22", "hub6:22", "hub4:9442", "hub6:9444", "mac4:9443", "mac6:9443"]})
+    # Tailscale requires matching address families even for deny assertions.
+    ("4", "6") as $family |
+    "hub\($family)" as $dst |
+    (("mac", "phone") | {src:(. + $family), proto:"tcp", accept:["\($dst):9443", "\($dst):22"]}),
+    {src:"other\($family)", proto:"tcp", deny:["\($dst):9443"],
+     accept:["\($dst):22", "\($dst):9442", "\($dst):9444", "mac\($family):9443"]}
   ]
 }

@@ -17,7 +17,16 @@ render <<<"$fixture" | jq -e '
   .grants[2] == {src:["mac4","mac6","phone4","phone6"], dst:["hub4","hub6"], ip:["tcp:9443"]} and
   .hosts.phone6 == "fd7a:115c:a1e0::2" and .hosts.hub4 == "100.64.0.3" and
   .ssh[0].action == "check" and .ssh[0].dst == ["autogroup:self"] and
-  (.tests | length == 6) and (.tests | map(select(.deny != null)) | length == 2)' >/dev/null
+  ([.tests[].src] | sort == ["mac4","mac6","other4","other6","phone4","phone6"]) and
+  all(.tests[];
+    .src[-1:] as $family |
+    .proto == "tcp" and
+    all(.accept[], .deny[]?; split(":")[0] | endswith($family)) and
+    (.accept | index("hub\($family):22") != null) and
+    if .src | startswith("other") then
+      .deny == ["hub\($family):9443"] and
+      (.accept | index("mac\($family):9443") != null)
+    else (.accept | index("hub\($family):9443") != null) end)' >/dev/null
 for change in 'del(.Peer.phone)' '.Peer.extra=.Peer.hub' '.Peer.other.TailscaleIPs[1]=.Self.TailscaleIPs[1]' '.Peer.hub.TailscaleIPs |= .[:1]'; do
   if jq "$change" <<<"$fixture" | render >/dev/null 2>&1; then
     echo "unexpectedly accepted: $change" >&2
