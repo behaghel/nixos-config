@@ -18,11 +18,15 @@ if ([$m[], $p[], $h[], $o[]] | unique | length) != 8 then error("device addresse
 {
   hosts: {mac4:$m[0], mac6:$m[1], phone4:$p[0], phone6:$p[1],
           hub4:$h[0], hub6:$h[1], other4:$o[0], other6:$o[1]},
-  # Grants are additive. Neither address of MeLE may match the broad grant.
-  ipsets: {"ipset:except-mele": ["add 0.0.0.0/0", "add ::/0", "remove \($h[0])", "remove \($h[1])"]},
+  # Tailscale rejects /0 targets. Limit the IP set to the one affected port.
+  ipsets: {"ipset:except-mele": [
+    "add autogroup:internet", "add 100.64.0.0/10", "add fc00::/7",
+    "add 10.0.0.0/8", "add 172.16.0.0/12", "add 192.168.0.0/16",
+    "remove \($h[0])", "remove \($h[1])"
+  ]},
   grants: [
-    {src:["*"], dst:["ipset:except-mele"], ip:["*"]},
-    {src:["*"], dst:$server, ip:["tcp:0-9442", "tcp:9444-65535", "udp:*", "icmp:*"]},
+    {src:["*"], dst:["*"], ip:["tcp:0-9442", "tcp:9444-65535", "udp:*", "icmp:*"]},
+    {src:["*"], dst:["ipset:except-mele"], ip:["tcp:9443"]},
     {src:$clients, dst:$server, ip:["tcp:9443"]}
   ],
   ssh: [{action:"check", src:["autogroup:member"], dst:["autogroup:self"],
