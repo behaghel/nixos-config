@@ -18,8 +18,6 @@ in
     ./hammerspoon
   ];
 
-  # Verify Home Manager's launch agents after setupLaunchAgents.
-  # This is generally useful and unrelated to keyboard remapping.
   config = lib.mkIf pkgs.stdenv.isDarwin {
     services.local-modules.nix-darwin.keyboard.bepo.enable = lib.mkDefault true;
 
@@ -34,14 +32,13 @@ in
     home.activation.prepareCopiedApps = lib.hm.dag.entryBetween
       [ "checkAppManagementPermission" "copyApps" ] [ "linkGeneration" ] ":";
 
+    # Verify Home Manager's own launch agents after setupLaunchAgents. Other
+    # software owns the rest of ~/Library/LaunchAgents: an agent it has paused or
+    # disabled must neither be restarted here nor fail the activation.
     home.activation.verifyLaunchAgents = lib.hm.dag.entryAfter [ "setupLaunchAgents" ] ''
       set -euo pipefail
 
       AGENTS_DIR="$HOME/Library/LaunchAgents"
-      if [ ! -d "$AGENTS_DIR" ]; then
-        exit 0
-      fi
-
       uid="$(/usr/bin/id -u)"
       failed=0
 
@@ -63,7 +60,8 @@ in
       echo "Verifying Home Manager launch agents in $AGENTS_DIR" >&2
 
       shopt -s nullglob
-      for plist in "$AGENTS_DIR"/*.plist; do
+      for managed in "$newGenPath/LaunchAgents"/*.plist; do
+        plist="$AGENTS_DIR/$(basename "$managed")"
         label="$(get_label "$plist")" || label="$(basename "$plist" .plist)"
         if ! /bin/launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
           echo "LaunchAgent '$label' not loaded; attempting bootstrap..." >&2
