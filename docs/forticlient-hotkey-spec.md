@@ -21,6 +21,9 @@ OTP dialog. The existing V binding opens VLC and is replaced by VPN.
   preserved. An existing connection attempt is focused, never duplicated.
 - Failure/cancellation stops automation, leaves native errors available, and
   never retries a login automatically or disconnects a VPN.
+- FortiClient disconnects when the Mac sleeps. After waking, a notification
+  offers to reconnect if the VPN is disconnected. Clicking it is the same
+  request as the hotkey; waking alone never starts a login.
 
 ## Acceptance criteria
 
@@ -34,6 +37,9 @@ OTP dialog. The existing V binding opens VLC and is replaced by VPN.
 - Already connected, another active profile, repeated hotkeys, cancelled secret
   retrieval, rejected writes, uncertain actions, changed profile and timeouts
   cannot cause duplicate logins, false success, or automatic disconnection.
+- Waking with the VPN disconnected shows one reminder and requests no
+  credentials until it is clicked. Any other or unreadable state, or a
+  connection attempt already in progress, shows none.
 
 ## Invariants
 
