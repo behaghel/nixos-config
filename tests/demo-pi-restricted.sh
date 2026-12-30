@@ -31,7 +31,7 @@ git clone -q --bare . ../origin.git
 git remote add origin ../origin.git
 git fetch -q origin
 git branch -u origin/master
-printf '\nTry !./total (1000), then fix the refund calculation in the VM.\nUse /quit to discard edits and check the host. No resume or export.\n\n'
+printf '\nTry !./total (1000), then fix the refund calculation in the VM.\nReview with /changes. Use /export-patch to save a private patch (not applied).\nCopy the saved path before /quit. The guest is discarded; saved patches remain.\n\n'
 agent-session audit start --sandbox restricted
 # Never execute checkout files on the host, even to verify the result.
 git -C .worktrees/audit diff --exit-code --quiet HEAD --

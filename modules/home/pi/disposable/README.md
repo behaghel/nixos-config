@@ -22,7 +22,8 @@ Only the second command uses your dedicated login. Do not run another session
 refreshing that login concurrently. Normal provider usage applies. `/gondolin`
 shows the mode. Try `!uname -sm; pwd; ls /sys/class/net`. Expect Linux,
 `/workspace` and `lo`. `/reload` keeps the VM. Session replacement is refused.
-**`/quit` discards the workspace.** There is no resume, export or mobile sharing.
+**`/quit` discards the workspace.** No resume or mobile sharing. Patch export
+is available only in the managed Restricted pilot below.
 
 ## Managed Restricted start
 
@@ -37,11 +38,12 @@ policy, then invokes `agent-session audit start --sandbox restricted` with the
 real Pi adapter. It uses the dedicated pilot login, not your everyday Pi
 profile. `!./total` should print `1000`. Ask Pi to subtract refunds and verify
 the result, or run `!sed -i s/+/-/ src/total.cjs; ./total` for a no-model
-check. Expect `600`, also after `/reload`. `/quit` discards all edits. The
-script checks the managed checkout and removes the demo on exit.
+check. Expect `600`, also after `/reload`. Before quitting, try the patch
+review below. `/quit` discards guest state. The script checks the managed
+checkout and removes the demo; an explicitly saved patch survives.
 
 `restricted.sh` accepts **start only**. `launch` and `resume` refuse rather
-than substitute a new VM. No patch export or persistence yet. Do not bind the
+than substitute a new VM. No workspace persistence yet. Do not bind the
 Disposable launcher to this profile. See the [managed contract](../../../flake/agent-session/README.md#managed-restricted-execution).
 
 The adapter checks the v4 session ID, canonical worktree, initial `agent/<slug>`
@@ -54,6 +56,31 @@ are needed for the import. Links, submodules, unsupported names, more than
 The host clone, Git configuration, worktree creation and session metadata must
 still be trusted. **Do not use a repository containing sensitive data:** tools
 can read all imported files and send their contents to the model provider.
+
+### Review and export a candidate
+
+1. In idle native Pi, use `/changes` to display the complete unified diff
+   against the imported commit. Review all additions, deletions and mode changes.
+   All guest workspace files count, including ignored files and generated data.
+2. Use `/export-patch` with no arguments. Enter cancels. Down then Enter saves.
+   Every attempt consumes the review; repeat `/changes` after cancellation,
+   a changed candidate or reload. The adapter checks again before and after the
+   prompt and writes only the bytes offered for review. Pi's built-in `/export`
+   still exports the conversation, **not** guest changes.
+3. Copy the displayed Mac path before `/quit`. The patch is a private 0600 file
+   at `/tmp/pi-candidate-XXXXXX/<base-commit>.patch` in a fresh 0700 directory.
+   It is temporary, not durable storage. Inspect it again on the host and remove
+   the file and directory when done. Nothing applies, stages, signs or publishes
+   changes. A patch is untrusted data, not proof of approval or authorship.
+
+The host constructs patch syntax from bounded guest data, not a guest-provided
+patch. Only small LF UTF-8 text changes are supported: up to 32 changed files,
+128 KiB per changed file, 32 KiB and 500 lines of patch. Changed paths use ASCII
+letters, digits, dot, underscore, slash and hyphen. Unsupported files (including
+links), ambiguous paths, binary changes, terminal controls and oversized or
+complex changes refuse the whole export. This does not detect secrets or certify
+that the VM reported its filesystem faithfully. The confirmation is local to the
+trusted Pi interface and does not authorize applying a patch.
 
 ## Optional standalone `agent-session` binding
 
@@ -103,5 +130,6 @@ fictional credentials. No live model call is needed. The terminal test exercises
 startup failure, missing adapter/login, manual commands, cancellation, reload,
 replacement refusal and a fresh workspace on restart. The Restricted PTY test
 uses the same demo with fictional credentials, edits guest files with shell
-commands and verifies the host checkout after Pi exits. Run from this repository
+commands, checks cancellation and confirmed patch export and verifies the host
+checkout after Pi exits. Patch tests apply only to a separate synthetic repository. Run from this repository
 through devenv so the matching `agent-session` command is available.
