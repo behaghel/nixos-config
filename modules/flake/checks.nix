@@ -1,0 +1,24 @@
+{ inputs, ... }:
+{
+  perSystem = { pkgs, lib, ... }: {
+    checks = lib.genAttrs [
+      "agent-session"
+      "aws-session-once"
+      "file-associations"
+      "gpg-module"
+      "hammerspoon"
+      "marketplace"
+      "mele-exit-node"
+      "opencode-context7"
+      "opencode-model-config-modes"
+      "pi-module"
+      "pi-relative-paths"
+      "shell-module"
+      "tmux-recovery"
+      "workon-herdr"
+      "yknotify-context"
+      "zsh-direnv-completion"
+    ]
+      (name: lib.callPackageWith { inherit pkgs lib inputs; } (../../tests + "/${name}.nix") { });
+  };
+}
