@@ -12,8 +12,13 @@ git config core.hooksPath githooks
 
 ## Running checks
 
-Use `nix flake check` to evaluate the flake and build/run checks for the current
-system. `--no-build` evaluates without running checks; combine it with
+From the repository root in `devenv shell` (or prefix with `devenv -q shell --`):
+
+- `check list` shows the current system's checks and what they cover.
+- `check pi-module marketplace` builds one or more named checks without creating a `result` link. Nix reuses cached successes.
+- `check all` runs `nix flake check` before a PR, including flake evaluation beyond the named checks.
+
+For flake evaluation alone, use `nix flake check --no-build`. Combine it with
 `--all-systems` to evaluate the other declared systems without cross-building.
 
 The source-discovery regression is `as . run python3 tests/test-flake-source-root.py`.

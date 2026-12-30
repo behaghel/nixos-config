@@ -71,6 +71,9 @@ in
     nixd
   ] ++ trayDevPackages;
 
+  scripts.check.exec = ''
+    exec ${pkgs.python3}/bin/python3 ./scripts/check.py "$@"
+  '';
   scripts.mail-sync-tests.exec = ''
     ./tests/run-mail-sync-autocorrect-tests.sh "$@"
   '';
