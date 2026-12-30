@@ -64,6 +64,15 @@
       python3 ${../../tests/test-yknotify-diagnostics.py}
       touch "$out"
     '';
+    checks.aws-session-once = pkgs.runCommand "aws-session-once-tests"
+      {
+        nativeBuildInputs = [ pkgs.python3 ];
+        AWS_SESSION_ONCE_HELPER = ../home/darwin/aws-session-once/aws-session-once.py;
+        PYTHONDONTWRITEBYTECODE = "1";
+      } ''
+      python3 ${../../tests/test-aws-session-once.py}
+      touch "$out"
+    '';
     checks.file-associations = import ../../tests/file-associations.nix { inherit pkgs lib inputs; };
     checks.marketplace = import ../../tests/marketplace.nix { inherit pkgs lib; };
     checks.hammerspoon = import ../../tests/hammerspoon.nix { inherit pkgs; };

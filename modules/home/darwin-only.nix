@@ -10,6 +10,7 @@ in
 {
   imports = [
     ./darwin/apps.nix
+    ./darwin/aws-session-once
     ./darwin/bepo.nix
     ./darwin/fonts.nix
     ./ghostty
