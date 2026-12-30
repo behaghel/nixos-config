@@ -24,6 +24,7 @@ unavailable, stop and ask. Delivery and activation policy remain below.
 - `nix run .#activate`: First-time activation on a new machine.
 - `nix run`: Apply changes (autowired default in this repo).
   - Notes: `nixos-unified` autowires `nix run` to the appropriate activation for the current user; selectors like `.#switch`, `.#boot`, `.#test`, `.#build`, and `.#rollback` remain available if you prefer them explicitly.
+- For uncommitted changes, `devenv -q shell -- check changed` selects checks from staged and unstaged paths relative to `HEAD`. If paths are unmapped, select checks explicitly. Never stage unrelated files to satisfy the selector.
 - During development, run `devenv -q shell -- check list` from the root to find relevant checks, then e.g. `devenv -q shell -- check pi-module marketplace`. This builds only the named checks for the current system.
 - Before opening a PR, run `devenv -q shell -- check all` (`nix flake check`).
 - `nix fmt`: Format Nix files (uses `nixpkgs-fmt` via flake `formatter`).

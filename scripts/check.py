@@ -1,6 +1,8 @@
 """List or build flake checks for the current Nix system."""
 
 import json
+import os
+from fnmatch import fnmatchcase
 import re
 import subprocess
 import sys
@@ -28,14 +30,79 @@ DESCRIPTIONS = {
 }
 
 
+# Direct source and fixture dependencies. Shared inputs can select several
+# checks. Unknown paths require an explicit choice, not a guessed success.
+SOURCES = {
+    'activation-receipt': ('modules/flake/activate-home.nix',
+                           'scripts/activation-receipt.py', 'tests/test-activation-receipt.py'),
+    'agent-session': ('modules/flake/agent-session/*', 'tests/agent-session.test.ts',
+                      'tests/agent-session-runner*', 'tests/agent-session-templates.test.ts',
+                      'marketplace/plugins/devenv-workflow/pi/session-activity.ts',
+                      'templates/*', 'devenv.nix', 'AGENTS.md', '.gitignore'),
+    'aws-session-once': ('modules/home/darwin/aws-session-once/*',
+                         'tests/test-aws-session-once.py'),
+    'file-associations': ('modules/home/file-associations/*',),
+    'gpg-module': ('modules/home/gpg.nix', 'modules/home/darwin/yknotify/*'),
+    'hammerspoon': ('modules/home/hammerspoon/*', 'tests/test-hammerspoon-*.lua'),
+    'marketplace': ('marketplace/*', 'templates/*', 'AGENTS.md', 'scripts/pi_publish.py',
+                    'tests/test-pi-publish.py', 'tests/agent-session-skill.test.mjs'),
+    'mele-exit-node': ('configurations/nixos/mele-hub/*',),
+    'opencode-context7': ('modules/home/opencode/*', 'modules/home/pass-launchers.nix'),
+    'opencode-model-config-modes': ('modules/home/opencode/*', 'modules/home/pass-launchers.nix'),
+    'openwrt': ('modules/openwrt/*', 'configurations/openwrt/*', 'modules/home/ssh/*',
+                'modules/flake/openwrt.nix', 'tests/test-openwrt-*.py'),
+    'pi-module': ('modules/home/pi/*', 'modules/home/herdr/*', 'modules/home/tmux/*',
+                  'modules/home/pass-launchers.nix'),
+    'pi-relative-paths': ('modules/home/pi/relative-paths/*',),
+    'shell-module': ('modules/home/shell/*',),
+    'tmux-recovery': ('modules/home/tmux/*', 'tests/tmux-recovery.sh',
+                      'tests/test-tmux-snapshot.py'),
+    'workon-herdr': ('modules/home/tmux/*', 'modules/home/herdr/*'),
+    'yknotify-context': ('modules/home/darwin/yknotify/*', 'tests/test-yknotify-*.py'),
+    'zsh-direnv-completion': ('modules/home/direnv/completions.zsh',
+                              'tests/zsh-direnv-completion.sh'),
+}
+
+
+def git_paths(*args):
+    data = subprocess.check_output(['git', *args])
+    return [os.fsdecode(path) for path in data.split(b'\0') if path]
+
+
+def changed_checks():
+    untracked = git_paths('ls-files', '--others', '--exclude-standard', '-z')
+    if untracked:
+        raise SystemExit(f'Nix omits untracked files. Stage or ignore: {untracked!r}')
+
+    selected = set()
+    missing = []
+    for path in git_paths('diff', '--name-only', '--no-renames', '-z', 'HEAD', '--'):
+        matches = [name for name, patterns in SOURCES.items()
+                   if path == f'tests/{name}.nix' or any(
+                       fnmatchcase(path, pattern) for pattern in patterns)]
+        if not matches:
+            missing.append(path)
+        else:
+            print(f'{path!r}: {", ".join(matches)}', flush=True)
+            selected.update(matches)
+    if missing:
+        raise SystemExit(f'No mapping for {missing!r}. Choose checks by name or run check all.')
+    return sorted(selected)
+
+
 def main(args):
     if args == ['all']:
         return subprocess.call(['nix', 'flake', 'check'])
+    if args == ['changed']:
+        args = changed_checks()
+        if not args:
+            print('No changes since HEAD.')
+            return 0
     if args != ['list'] and (not args or any(
-        name in ('all', 'list') or not re.fullmatch(r'\w[\w-]*', name)
+        name in ('all', 'list', 'changed') or not re.fullmatch(r'\w[\w-]*', name)
         for name in args
     )):
-        raise SystemExit('usage: check list | all | NAME [NAME ...]')
+        raise SystemExit('usage: check list | changed | all | NAME [NAME ...]')
 
     system = subprocess.check_output(
         ['nix', 'eval', '--impure', '--raw', '--expr', 'builtins.currentSystem'],

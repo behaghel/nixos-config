@@ -16,6 +16,7 @@ From the repository root in `devenv shell` (or prefix with `devenv -q shell --`)
 
 - `check list` shows the current system's checks and what they cover.
 - `check pi-module marketplace` builds one or more named checks without creating a `result` link. Nix reuses cached successes.
+- `check changed` maps staged and unstaged paths since `HEAD` to checks, prints the matches and builds their union. It stops on untracked files (invisible to Git flakes) or unmapped paths. Choose checks explicitly in that case. These mappings cover known inputs, not every transitive dependency or earlier commit.
 - `check all` runs `nix flake check` before a PR, including flake evaluation beyond the named checks.
 
 For flake evaluation alone, use `nix flake check --no-build`. Combine it with
