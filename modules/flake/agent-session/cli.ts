@@ -124,7 +124,7 @@ export async function main(args: string[]): Promise<number> {
 		if (command === "start") {
 			const options = parseStartArguments(rest);
 			const root = primaryRoot(repositoryRoot());
-			return start(root, options.slug, options.launchConfiguredAgent, options.pr, options.trustPr, { color: options.color, verbose: options.verbose });
+			return start(root, options.slug, options.launchConfiguredAgent, options.pr, options.trustPr, options);
 		}
 		if (command === "resume") {
 			const options = parseSessionPresentation("resume", rest);

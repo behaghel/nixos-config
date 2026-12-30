@@ -123,6 +123,47 @@ tools if isolation is unavailable, and discard the workspace on exit. The CLI
 cannot attest that an arbitrary executable enforces these guarantees. Never
 register a normal agent executable here. There is no project configuration,
 peer substitution or fallback. The launcher's exit status is propagated.
+
+### Managed Restricted execution
+
+`as audit start --sandbox restricted` requires a fresh slug. Use `as audit launch`
+or `as audit resume` thereafter. No conversion, downgrade, `--pr`, `--no-agent`
+or host `run` (including `as . run`). `as audit list --inspect --json` exposes the
+recorded `execution` requirement. A failed launch leaves the session restricted.
+
+Use the same operator policy file and trust precautions as above. The
+`restricted` and `disposable` maps are independent and may coexist:
+
+```json
+{
+  "harness": "example",
+  "restricted": { "example": "/absolute/trusted/bin/example-restricted" }
+}
+```
+
+The project's agent command must be exactly `["example"]`. Before allocation,
+the CLI checks for the corresponding executable. It skips local links and
+`prepareCommand`, records the profile, harness and launcher path in version 4
+metadata (older clients reject it), and rechecks the operator selection on every
+launch. No peer substitution or creator-conversation redirection. Changing the
+configured harness or executable path blocks launch; the operator remains
+responsible for the code installed at that path.
+
+The adapter receives exactly three arguments: `start`, `launch` or `resume`;
+the stable managed session ID; and the absolute source worktree path. Same
+minimal environment and `/` working directory as Disposable. The adapter must
+import an isolated snapshot without write-through, keep guest credentials and
+network off, bind continuation to the same session, and export only for separate
+review. It must refuse unsupported operations and prevent independent host-side
+resume or background wake. **No Restricted adapter is supplied here.** The
+Disposable pilot is not compatible.
+
+This controls agent-session entry points, not the operator's whole account.
+Use a trusted primary clone, Git configuration, hooks, filters and CLI. Git
+still fetches, checks out and inspects the worktree on the host. Do not enter
+an untrusted devenv or use `cd` with automatic shell hooks to run project code.
+Protect session metadata; do not repair a lost Restricted record as an ordinary
+session.
 Update scripts and their pinned input together; older pins keep their old grammar.
 Existing non-PR session records and cleanup receipt schemas remain supported.
 Creation supports both preview JSON and an actual creation receipt.
@@ -602,7 +643,7 @@ git switch feat/work
 
 Use `as <slug> branch create <name> [--json]` for a named session. The command
 creates a new local branch and records its ownership under the session's stable
-ID. New sessions use metadata schema version 3, which older CLI builds reject
+ID. Ordinary new sessions use metadata schema version 3, which older CLI builds reject
 rather than interpreting with their earlier ownership inference. Legacy version
 1/2 records remain readable; there is no automatic migration.
 Existing local branches are refused, not adopted. It does not switch branches,
@@ -1490,7 +1531,7 @@ There are no `--fix`, `--repair`, or `--refresh` options.
 
 ## Human creation and preparation
 
-For trusted local collaboration, set `AGENT_SESSION_PI_PEERS=1` in your personal environment after [installing pi-peers](../../home/pi/peer/README.md#local-collaboration-with-remote-pi). `start` and `resume` with exactly `agentCommand = [ "pi" ];` launch `pi-peers` instead. `resume` still selects the recorded creator in its parent worktree or continues the latest own conversation. Selection of peers is per invocation, not saved: even a previously isolated conversation can join. Use `AGENT_SESSION_PI_PEERS=0 as <slug> resume` for isolation or if the installed launcher predates resume support. It does not change `launch`, `run`, `--no-agent` or commands with arguments. If the launcher is unavailable, the launch fails; use `as <slug> launch` to open the prepared worktree with the configured agent. To opt out before creation, run `AGENT_SESSION_PI_PEERS=0 as <slug> start`.
+For trusted local collaboration in ordinary sessions, set `AGENT_SESSION_PI_PEERS=1` in your personal environment after [installing pi-peers](../../home/pi/peer/README.md#local-collaboration-with-remote-pi). `start` and `resume` with exactly `agentCommand = [ "pi" ];` launch `pi-peers` instead. `resume` still selects the recorded creator in its parent worktree or continues the latest own conversation. Selection of peers is per invocation, not saved: even a previously isolated conversation can join. Use `AGENT_SESSION_PI_PEERS=0 as <slug> resume` for isolation or if the installed launcher predates resume support. It does not change `launch`, `run`, `--no-agent` or commands with arguments. If the launcher is unavailable, the launch fails; use `as <slug> launch` to open the prepared worktree with the configured agent. To opt out before creation, run `AGENT_SESSION_PI_PEERS=0 as <slug> start`.
 
 `create` and `start` show one updating preparation line on capable terminals.
 Redirected output has one plain preparation notice. Successful Git/worktree and
@@ -1750,7 +1791,7 @@ an enabled project the function delegates unchanged to the executable on PATH,
 including the system assembler. For scripts that need just a path,
 `agent-session <slug> cd` prints the validated absolute worktree path.
 
-`as <slug> run <command> [args...]` runs exactly one command inside that worktree
+For ordinary sessions, `as <slug> run <command> [args...]` runs exactly one command inside that worktree
 through `devenv -q shell --`. Arguments, empty arguments, stdout, stderr, and exit
 status are preserved; the caller's directory is unchanged. Slugs and commands are
 required, and command arguments are not evaluated as shell code. Use an explicit

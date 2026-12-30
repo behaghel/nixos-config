@@ -31,7 +31,7 @@ function inspectMapping(root: string, options: OwnershipOptions, seed?: MappingP
 	if (context.problem) throw new CliError(context.problem);
 	const metadata = context.recordsBySlug.get(options.slug);
 	if (!metadata) throw new CliError(`No managed session: ${options.slug}`);
-	if (metadata.version === 3) throw new CliError("Session is already mapped; ownership mapping is not a transfer command.");
+	if (metadata.version >= 3) throw new CliError("Session is already mapped; ownership mapping is not a transfer command.");
 	if (metadata.activeOperations?.length) throw new CliError("Managed activity is recorded; stop or review it before mapping ownership.");
 	const shared = sharedBranchClaims([...context.recordsBySlug.values()]).filter((branch) => branch.claims.some((claim) => claim.slug === metadata.slug));
 	if (shared.length) throw new CliError(`Shared branch claims: ${shared.map((branch) => `${branch.name} (${branch.claims.map((claim) => claim.slug).join(", ")})`).join("; ")}; no ownership mapping performed.`);
@@ -53,7 +53,7 @@ function inspectMapping(root: string, options: OwnershipOptions, seed?: MappingP
 	if (options.parent !== null) {
 		if (options.parent === options.slug) throw new CliError("Ownership cycle: a session cannot parent itself.");
 		const parent = context.recordsBySlug.get(options.parent);
-		if (!parent || parent.version !== 3) throw new CliError("Parent must be an explicitly mapped session; map the parent first.");
+		if (!parent || parent.version < 3) throw new CliError("Parent must be an explicitly mapped session; map the parent first.");
 		if (inspectExactResource(root, parent.worktreePath, context).resourceState !== "present") throw new CliError("Parent checkout identity is unresolved.");
 		parentSessionId = parent.sessionId!;
 		let current = parent;

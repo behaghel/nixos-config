@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { launchRestricted, restrictedExecution } from "./sandbox.ts";
 import { captureProcesses } from "./retirement.ts";
 import { randomUUID } from "node:crypto";
 import { captureCreatorConversation, creatorConversationMatches } from "./creator.ts";
@@ -110,6 +111,7 @@ function launchAgent(
 	root: string,
 	config: AgentSessionConfig,
 	metadata: SessionMetadata,
+	action: "start" | "launch" | "resume",
 	additionalArguments: string[] = [],
 	options: PresentationOptions = {},
 	warnings: string[] = [],
@@ -117,10 +119,14 @@ function launchAgent(
 ): number {
 	process.stderr.write(`${styleText(displayText(cleanupDiagnostic(`Launching · ${metadata.slug} · ${branch} · ${metadata.worktreePath}`)), 36, options.color, process.stderr.isTTY)}\n`);
 	for (const warning of warnings) process.stderr.write(`${cleanupDiagnostic(warning)}\n`);
-	const agentStatus = withSessionActivity(root, metadata.slug, () => executeConfigured(
-		[...config.agent_command, ...additionalArguments],
-		metadata.worktreePath,
-	));
+	const agentStatus = withSessionActivity(root, metadata, () => {
+		if (metadata.execution) {
+			process.stderr.write("Restricted · host run disabled\n");
+			return launchRestricted(config, metadata, action);
+		}
+		const agent = action === "launch" ? config : preferredAgent(config);
+		return executeConfigured([...agent.agent_command, ...additionalArguments], metadata.worktreePath);
+	});
 	if (agentStatus !== 0) {
 		process.stderr.write(
 			`Agent exited with status ${agentStatus}; the session remains available to resume.\n`,
@@ -173,7 +179,7 @@ export function launch(
 ): number {
 	const prepared = withPreparation(operation, slug, false, options, (report) => runPhase(report, "inspect-launch", () =>
 		withOperationLock(root, operation, () => prepareLaunch(root, slug))));
-	return launchAgent(root, prepared.config, prepared.metadata, additionalArguments, options, prepared.warnings);
+	return launchAgent(root, prepared.config, prepared.metadata, "launch", additionalArguments, options, prepared.warnings);
 }
 
 // Apply only to interactive start/resume. Preserve custom agents and Pi
@@ -208,7 +214,9 @@ export function resume(root: string, slug: string, options: PresentationOptions 
 		}
 		return { ...target, args: ["--session", creator.sessionFile] };
 	})));
-	return launchAgent(root, preferredAgent(prepared.config), prepared.metadata, prepared.args, options, prepared.warnings, prepared.branch);
+	if (prepared.metadata.execution && prepared.args[0] === "--session")
+		throw new CliError("Cannot redirect a creator conversation to a restricted session.");
+	return launchAgent(root, prepared.config, prepared.metadata, "resume", prepared.args, options, prepared.warnings, prepared.branch);
 }
 
 export async function runInSession(root: string, slug: string, command: string[]): Promise<number> {
@@ -473,13 +481,16 @@ function createSession(
 	trustPr = false,
 	verbose = false,
 	freshBranch = false,
+	restricted = false,
 ): { config: AgentSessionConfig; metadata: SessionMetadata } {
 	validateSlug(slug);
 	assertPrimaryCheckout(root);
 	const config = loadConfig(root);
+	const execution = restricted ? restrictedExecution(config) : undefined;
 	ensureClean(root);
 	const parentSessionId = creationParentSessionId(root);
-	const creatorConversation = captureCreatorConversation(parentSessionId, repositoryRoot());
+	// Never redirect a restricted resume to the creating agent's host conversation.
+	const creatorConversation = execution ? undefined : captureCreatorConversation(parentSessionId, repositoryRoot());
 	const preexistingBranches = [...localBranches(root)].sort();
 
 	const currentBranch = git(root, ["branch", "--show-current"]);
@@ -626,7 +637,7 @@ function createSession(
 			}
 			git(root, ["config", `branch.${branch}.pushRemote`, pr.sourceRemote!]);
 		});
-		runPhase(report, "worktree-prepare", () => {
+		if (!execution) runPhase(report, "worktree-prepare", () => {
 			linkLocalFiles(root, worktreePath, config.local_links);
 			try {
 				const status = executeConfigured(config.prepare_command, worktreePath, process.env, stdio);
@@ -637,7 +648,9 @@ function createSession(
 		});
 
 		const metadata: SessionMetadata = {
-			version: 3,
+			// Older launchers reject v4 rather than ignoring an execution requirement.
+			version: execution ? 4 : 3,
+			...(execution ? { execution } : {}),
 			sessionId,
 			parentSessionId,
 			branches: initialOwnership ? [initialOwnership] : [],
@@ -685,8 +698,10 @@ function createSession(
 
 function prepareSession(
 	root: string, slug: string, report: ProgressReporter, json: boolean,
-	selection?: PullRequestSelection, trustPr = false, verbose = false, freshBranch = false,
+	selection?: PullRequestSelection, trustPr = false, verbose = false, freshBranch = false, restricted = false,
 ): { config: AgentSessionConfig; metadata: SessionMetadata; reused: boolean } {
+	if (restricted && (selection || sessionRecordExists(root, slug)))
+		throw new CliError("Restricted execution requires a fresh session; existing sessions cannot be converted.");
 	if (selection && sessionRecordExists(root, slug)) {
 		return runPhase(report, "session-reuse", () => {
 			const config = loadConfig(root);
@@ -706,7 +721,7 @@ function prepareSession(
 	if (selection && !trustPr && !process.stdin.isTTY) {
 		throw new CliError("PR execution requires explicit trust. Inspect the PR and re-run with --trust-pr.");
 	}
-	return { ...createSession(root, slug, report, json, selection, trustPr, verbose, freshBranch), reused: false };
+	return { ...createSession(root, slug, report, json, selection, trustPr, verbose, freshBranch, restricted), reused: false };
 }
 
 function reportCreated(metadata: SessionMetadata, json = false, reused = false, options: PresentationOptions = {}): void {
@@ -750,13 +765,13 @@ export function start(
 	launchConfiguredAgent: boolean,
 	selection?: PullRequestSelection,
 	trustPr = false,
-	options: PresentationOptions = {},
+	options: PresentationOptions & { restricted?: boolean } = {},
 ): number {
 	const prepared = withPreparation("start", slug, false, options, (report) => withOperationLock(root, "start", () =>
-		prepareSession(root, slug, report, false, selection, trustPr, options.verbose),
+		prepareSession(root, slug, report, false, selection, trustPr, options.verbose, false, options.restricted),
 	));
 	if (launchConfiguredAgent) {
-		return launchAgent(root, preferredAgent(prepared.config), prepared.metadata, [], options);
+		return launchAgent(root, prepared.config, prepared.metadata, "start", [], options);
 	}
 	reportCreated(prepared.metadata, false, prepared.reused, options);
 	return 0;

@@ -18,7 +18,8 @@ const commandOptions: Record<string, string[]> = {
 	resume: presentationOptions,
 	repair: presentationOptions,
 	create: ["--dry-run", "--json", "--fresh-branch", ...prOptions, ...presentationOptions],
-	start: ["--no-agent", ...prOptions, ...presentationOptions],
+	"start-sandbox": ["restricted"],
+	start: ["--sandbox", "--no-agent", ...prOptions, ...presentationOptions],
 	list: ["--inspect", "--json", "--refresh", ...presentationOptions],
 	doctor: ["--json", ...presentationOptions],
 	"global-sandbox": ["disposable"],
@@ -55,7 +56,7 @@ export function completionCandidates(scope: string): string[] {
 	try {
 		const root = primaryRoot(repositoryRoot());
 		const recorded = metadataSlugs(root);
-		if (scope === "ownership-parents") return readMetadataInventory(root).filter((record) => record.version === 3).map((record) => record.slug);
+		if (scope === "ownership-parents") return readMetadataInventory(root).filter((record) => record.version >= 3).map((record) => record.slug);
 		if (scope === "repair") {
 			return [...discoverManagedWorktrees(root, loadConfig(root)).keys()]
 				.filter((slug) => !recorded.includes(slug))
@@ -119,6 +120,7 @@ _agent_session() {
       COMPREPLY=(); return
     fi
     scope="options:$action"
+    if [[ $action == start && \${COMP_WORDS[COMP_CWORD-1]-} == --sandbox ]]; then scope=options:start-sandbox; fi
     if [[ $action == ownership && \${COMP_WORDS[COMP_CWORD-1]-} == --parent ]]; then scope=ownership-parents; fi
   fi
   candidates="$(agent-session __complete "$scope" 2>/dev/null)"
@@ -170,6 +172,7 @@ else
     return
   fi
   scope="options:$action"
+  if [[ $action == start && $words[$(( CURRENT - 1 ))] == --sandbox ]]; then scope=options:start-sandbox; fi
   if [[ $action == ownership && $words[$(( CURRENT - 1 ))] == --parent ]]; then scope=ownership-parents; fi
 fi
 if [[ $scope == options:finish || $scope == options:global-finish ]]; then scope="$scope"':zsh'; fi
@@ -219,6 +222,9 @@ function __agent_session_candidates
       return
     end
     set scope "options:$words[$action_index]"
+    if test "$words[$action_index]" = start; and test "$words[-1]" = --sandbox
+      set scope options:start-sandbox
+    end
     if test "$words[$action_index]" = ownership; and test "$words[-1]" = --parent
       set scope ownership-parents
     end

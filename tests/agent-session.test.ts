@@ -6986,6 +6986,7 @@ complete -c as -e
 source "$COMPLETION"
 complete -C 'as task create --' | string replace -r '^' 'create:'
 complete -C 'as task start --' | string replace -r '^' 'start:'
+complete -C 'as task start --sandbox ' | string replace -r '^' 'profile:'
 complete -C 'as task create --pr --' | string replace -r '^' 'value:'
 true
 ` : shell === "zsh" ? `
@@ -6996,11 +6997,13 @@ _describe() { for candidate in "\${candidates[@]}"; do print -r -- "$label:$cand
 _message() { :; }
 label=create; words=(as task create --); CURRENT=4; _agent_session
 label=start; words=(as task start --); CURRENT=4; _agent_session
+label=profile; words=(as task start --sandbox ''); CURRENT=5; _agent_session
 label=value; words=(as task create --pr --); CURRENT=5; _agent_session
 ` : `
 source "$COMPLETION"
 COMP_WORDS=(as task create --); COMP_CWORD=3; _agent_session; printf 'create:%s\\n' "\${COMPREPLY[@]}"
 COMP_WORDS=(as task start --); COMP_CWORD=3; _agent_session; printf 'start:%s\\n' "\${COMPREPLY[@]}"
+COMP_WORDS=(as task start --sandbox ''); COMP_CWORD=4; _agent_session; printf 'profile:%s\\n' "\${COMPREPLY[@]}"
 COMP_WORDS=(as task create --pr --); COMP_CWORD=4; _agent_session; printf 'value:%s\\n' "\${COMPREPLY[@]}"
 `;
 			const result = spawnSync(shell, [shell === "fish" ? "--no-config" : shell === "zsh" ? "-f" : "--noprofile", "-c", script], {
@@ -7010,6 +7013,8 @@ COMP_WORDS=(as task create --pr --); COMP_CWORD=4; _agent_session; printf 'value
 			for (const action of ["create", "start"]) {
 				for (const flag of ["--pr", "--trust-pr", "--create-branch"]) expect(result.stdout).toContain(`${action}:${flag}`);
 			}
+			expect(result.stdout).toContain("start:--sandbox");
+			expect(result.stdout).toContain("profile:restricted");
 			expect(result.stdout.includes("value:--")).toBe(false);
 			expect(existsSync(fixture.ghLog)).toBe(false);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
@@ -7103,6 +7108,88 @@ describe("subject-first invocation", () => {
 			rmSync(fixture.root, { recursive: true, force: true });
 		}
 	});
+});
+
+describe("managed restricted execution", () => {
+	function setup() {
+		const fixture = createRepositoryFixture();
+		const dir = join(fixture.root, "agent-session"), log = join(dir, "launches"), leak = join(dir, "host");
+		mkdirSync(dir);
+		const adapter = join(dir, "restricted"), policy = join(dir, "sandbox.json");
+		const trap = createFakeAgent(fixture.root, leak);
+		for (const name of ["pi", "pi-peers", "devenv"]) symlinkSync(trap, join(dir, name));
+		writeFileSync(adapter, `#!/bin/sh\n[ "$PWD" = / ] && [ -z "$AGENT_SESSION_CONFIG$AGENT_SESSION_PI_PEERS$UNRELATED" ] || exit 12\n` +
+			`printf '%s\\n' "$@" >> ${tomlString(log)}\n`);
+		chmodSync(adapter, 0o700);
+		writeFileSync(policy, JSON.stringify({ harness: "pi", restricted: { pi: adapter } }), { mode: 0o600 });
+		writeConfig(fixture.checkout, "pi", [trap], ".worktrees", [".private"]);
+		writeFileSync(join(fixture.checkout, ".private"), "not for guest");
+		writeFileSync(join(fixture.checkout, ".git", "info", "exclude"), ".private\n");
+		const env = { XDG_CONFIG_HOME: fixture.root, AGENT_SESSION_PI_PEERS: "1", PATH: `${dir}:${process.env.PATH}`, UNRELATED: "canary" };
+		const call = (...args: string[]) => runCli(fixture.checkout, ["audit", ...args], env);
+		return { ...fixture, call, env, adapter, policy, leak, log, path: sessionMetadataPath(fixture.checkout, "audit") };
+	}
+
+	it("keeps the restricted binding across launch and resume and never enters host devenv", () => {
+		const f = setup();
+		try {
+			const started = f.call("start", "--sandbox", "restricted");
+			if (started.status) throw Error(started.stderr);
+			const record = JSON.parse(readFileSync(f.path, "utf8"));
+			expect(record.version).toBe(4);
+			expect(record.execution.profile).toBe("restricted");
+			expect(record.execution.harness).toBe("pi");
+			expect(existsSync(join(record.worktreePath, ".private"))).toBe(false);
+			for (const command of ["launch", "resume"]) expect(f.call(command).status).toBe(0);
+			expect(readFileSync(f.log, "utf8")).toBe(["start", "launch", "resume"].map(action => `${action}\n${record.sessionId}\n${record.worktreePath}\n`).join(""));
+			expect(f.call("run", "true").stderr).toContain("Restricted");
+			expect(runCli(record.worktreePath, [".", "run", "true"], f.env).stderr).toContain("Restricted");
+			expect(existsSync(f.leak)).toBe(false);
+			expect(JSON.parse(f.call("list", "--inspect", "--json").stdout).sessions[0].execution.profile).toBe("restricted");
+		} finally { rmSync(f.root, { recursive: true, force: true }); }
+	}, 30000);
+
+	it("refuses unsupported starts before allocation, and refuses conversion", () => {
+		const f = setup();
+		try {
+			const start = ["start", "--sandbox", "restricted"];
+			for (const args of [[...start, "--pr", "7", "--trust-pr"], [...start, "--no-agent"], ["start", "--sandbox", "disposable"]])
+				expect(f.call(...args).status).toBe(64);
+			writeConfig(f.checkout, "other");
+			expect(f.call(...start).stderr).toContain("restricted");
+			expect(existsSync(f.path)).toBe(false);
+			expect(existsSync(f.worktrees)).toBe(false);
+			writeConfig(f.checkout, "pi");
+			expect(f.call("create").status).toBe(0);
+			const original = readFileSync(f.path, "utf8");
+			expect(f.call(...start).stderr).toContain("fresh");
+			expect(readFileSync(f.path, "utf8")).toBe(original);
+			expect(existsSync(f.log)).toBe(false);
+		} finally { rmSync(f.root, { recursive: true, force: true }); }
+	}, 30000);
+
+	it("does not downgrade after adapter failure, policy drift or missing execution evidence", () => {
+		const f = setup();
+		try {
+			writeFileSync(f.adapter, "#!/bin/sh\nexit 23\n");
+			expect(f.call("start", "--sandbox", "restricted").status).toBe(23);
+			const record = JSON.parse(readFileSync(f.path, "utf8"));
+			writeConfig(f.checkout, "other");
+			expect(f.call("resume").stderr).toContain("restricted harness");
+			writeConfig(f.checkout, "pi");
+			writeFileSync(f.policy, JSON.stringify({ harness: "pi", restricted: { pi: join(f.root, "fake-agent") } }));
+			expect(f.call("launch").stderr).toContain("binding changed");
+			rmSync(f.policy);
+			expect(f.call("launch").status === 0).toBe(false);
+			expect(f.call("resume").status === 0).toBe(false);
+			for (const bad of [{ ...record, execution: undefined }, { ...record, version: 3 }, { ...record, execution: { profile: "other", harness: "pi" } }]) {
+				writeFileSync(f.path, JSON.stringify(bad));
+				expect(f.call("run", "true").status === 0).toBe(false);
+				expect(f.call("resume").status === 0).toBe(false);
+			}
+			expect(existsSync(f.leak)).toBe(false);
+		} finally { rmSync(f.root, { recursive: true, force: true }); }
+	}, 30000);
 });
 
 describe("standalone sandbox", () => {

@@ -1,11 +1,12 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { CliError, run } from "./runtime.ts";
+import type { AgentSessionConfig, RestrictedExecution, SessionMetadata } from "./types.ts";
 
-// Executable selection is operator policy, not a project setting or a user
-// interface preference. Do not look up a repository or load its agent command.
-function disposableLauncher(): string {
+// Only the operator selects executables. A project can veto a harness mismatch,
+// never supply an executable, flags, or an alternate policy path.
+function launcher(profile: "disposable" | "restricted") {
 	const xdg = process.env.XDG_CONFIG_HOME;
 	const directory = xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".config");
 	const path = join(directory, "agent-session", "sandbox.json");
@@ -21,26 +22,43 @@ function disposableLauncher(): string {
 	} catch (error) {
 		if (error instanceof CliError) throw error;
 		if (error instanceof SyntaxError) throw new CliError(`Invalid JSON in ${path}.`, 64);
-		throw new CliError(`Cannot read disposable sandbox policy ${path}.\n${String(error)}`, 64);
+		throw new CliError(`Cannot read ${profile} sandbox policy ${path}.\n${String(error)}`, 64);
 	}
-	if (policy && typeof policy === "object" && Object.keys(policy).length === 2 &&
-		"harness" in policy && typeof policy.harness === "string" && policy.harness.trim() &&
-		"disposable" in policy && policy.disposable && typeof policy.disposable === "object" &&
-		!Array.isArray(policy.disposable) && Object.hasOwn(policy.disposable, policy.harness)) {
-		const executable = (policy.disposable as Record<string, unknown>)[policy.harness];
-		if (typeof executable === "string" && isAbsolute(executable) && !executable.includes("\0")) return executable;
-	}
-	throw new CliError(`Expected a harness and matching absolute disposable launcher in ${path}.`, 64);
+	const invalid = new CliError(`Expected a harness and matching absolute ${profile} launcher in ${path}.`, 64);
+	if (!policy || typeof policy !== "object" || Object.keys(policy).some(key => !["harness", "disposable", "restricted"].includes(key)) ||
+		!("harness" in policy) || typeof policy.harness !== "string" || !policy.harness.trim()) throw invalid;
+	const bindings = (policy as Record<string, unknown>)[profile];
+	if (!bindings || typeof bindings !== "object" || Array.isArray(bindings) || !Object.hasOwn(bindings, policy.harness)) throw invalid;
+	const executable = (bindings as Record<string, unknown>)[policy.harness];
+	if (typeof executable !== "string" || !isAbsolute(executable) || executable.includes("\0")) throw invalid;
+	return { harness: policy.harness, executable };
 }
 
-export function launchDisposable(): number {
-	const executable = disposableLauncher();
-	// The trusted adapter owns confinement. No ambient project PATH, agent
-	// credentials, peer preferences, session identity or arbitrary CLI arguments.
-	const result = run(executable, [], "/", "inherit", {
+function invoke(profile: string, executable: string, args: string[]): number {
+	const result = run(executable, args, "/", "inherit", {
 		HOME: homedir(), TERM: process.env.TERM, LANG: process.env.LANG,
 		PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
 	});
-	if (result.errorCode) throw new CliError(`Cannot start disposable launcher ${executable}: ${result.errorCode}`);
+	if (result.errorCode) throw new CliError(`Cannot start ${profile} launcher ${executable}: ${result.errorCode}`);
 	return result.status;
+}
+
+export function launchDisposable(): number {
+	return invoke("disposable", launcher("disposable").executable, []);
+}
+
+export function restrictedExecution(config: AgentSessionConfig): RestrictedExecution {
+	const { harness, executable } = launcher("restricted");
+	if (config.agent_command.length !== 1 || config.agent_command[0] !== harness)
+		throw new CliError("Configured agent does not match the operator's restricted harness.");
+	if (!statSync(executable).isFile()) throw new CliError("Expected a restricted launcher file.");
+	accessSync(executable, constants.X_OK);
+	return { profile: "restricted", harness, executable };
+}
+
+export function launchRestricted(config: AgentSessionConfig, metadata: SessionMetadata, action: "start" | "launch" | "resume"): number {
+	const current = restrictedExecution(config);
+	if (!metadata.sessionId || current.harness !== metadata.execution?.harness || current.executable !== metadata.execution.executable)
+		throw new CliError("Restricted launcher binding changed; no agent launched.");
+	return invoke(current.profile, current.executable, [action, metadata.sessionId, metadata.worktreePath]);
 }
