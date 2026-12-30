@@ -7,7 +7,6 @@ import {
 import * as files from './node_modules/guest-files.mjs';
 
 const cwd = '/workspace';
-const status = 'Disposable · Linux · guest offline · discarded on exit';
 
 function guestShell(vm) {
   return {
@@ -62,12 +61,19 @@ function guestTools(vm, operations) {
   ];
 }
 
-export async function open({ image, models, model }) {
+export async function open({ image, models, model, source }) {
+  const profile = source ? 'Restricted' : 'Disposable';
+  const revision = source ? ` · ${source.commit.slice(0, 12)}` : '';
+  const status = `${profile} · Linux · guest offline${revision} · discarded on exit`;
   const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: false },
-    vfs: null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: 'Pi Disposable' });
+    vfs: null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: `Pi ${profile}` });
   try {
     const ready = await vm.exec('set -e; test "$(ls /sys/class/net)" = lo; mkdir /workspace; uname -sm');
     if (ready.exitCode || ready.stdout.trim() !== 'Linux aarch64') throw Error('Guest preflight failed');
+    if (source) {
+      const { importSnapshot } = await import('./snapshot.mjs');
+      await importSnapshot(vm, source);
+    }
     const operations = guestShell(vm);
     const customTools = guestTools(vm, operations);
     const tools = customTools.map(t => t.name).sort();
@@ -77,7 +83,7 @@ export async function open({ image, models, model }) {
       pi.on('session_start', (_, ctx) => ctx.ui.setStatus('gondolin', status));
       pi.on('session_shutdown', async ({ reason }) => { if (reason !== 'reload') await vm.close(); });
       const refuse = (_, ctx) => {
-        ctx.ui.notify('Quit and relaunch for a fresh disposable workspace.', 'warning');
+        ctx.ui.notify(source ? 'Restricted start only. Quit discards guest changes.' : 'Quit and relaunch for a fresh disposable workspace.', 'warning');
         return { cancel: true };
       };
       pi.on('session_before_switch', refuse);
@@ -89,11 +95,11 @@ export async function open({ image, models, model }) {
       cwd: process.cwd(), agentDir, settingsManager, extensionFactories: [controls],
       noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       appendSystemPrompt: [],
-      systemPrompt: `You are a coding agent in a disposable Linux VM. Work in ${cwd}. No guest network or host mounts. Files are discarded on exit.`,
+      systemPrompt: `You are a coding agent in a ${profile.toLowerCase()} Linux VM. Work in ${cwd}.${source ? ` The files are a copy of commit ${source.commit}, without Git history.` : ''} No guest network or host mounts. Files are discarded on exit.`,
     });
     await resourceLoader.reload();
     const loaded = resourceLoader.getExtensions();
-    if (loaded.errors.length || loaded.extensions.length !== 1) throw Error('Disposable controls unavailable');
+    if (loaded.errors.length || loaded.extensions.length !== 1) throw Error(`${profile} controls unavailable`);
     return await createAgentSessionRuntime(async opts => {
       if (opts.sessionStartEvent?.reason !== 'startup' && opts.sessionStartEvent) throw Error('Session replacement disabled');
       const services = { ...opts, resourceLoader, settingsManager, modelRuntime: models };

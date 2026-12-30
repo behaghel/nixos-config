@@ -155,8 +155,9 @@ minimal environment and `/` working directory as Disposable. The adapter must
 import an isolated snapshot without write-through, keep guest credentials and
 network off, bind continuation to the same session, and export only for separate
 review. It must refuse unsupported operations and prevent independent host-side
-resume or background wake. **No Restricted adapter is supplied here.** The
-Disposable pilot is not compatible.
+resume or background wake. The separate [Pi Restricted pilot](../../home/pi/disposable/README.md#managed-restricted-start)
+demonstrates a fresh start with a fictional repository, not continuation or
+export. No adapter is installed by this module.
 
 This controls agent-session entry points, not the operator's whole account.
 Use a trusted primary clone, Git configuration, hooks, filters and CLI. Git
