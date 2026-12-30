@@ -20,7 +20,7 @@ local function el(attrs, action)
 end
 local function tree(children) return el({ AXChildren = children }) end
 local function reset()
-  E = { tasks = {}, timers = {}, alerts = {}, presses = 0, restores = 0,
+  E = { tasks = {}, timers = {}, alerts = {}, notices = {}, presses = 0, restores = 0,
     native = "Disconnected", phase = "idle", profile = "Ireland", taskCount = 0 }
   E.previous = { pid = function() return 1 end,
     activate = function() E.restores = E.restores + 1; return true end }
@@ -94,6 +94,15 @@ local function reset()
     hotkey = { bind = function(mods, key, fn)
       assert(table.concat(mods, "+") == "ctrl+alt+cmd" and key == "v")
       E.hotkey = fn; return { delete = function() E.hotkey = nil end }
+    end },
+    caffeinate = { watcher = { systemDidWake = 0, systemWillSleep = 1, new = function(fn)
+      E.wake = fn; return { start = function(self) return self end }
+    end } },
+    notify = { new = function(fn, attributes)
+      local n = { click = fn, attributes = attributes }
+      n.send = function(self) E.notices[#E.notices + 1] = self; return self end
+      n.withdraw = function(self) self.withdrawn = true end
+      return n
     end },
     alert = { show = function(message)
       assert(not message:find("SYNTHETIC_SECRET", 1, true))
@@ -268,6 +277,24 @@ end)
 test("an accepted but ineffective OTP focus is not trusted", function()
   E.code.setAttributeValue=function() return true end
   login(); assert(controller.state == "idle" and E.restores == 0)
+end)
+local function wake() E.wake(hs.caffeinate.watcher.systemDidWake); tick() end
+test("waking disconnected offers a login, which starts only on click", function()
+  wake()
+  assert(#E.notices == 1 and E.taskCount == 1 and E.presses == 0)
+  E.notices[1].click(); complete("status"); tick()
+  assert(complete("pass") and E.taskCount > 1)
+end)
+test("a second wake replaces the earlier reminder", function()
+  wake(); wake(); assert(#E.notices == 2 and E.notices[1].withdrawn and not E.notices[2].withdrawn)
+end)
+test("waking connected, unreadable or during a login shows no reminder", function()
+  E.native = "Connected"; wake(); E.native = "Unknown"; wake()
+  E.native = "Disconnected"; begin(); wake()
+  assert(#E.notices == 0)
+end)
+test("going to sleep shows no reminder", function()
+  E.wake(hs.caffeinate.watcher.systemWillSleep); tick(); assert(E.taskCount == 0)
 end)
 local function staleTray(title)
   E.extraTray={pid=function() return 4 end}
