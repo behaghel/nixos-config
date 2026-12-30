@@ -332,6 +332,26 @@ function M.setup(cfg)
     checkInitial(op, 0)
   end)
   controller.stop = function() finish() end
+  -- FortiClient drops the VPN on sleep. Offer to reconnect; never log in unasked.
+  local function remindIfDisconnected()
+    if operation then return end
+    controller.wakeTask = hs.task.new("/usr/sbin/scutil", function(code, out)
+      if operation or code ~= 0 or not out:match("^Disconnected") then return end
+      if controller.reminder then controller.reminder:withdraw() end
+      controller.reminder = hs.notify.new(function() controller.trigger() end, {
+        title = "VPN disconnected",
+        informativeText = "Click to connect to " .. cfg.profile,
+        withdrawAfter = 0,
+      }):send()
+    end, { "--nc", "status", cfg.service or "VPN" })
+    if controller.wakeTask then controller.wakeTask:start() end
+  end
+  controller.wakeWatcher = hs.caffeinate.watcher.new(function(event)
+    if event == hs.caffeinate.watcher.systemDidWake then
+      -- Let the network service settle, so its state is the one after waking.
+      controller.wakeTimer = hs.timer.doAfter(cfg.wakeDelay or 5, remindIfDisconnected)
+    end
+  end):start()
   M.controller = controller -- Private, in-memory diagnostics; never secret stdout.
   controller.binding = hs.hotkey.bind({ "ctrl", "alt", "cmd" }, "v", controller.trigger)
   return controller
