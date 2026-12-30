@@ -7255,12 +7255,28 @@ describe("standalone sandbox", () => {
 			for (const shell of ["bash", "zsh", "fish"]) {
 				const path = join(fixture.root, "generated");
 				writeFileSync(path, runCli(fixture.root, ["completion", shell]).stdout);
-				const script = shell === "bash" ? `source ./generated; COMP_WORDS=(as sandbox ''); COMP_CWORD=2; _agent_session; echo "\${COMPREPLY[@]}"; COMP_WORDS=(as sandbox disposable ''); COMP_CWORD=3; _agent_session; echo "\${COMPREPLY[@]}"`
-					: shell === "zsh" ? `_describe() { print -l -- $candidates; }; probe() { source ./generated; }; words=(as sandbox ''); CURRENT=3; probe; words=(as sandbox disposable ''); CURRENT=4; probe; :`
-					: `source ./generated; complete -C 'agent-session sandbox '; complete -C 'agent-session sandbox disposable '; true`;
-				const result = spawnSync(shell, ["-c", script], { cwd: fixture.root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
-				expect(result.status).toBe(0);
-				expect(result.stdout.trim()).toBe("disposable");
+				const script = shell === "bash" ? `
+source ./generated
+COMP_WORDS=(as sandbox ''); COMP_CWORD=2; _agent_session; echo "\${COMPREPLY[@]}"
+echo END
+COMP_WORDS=(as sandbox disposable ''); COMP_CWORD=3; _agent_session; echo "\${COMPREPLY[@]}"`
+					: shell === "zsh" ? `
+_describe() { local name=$2; print -rl -- "\${(@P)name}"; }
+probe() { source ./generated; }
+words=(as sandbox ''); CURRENT=3; probe
+echo END
+words=(as sandbox disposable ''); CURRENT=4; probe; :`
+					: `
+set -g fish_complete_path "$PWD"
+complete -c agent-session -e
+source ./generated
+complete -C 'agent-session sandbox '
+echo END
+complete -C 'agent-session sandbox disposable '; true`;
+				const flag = shell === "fish" ? "--no-config" : shell === "zsh" ? "-f" : "--noprofile";
+				const result = spawnSync(shell, [flag, "-c", script], { cwd: fixture.root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+				if (result.status !== 0 || result.stderr) throw Error(`${shell}: ${result.stderr}`);
+				expect(`${shell}:${result.stdout.trim()}`).toBe(`${shell}:disposable\nEND`);
 			}
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
