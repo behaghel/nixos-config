@@ -91,6 +91,7 @@ test("runs all shards with bounded concurrency and isolated writable state", asy
   assert.equal(new Set(processes.launches.map(({ options }) => options.env.HOME)).size, 4);
   assert.equal(new Set(processes.launches.map(({ options }) => options.env.TMPDIR)).size, 4);
   for (const [index, { command, args, options }] of processes.launches.entries()) {
+    assert.equal(options.env.NODE_COMPILE_CACHE, join(options.env.TMPDIR, "node-compile-cache"));
     assert.equal(command, "bun");
     assert.deepEqual(args.slice(0, 4), ["test", "./tests/agent-session.test.ts", "./tests/agent-session-templates.test.ts", "--timeout"]);
     assert.equal(args[4], "90000");
