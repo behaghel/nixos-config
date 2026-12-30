@@ -72,7 +72,8 @@ checks and fuller details rather than changing execution policy.
 
 Both `as` and `agent-session` use `<slug> <command>` for session-scoped actions.
 Repository-wide commands remain command-first: `as list`, `as list --inspect`, `as doctor`,
-`as finish --all|--gone`, and `as completion bash|zsh|fish`.
+`as finish --all|--gone`, and `as batch finish`. `as completion bash|zsh|fish`
+and `as sandbox disposable` also take no slug and need no repository.
 `as <slug> finish --all --dry-run` previews only that recorded session tree;
 `as finish --all --dry-run` retains repository-wide scope.
 
@@ -88,6 +89,40 @@ as -- status run bun test
 
 The separator is valid for any slug. Legacy forms such as `as create my-task` and
 `as status my-task` fail with migration hints before any Git mutation or execution.
+
+### Standalone disposable sandbox
+
+Run `agent-session sandbox disposable` (or `as sandbox disposable` where the
+shorthand is installed) from a trusted shell. No checkout, slug, preparation,
+worktree, session record or resume. An existing session named `sandbox` is
+addressed as `as -- sandbox list`. No additional arguments are accepted.
+
+The operator selects a harness and its dedicated executable in
+`$XDG_CONFIG_HOME/agent-session/sandbox.json` (default
+`~/.config/agent-session/sandbox.json`). Example:
+
+```json
+{
+  "harness": "example",
+  "disposable": { "example": "/absolute/trusted/bin/example-disposable" }
+}
+```
+
+This file grants execution authority. Use a regular operator-owned file
+(mode 0600 recommended), not a symlink. Protect the parent directories and
+launcher like code. Use a trusted CLI and environment, including HOME and
+XDG_CONFIG_HOME; entering a project's devenv can itself run project code.
+Do not enter an untrusted shell to obtain the executable.
+
+The CLI runs only the exact matching executable, with no arguments, from `/`,
+with the terminal attached and only HOME, TERM, LANG and a minimal PATH (the
+CLI Node directory and system tools). The launcher must supply any other tools
+by trusted absolute path. It must start an empty ephemeral workspace without
+host mounts, guest credentials or guest network, fail before exposing local
+tools if isolation is unavailable, and discard the workspace on exit. The CLI
+cannot attest that an arbitrary executable enforces these guarantees. Never
+register a normal agent executable here. There is no project configuration,
+peer substitution or fallback. The launcher's exit status is propagated.
 Update scripts and their pinned input together; older pins keep their old grammar.
 Existing non-PR session records and cleanup receipt schemas remain supported.
 Creation supports both preview JSON and an actual creation receipt.

@@ -20,10 +20,11 @@ export const commandNames = [
 	"repair",
 	"finish",
 	"completion",
+	"sandbox",
 ];
 
-export const sessionCommandNames = commandNames.filter((name) => !["completion", "batch"].includes(name));
-export const globalCommandNames = ["list", "batch", "doctor", "completion", "finish"];
+export const sessionCommandNames = commandNames.filter((name) => !["completion", "batch", "sandbox"].includes(name));
+export const globalCommandNames = ["list", "batch", "doctor", "completion", "finish", "sandbox"];
 
 // Retired command words stay reserved: never reinterpret an old invocation as
 // authority to create, enter or remove a same-named session.
@@ -519,6 +520,7 @@ function usage(): string {
 		"  agent-session finish (--all | --gone) [--keep-branch|--delete-branches] [--force] [--color=auto|always|never] [--verbose] (review exact bulk assets, confirm once and reuse the plan)",
 		"  agent-session finish (--all | --gone) --dry-run [--keep-branch|--delete-branches] [--force] [--json] [--verbose] [--color=auto|always|never] (read-only bulk proposal table; no fetch)",
 		"  agent-session finish (--all | --gone) (--keep-branch | --delete-branches) --yes [--force] [--color=auto|always|never] [--verbose] (explicit --yes bulk state output; legacy exit behaviour)",
+		"  agent-session sandbox disposable (standalone; no repository or saved session)",
 		"  agent-session completion <bash|zsh|fish>",
 		"",
 		"Personal colour and interactive branch defaults: $XDG_CONFIG_HOME/agent-session/config.json (fallback ~/.config/agent-session/config.json).",

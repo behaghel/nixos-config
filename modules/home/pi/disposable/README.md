@@ -24,6 +24,28 @@ shows the mode. Try `!uname -sm; pwd; ls /sys/class/net`. Expect Linux,
 `/workspace` and `lo`. `/reload` keeps the VM. Session replacement is refused.
 **`/quit` discards the workspace.** There is no resume, export or mobile sharing.
 
+## Optional standalone `agent-session` binding
+
+For `as sandbox disposable`, use a reviewed, stable copy of this prepared
+pilot outside agent-writable checkouts. The command deliberately drops the
+caller's PATH. A private executable wrapper can supply `qemu-img`:
+
+```sh
+#!/bin/sh
+export PATH="/absolute/trusted/qemu/bin:$PATH"
+exec /absolute/trusted/pi-disposable/launch.sh
+```
+
+In the operator's `~/.config/agent-session/sandbox.json` (or absolute XDG
+config directory), select the **wrapper**, not ordinary Pi:
+
+```json
+{ "harness": "pi", "disposable": { "pi": "/absolute/trusted/bin/pi-disposable" } }
+```
+
+See the [standalone contract](../../../flake/agent-session/README.md#standalone-disposable-sandbox).
+No binding is installed by this pilot.
+
 ## Boundaries
 
 - `prepare.mjs` extracts just the file/search operations from the hash-checked
