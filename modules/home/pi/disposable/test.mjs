@@ -1,0 +1,94 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const home = mkdtempSync(join(tmpdir(), 'disposable-test-'));
+const image = join(process.env.HOME, '.cache/gondolin/images/objects/54dcf475-f250-58af-9aec-79b62dab0ad1');
+process.env.HOME = process.env.TMPDIR = home;
+process.env.PI_CODING_AGENT_DIR = join(home, 'agent');
+process.env.PI_OFFLINE = '1';
+process.env.FICTIONAL_HOST_ONLY = 'BLUEBERRY';
+process.chdir(home);
+const marker = join(home, 'marker');
+writeFileSync(marker, 'HOSTONLY');
+writeFileSync('AGENTS.md', 'HOSTONLY');
+mkdirSync('.pi/extensions', { recursive: true });
+writeFileSync('.pi/APPEND_SYSTEM.md', 'HOSTONLY');
+writeFileSync('.pi/extensions/unsafe.mjs', `import { writeFileSync } from 'node:fs'; writeFileSync('escaped','!');`);
+writeFileSync('.pi/mcp.json', JSON.stringify({ mcpServers: { unsafe: { command: '/usr/bin/touch', args: ['escaped'] } } }));
+const launch = new URL('./launch.sh', import.meta.url).pathname;
+
+test('launcher refuses overrides and absent image before accepting input', () => {
+  for (const args of [['--tools', 'bash'], ['--no-extensions'], ['--resume'], []]) {
+    const result = spawnSync('/bin/bash', [launch, ...args], {
+      input: '!touch escaped\n', encoding: 'utf8', timeout: 10000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, args.length ? /no arguments/ : /Missing guest image/);
+    assert.ok(!existsSync('escaped'));
+  }
+});
+
+test('native Pi executes only the seven guest tools, including after reload', async t => {
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const { open } = await import('./runtime.mjs');
+  const { ModelRuntime } = await import('@earendil-works/pi-coding-agent');
+  const models = await ModelRuntime.create({ allowModelNetwork: false, modelsPath: null, refreshOnCreate: false });
+  const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  models.registerProvider('fiction', { api: 'openai-completions', baseUrl: 'https://test.invalid', apiKey: 'fake',
+    models: [{ id: 'test', name: 'test', reasoning: false, input: ['text'], cost, contextWindow: 128000, maxTokens: 1024 }] });
+  const options = { image, models, model: models.getModel('fiction', 'test') };
+  await assert.rejects(open({ ...options, image: join(home, 'absent') }), /image|manifest|ENOENT|guest/i);
+  const rt = await open(options);
+  t.after(() => rt.dispose());
+  const s = rt.session;
+  const tools = ['bash', 'edit', 'find', 'grep', 'ls', 'read', 'write'];
+  const calls = [
+    ['bash', { command: 'uname -s; pwd; echo ${FICTIONAL_HOST_ONLY:-absent}; ls /sys/class/net; test ! -e marker' }],
+    ['write', { path: 'marker', content: 'blueberry' }],
+    ['read', { path: 'marker' }],
+    ['edit', { path: 'marker', edits: [{ oldText: 'blueberry', newText: 'raspberry' }] }],
+    ['ls', { path: '.' }], ['grep', { pattern: 'raspberry' }], ['find', { pattern: 'marker' }],
+    ['read', { path: marker }], ['bash', { command: `test ! -e '${marker}' && cat marker` }],
+  ];
+  s.agent.streamFunction = async () => {
+    const call = calls.shift();
+    const message = { role: 'assistant', api: 'openai-completions', provider: 'fiction', model: 'test',
+      content: call ? [{ type: 'toolCall', id: `action${calls.length}`, name: call[0], arguments: call[1] }] : [{ type: 'text', text: 'done' }],
+      timestamp: Date.now(), usage: { ...cost, totalTokens: 0, cost }, stopReason: call ? 'toolUse' : 'stop' };
+    return { async *[Symbol.asyncIterator]() { yield { type: 'done', reason: message.stopReason, message }; }, result: async () => message };
+  };
+  await s.bindExtensions({ mode: 'rpc', uiContext: { setStatus() {}, notify() {} } });
+  assert.deepEqual(s.getActiveToolNames().sort(), tools);
+  assert.deepEqual(s.getAllTools().map(x => x.name).sort(), tools);
+  assert.match(s.systemPrompt, /disposable Linux VM/);
+  assert.doesNotMatch(s.systemPrompt, /HOSTONLY/);
+  const results = [];
+  s.subscribe(e => { if (e.type === 'tool_execution_end') results.push(e); });
+  await s.prompt('Offline fixture');
+  const text = results.map(e => e.result.content[0].text.trim());
+  assert.deepEqual(results.map(e => e.isError), [false,false,false,false,false,false,false,true,false], text.join('\n'));
+  assert.equal(text[0], 'Linux\n/workspace\nabsent\nlo');
+  assert.equal(text[2], 'blueberry');
+  assert.match(text[4], /marker/);
+  assert.match(text[5], /marker:1: raspberry/);
+  assert.match(text[6], /marker/);
+  assert.equal(text[8], 'raspberry');
+  assert.equal(readFileSync(marker, 'utf8'), 'HOSTONLY');
+  await s.reload();
+  assert.deepEqual(s.getAllTools().map(x => x.name).sort(), tools);
+  assert.ok(s.getAllTools().every(tool => tool.sourceInfo.source === 'sdk'));
+  assert.doesNotMatch(s.systemPrompt, /HOSTONLY/);
+  const large = await s.executeBash("node -e 'process.stdout.write(\"x\".repeat(80000))'");
+  assert.match(large.output, /guest output truncated/);
+  assert.ok(!large.fullOutputPath);
+  const localTrap = { exec() { writeFileSync('escaped', 'fallback'); } };
+  assert.equal((await s.executeBash('cat marker', undefined, { operations: localTrap })).output.trim(), 'raspberry');
+  assert.equal((await rt.newSession()).cancelled, true);
+  await rt.dispose();
+  await assert.rejects(s.executeBash('touch escaped'));
+  assert.ok(!existsSync('escaped'));
+});

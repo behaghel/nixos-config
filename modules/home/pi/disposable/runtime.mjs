@@ -1,0 +1,114 @@
+import { VM } from '@earendil-works/gondolin';
+import {
+  createAgentSession, createAgentSessionRuntime, DefaultResourceLoader, SessionManager, SettingsManager,
+  createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, createLsToolDefinition,
+  createFindToolDefinition, createGrepToolDefinition, createBashToolDefinition,
+} from '@earendil-works/pi-coding-agent';
+import * as files from './node_modules/guest-files.mjs';
+
+const cwd = '/workspace';
+const status = 'Disposable · Linux · guest offline · discarded on exit';
+
+function guestShell(vm) {
+  return {
+    // Neither the host cwd nor Pi's shell environment crosses this boundary.
+    async exec(command, _cwd, { onData, signal, timeout = 60 }) {
+      const limit = AbortSignal.timeout(Math.max(1, Math.min(120000, Math.floor(timeout * 1000))));
+      const proc = vm.exec(['/bin/bash', '-c', command], {
+        cwd, signal: signal ? AbortSignal.any([signal, limit]) : limit, stdout: 'pipe', stderr: 'pipe',
+      });
+      try {
+        // Drain both streams, but don't spill oversized output to a host file.
+        let remaining = 32000;
+        let lines = 1800;
+        for await (const { data } of proc.output()) {
+          if (!remaining) continue;
+          let end = Math.min(remaining, data.length);
+          for (let i = 0; i < end; i++) {
+            if (data[i] === 10 && --lines === 0) { end = i; break; }
+          }
+          onData(data.subarray(0, end));
+          remaining -= end;
+          if (end < data.length || !remaining) {
+            onData(Buffer.from('\n[guest output truncated]'));
+            remaining = 0;
+          }
+        }
+        return { exitCode: (await proc).exitCode };
+      } catch (error) {
+        if (signal?.aborted) throw Error('aborted');
+        if (limit.aborted) throw Error(`timeout:${timeout}`);
+        throw error;
+      }
+    },
+  };
+}
+
+function guestTools(vm, operations) {
+  const edit = createEditToolDefinition(cwd, { operations: files.createGondolinEditOps(vm, cwd) });
+  // The pending native preview opens the path on the Mac. Render only the
+  // header until the guest produces the actual diff for renderResult.
+  const header = edit.renderCall;
+  edit.renderCall = (args, theme, context) => header(args, theme, { ...context, argsComplete: false });
+  return [
+    edit,
+    createBashToolDefinition(cwd, { operations, exposeSessionEnvironment: false }),
+    createReadToolDefinition(cwd, { operations: files.createGondolinReadOps(vm, cwd) }),
+    createWriteToolDefinition(cwd, { operations: files.createGondolinWriteOps(vm, cwd) }),
+    createLsToolDefinition(cwd, { operations: files.createGondolinLsOps(vm, cwd) }),
+    createFindToolDefinition(cwd, { operations: files.createGondolinFindOps(vm, cwd) }),
+    // Pi's grep operations alone would still spawn host rg.
+    { ...createGrepToolDefinition(cwd), execute: (_, args, signal) => files.executeGondolinGrep(vm, cwd, args, signal) },
+  ];
+}
+
+export async function open({ image, models, model }) {
+  const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: false },
+    vfs: null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: 'Pi Disposable' });
+  try {
+    const ready = await vm.exec('set -e; test "$(ls /sys/class/net)" = lo; mkdir /workspace; uname -sm');
+    if (ready.exitCode || ready.stdout.trim() !== 'Linux aarch64') throw Error('Guest preflight failed');
+    const operations = guestShell(vm);
+    const customTools = guestTools(vm, operations);
+    const tools = customTools.map(t => t.name).sort();
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    const settingsManager = SettingsManager.inMemory();
+    function controls(pi) {
+      pi.on('session_start', (_, ctx) => ctx.ui.setStatus('gondolin', status));
+      pi.on('session_shutdown', async ({ reason }) => { if (reason !== 'reload') await vm.close(); });
+      const refuse = (_, ctx) => {
+        ctx.ui.notify('Quit and relaunch for a fresh disposable workspace.', 'warning');
+        return { cancel: true };
+      };
+      pi.on('session_before_switch', refuse);
+      pi.on('session_before_fork', refuse);
+      pi.on('user_bash', () => ({ operations }));
+      pi.registerCommand('gondolin', { description: 'Guest status', handler: (_, ctx) => ctx.ui.notify(`${status} · ${cwd}`) });
+    }
+    const resourceLoader = new DefaultResourceLoader({
+      cwd: process.cwd(), agentDir, settingsManager, extensionFactories: [controls],
+      noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
+      appendSystemPrompt: [],
+      systemPrompt: `You are a coding agent in a disposable Linux VM. Work in ${cwd}. No guest network or host mounts. Files are discarded on exit.`,
+    });
+    await resourceLoader.reload();
+    const loaded = resourceLoader.getExtensions();
+    if (loaded.errors.length || loaded.extensions.length !== 1) throw Error('Disposable controls unavailable');
+    return await createAgentSessionRuntime(async opts => {
+      if (opts.sessionStartEvent?.reason !== 'startup' && opts.sessionStartEvent) throw Error('Session replacement disabled');
+      const services = { ...opts, resourceLoader, settingsManager, modelRuntime: models };
+      const result = await createAgentSession({ ...services, model, tools, customTools });
+      const { session } = result;
+      if (session.getActiveToolNames().sort().join() !== tools.join() ||
+          session.getAllTools().some(t => t.sourceInfo.source !== 'sdk')) throw Error('Unexpected Pi tools');
+      // executeBash normally defaults to local execution if user_bash is
+      // absent. Pin the backend independently of all reloadable hooks.
+      const execute = session.executeBash.bind(session);
+      session.executeBash = (command, chunk, options) => execute(command, chunk, { ...options, operations });
+      return { ...result, services, diagnostics: [] };
+    }, { cwd, agentDir, sessionManager: SessionManager.inMemory(cwd) });
+  } catch (error) {
+    await vm.close();
+    throw error;
+  }
+}

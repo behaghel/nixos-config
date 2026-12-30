@@ -1,0 +1,96 @@
+"""Exercise native Pi in a private PTY with fictional credentials, no prompts."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+
+launcher = Path(__file__).resolve().with_name('launch.sh')
+assets = Path('.cache/gondolin/images/objects/54dcf475-f250-58af-9aec-79b62dab0ad1')
+
+
+def run(home, commands, expected_exit=0, script=launcher):
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 42, 150, 0, 0))
+    env = dict(HOME=str(home), PATH=os.environ['PATH'], TERM='xterm-256color',
+               FICTIONAL_HOST_ONLY='BLUEBERRY', PI_CODING_AGENT_DIR=str(home / 'wrong'))
+    proc = subprocess.Popen(['/bin/bash', script], cwd=home, env=env,
+                            stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+    os.close(slave)
+    try:
+        for command, expected in commands:
+            if command:
+                os.write(master, command.encode())
+            end = time.monotonic() + 10
+            data = b''
+            while time.monotonic() < end:
+                if select.select([master], [], [], 0.1)[0]:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    data += chunk
+                text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', data.decode(errors='ignore'))
+                if expected and expected in text:
+                    break
+            if expected:
+                assert expected in text, (expected, text[-800:])
+        assert proc.wait(timeout=5) == expected_exit
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=5)
+        os.close(master)
+
+
+with tempfile.TemporaryDirectory() as temp:
+    home = Path(temp)
+    auth = home / '.pi-isle/agent/auth.json'
+    auth.parent.mkdir(parents=True)
+    fictional = json.dumps({'openai-codex': {
+        'type': 'oauth', 'access': 'fiction', 'refresh': 'fiction',
+        'expires': 4102444800000, 'accountId': 'fiction'}})
+    auth.write_text(fictional)
+    image = home / assets
+    image.mkdir(parents=True)
+    (image / 'manifest.json').write_text('{}')
+    run(home, [(f'!touch {home}/escaped\r', 'at VM.create')], 1)
+    assert not (home / 'escaped').exists()
+    (image / 'manifest.json').unlink()
+    image.rmdir()
+    image.symlink_to(Path.home() / assets)
+    # Remove only the adapter from an isolated launcher copy.
+    broken = home / 'broken'
+    (broken / 'node_modules').mkdir(parents=True)
+    for name in ['launch.sh', 'main.mjs', 'runtime.mjs']:
+        shutil.copyfile(launcher.with_name(name), broken / name)
+    (broken / 'node_modules/@earendil-works').symlink_to(
+        launcher.parent / 'node_modules/@earendil-works')
+    run(home, [(f'!touch {home}/escaped\r', 'guest-files.mjs')], 1, broken / 'launch.sh')
+    assert not (home / 'escaped').exists()
+    auth.unlink()
+    run(home, [('', 'Dedicated Codex login required')], 1)
+    auth.write_text(fictional)
+    ready = ('', 'guest offline')
+    quit_pi = ('/quit\r', None)
+    run(home, [ready, ('!touch marker; echo OS-$(uname -s)-END\r', 'OS-Linux-END'),
+               ('!!echo NET-$(ls /sys/class/net)-END\r', 'NET-lo-END'),
+               ('/new\r', 'fresh disposable workspace'), ('/reload\r', 'guest offline'),
+               ('!test -e marker && echo KEPT-$(uname -s)-END\r', 'KEPT-Linux-END'),
+               ('!echo START-$(uname -s); sleep 30\r', 'START-Linux'),
+               ('\x1b', 'cancelled'), quit_pi])
+    assert not (home / 'marker').exists()
+    run(home, [ready, ('!!test ! -e marker && echo NEW-$(uname -s)-END\r', 'NEW-Linux-END'), quit_pi])
+    print('Native Pi: failed boot, !, !!, replacement refusal, reload, cancellation and fresh VM passed')
