@@ -27,6 +27,32 @@ class CheckTests(unittest.TestCase):
             '.#checks.aarch64-darwin.marketplace',
         ])
 
+    @patch('subprocess.check_output', side_effect=[
+        b'', b'modules/home/pi/relative-paths/test.ts\0tests/pi-module.nix\0',
+        'x86_64-linux',
+    ])
+    @patch('subprocess.call', return_value=0)
+    def test_changed_combines_overlapping_checks(self, run, output):
+        self.assertEqual(check.main(['changed']), 0)
+        self.assertEqual(run.call_args.args[0][4:], [
+            '.#checks.x86_64-linux.pi-module',
+            '.#checks.x86_64-linux.pi-relative-paths',
+        ])
+
+    @patch('subprocess.call')
+    def test_changed_does_not_claim_missing_coverage(self, run):
+        for responses in ([b'new file\0'], [b'', b'flake.lock\0tests/pi-module.nix\0']):
+            with patch('subprocess.check_output', side_effect=responses):
+                with self.assertRaises(SystemExit):
+                    check.main(['changed'])
+        run.assert_not_called()
+
+    @patch('subprocess.check_output', side_effect=[b'', b''])
+    @patch('subprocess.call')
+    def test_clean_tree_needs_no_build(self, run, output):
+        self.assertEqual(check.main(['changed']), 0)
+        run.assert_not_called()
+
     @patch('subprocess.call', return_value=0)
     def test_full_check(self, run):
         self.assertEqual(check.main(['all']), 0)

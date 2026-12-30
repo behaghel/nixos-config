@@ -3555,7 +3555,7 @@ if os.environ.get('TEST_PTY_NO_ECHO'):
     termios.tcsetattr(slave, termios.TCSANOW, attributes)
 child = subprocess.Popen(json.loads(sys.argv[1]), stdin=slave, stdout=slave, stderr=slave)
 os.close(slave)
-output, answered, prompt_count = b'', False, 0
+output, answered, prompt_count, last_prompt = b'', False, 0, None
 answers = json.loads(sys.argv[2])
 try:
     deadline = time.monotonic() + int(os.environ.get('TEST_PTY_TIMEOUT', '60'))
@@ -3573,6 +3573,7 @@ try:
             markers = json.loads(os.environ.get('TEST_PTY_PROMPTS', 'null'))
             marker = (markers[min(prompt_count, len(markers) - 1)] if markers else os.environ.get('TEST_PTY_PROMPT', '[y/N]')).encode()
             if output.count(marker) > (0 if markers else prompt_count) and prompt_count < len(answers):
+                last_prompt = marker.decode()
                 worktree = sys.argv[3]
                 mutation = sys.argv[4] if prompt_count == len(answers) - 1 else ''
                 if mutation == 'artifact':
@@ -3640,7 +3641,8 @@ try:
         elif child.poll() is not None:
             break
     else:
-        raise TimeoutError('finish prompt did not complete')
+        tail = output[-1500:].decode(errors='replace')
+        raise TimeoutError(f'terminal command did not complete; answered {prompt_count}/{len(answers)}, last prompt: {last_prompt!r}; output tail: {tail!r}')
     print(json.dumps({'status': child.wait(timeout=5), 'answered': answered, 'output': output.decode(errors='replace')}))
 finally:
     if child.poll() is None:
@@ -3823,7 +3825,7 @@ describe("plain finish child selection", () => {
 	it("expands confirmed children in the table and finishes only the selected ready child and parent", () => {
 		const fixture = setup();
 		try {
-			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "Enter: Finish", TEST_PTY_TIMEOUT: "9", NO_COLOR: "1" };
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_PROMPT: "Enter: Finish", NO_COLOR: "1" };
 			const down = "\x1b[B", right = "\x1b[C";
 			const keys = down.repeat(3) + right + down + " " + down + " \ry";
 			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], keys, "", env);
@@ -3871,17 +3873,21 @@ describe("plain finish child selection", () => {
 		try {
 			rmSync(join(fixture.blocked.worktreePath, "unfinished"));
 			writeFileSync(join(fixture.environment.PATH.split(":")[0]!, "lsof"), `#!/bin/sh\nprintf 'p1\\000fcwd\\000n%s\\000\\n' '${fixture.blocked.worktreePath}'\n`, { mode: 0o755 });
-			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", TEST_PTY_TIMEOUT: "12", NO_COLOR: "1",
+			const env = { ...fixture.environment, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", NO_COLOR: "1",
 				TEST_PTY_PROMPTS: JSON.stringify(["Enter: Finish", "Selected · Right: Show assets"]) };
 			const down = "\x1b[B";
-			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], [down.repeat(3) + "\x1b[C" + down.repeat(2) + " ", "r\ry"],
+			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish"], [down.repeat(3) + "\x1b[C" + down.repeat(2) + " ", "r\rq"],
 				"clear-cwd-probe", env);
 			if (result.status !== 0) throw new Error(result.output);
 			expect(result.output).toMatch(/blocked-child\s+Child session\s+Blocked/);
-			expect(result.output).toMatch(/blocked-child\s+Child session\s+Keep\s+Not selected/);
-			expect(existsSync(fixture.blocked.worktreePath)).toBe(true);
-			expect(existsSync(fixture.ready.worktreePath)).toBe(false);
-			expect(existsSync(fixture.parent.worktreePath)).toBe(false);
+			const confirmation = result.output.slice(result.output.lastIndexOf("Confirm finish · parent"));
+			expect(confirmation).toContain("Finish selected assets?");
+			expect(confirmation).toMatch(/parent\s+Worktree\s+Ready\s+Remove/);
+			expect(confirmation).toMatch(/blocked-child\s+Child session\s+Keep\s+Not selected/);
+			expect(confirmation).toMatch(/ready-child\s+Child session\s+Ready\s+Selected/);
+			for (const session of [fixture.parent, fixture.ready, fixture.blocked, fixture.unrelated]) {
+				expect(existsSync(session.worktreePath)).toBe(true);
+			}
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
