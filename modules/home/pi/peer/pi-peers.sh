@@ -41,7 +41,8 @@ REMOTE_PI_DIRECT_CONFIG=$(jq -cn --arg name "$slug" '{agent_name:$name, auto_sta
 export REMOTE_PI_DIRECT_CONFIG
 unset PI_CONTRIBUTION_FD
 profile="$HOME/.pi/contribution"
-set -- -e "$pkg/dist/index.js" "$@" /remote-pi
+# A resumed transcript can disable model tools even when /remote-pi connects.
+set -- -e "$pkg/dist/index.js" --tools +list_peers,+agent_send,+agent_request "$@" /remote-pi
 if [[ ${PI_CONTRIBUTION:-1} == 1 && -x $profile/connect && -f $profile/extension.ts ]]; then
   exec "${contribution_launcher[@]}" "$@"
 fi
