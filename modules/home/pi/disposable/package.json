@@ -1,0 +1,11 @@
+{
+  "name": "pi-disposable-pilot",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test test.mjs && python3 terminal.py" },
+  "dependencies": {
+    "@earendil-works/gondolin": "0.15.0",
+    "@earendil-works/pi-coding-agent": "1.12.0"
+  }
+}
