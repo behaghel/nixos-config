@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Run from the trusted checkout. The adapter receives only a fictional project.
+set -euo pipefail
+umask 077
+pilot=$(cd "$(dirname "$0")/../modules/home/pi/disposable" && pwd -P)
+agent-session __complete options:start | grep -Fxq -- --sandbox
+scratch=$(mktemp -d)
+scratch=$(cd "$scratch" && pwd -P)
+trap 'rm -rf -- "$scratch"' EXIT
+export XDG_CONFIG_HOME="$scratch" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR PI_SESSION_ID PI_SESSION_FILE
+cd "$scratch"
+mkdir agent-session
+{
+  printf '#!/bin/bash\nexport PATH=%q:"$PATH"\n' "$(dirname "$(type -P qemu-img)")"
+  printf 'exec %q "$@"\n' "$pilot/restricted.sh"
+} > adapter
+chmod 700 adapter
+jq -n --arg executable "$scratch/adapter" '{harness:"pi", restricted:{pi:$executable}}' > agent-session/sandbox.json
+
+git init -q -b master demo
+cd demo
+echo .worktrees/ > .gitignore
+mkdir src
+printf 'module.exports = (price, refund) => price + refund;\n' > src/total.cjs
+printf '#!/bin/sh\nnode -e "console.log(require(\x27./src/total.cjs\x27)(800, 200))"\n' > total
+chmod 755 total
+git add .gitignore src total
+git -c user.name=Demo -c user.email=demo@example.invalid commit -qm initial
+git clone -q --bare . ../origin.git
+git remote add origin ../origin.git
+git fetch -q origin
+git branch -u origin/master
+printf '\nTry !./total (1000), then fix the refund calculation in the VM.\nUse /quit to discard edits and check the host. No resume or export.\n\n'
+agent-session audit start --sandbox restricted
+# Never execute checkout files on the host, even to verify the result.
+git -C .worktrees/audit diff --exit-code --quiet HEAD --
+test -z "$(git -C .worktrees/audit status --porcelain --untracked-files=all)"
+printf 'Host checkout unchanged. Removing demo.\n'

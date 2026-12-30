@@ -28,11 +28,12 @@ def run(home, commands, expected_exit=0, script=launcher):
                             stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
     os.close(slave)
     try:
-        for command, expected in commands:
+        for index, (command, expected) in enumerate(commands):
             if command:
                 os.write(master, command.encode())
-            end = time.monotonic() + 10
+            end = time.monotonic() + 25
             data = b''
+            text = ''
             while time.monotonic() < end:
                 if select.select([master], [], [], 0.1)[0]:
                     try:
@@ -43,7 +44,8 @@ def run(home, commands, expected_exit=0, script=launcher):
                         break
                     data += chunk
                 text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', data.decode(errors='ignore'))
-                if expected and expected in text:
+                # Drain the final frame until EOF so a full PTY cannot block exit.
+                if index + 1 < len(commands) and expected and expected in text:
                     break
             if expected:
                 assert expected in text, (expected, text[-800:])
@@ -74,7 +76,7 @@ with tempfile.TemporaryDirectory() as temp:
     # Remove only the adapter from an isolated launcher copy.
     broken = home / 'broken'
     (broken / 'node_modules').mkdir(parents=True)
-    for name in ['launch.sh', 'main.mjs', 'runtime.mjs']:
+    for name in ['launch.sh', 'boot.sh', 'main.mjs', 'runtime.mjs']:
         shutil.copyfile(launcher.with_name(name), broken / name)
     (broken / 'node_modules/@earendil-works').symlink_to(
         launcher.parent / 'node_modules/@earendil-works')
@@ -94,3 +96,12 @@ with tempfile.TemporaryDirectory() as temp:
     assert not (home / 'marker').exists()
     run(home, [ready, ('!!test ! -e marker && echo NEW-$(uname -s)-END\r', 'NEW-Linux-END'), quit_pi])
     print('Native Pi: failed boot, !, !!, replacement refusal, reload, cancellation and fresh VM passed')
+    demo = launcher.parents[4] / 'tests/demo-pi-restricted.sh'
+    run(home, [('', 'Restricted · Linux'),
+               ('!echo BEFORE-$(./total)-END\r', 'BEFORE-1000-END'),
+               ('!!test ! -e .git && echo NET-$(ls /sys/class/net)-END\r', 'NET-lo-END'),
+               ('!sed -i s/+/-/ src/total.cjs; echo AFTER-$(./total)-END\r', 'AFTER-600-END'),
+               ('/reload\r', 'guest offline'),
+               ('!echo STILL-$(./total)-END\r', 'STILL-600-END'),
+               ('/quit\r', 'Host checkout unchanged.')], script=demo)
+    print('Restricted: actual managed start, guest-only edit, reload and clean host passed')

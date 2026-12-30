@@ -1,4 +1,4 @@
-# Native Pi Disposable pilot
+# Native Pi offline VM pilots
 
 Personal, fictional tasks only. No installation into ordinary Pi or `agent-session`.
 The Mac runs Pi's own `InteractiveMode`, including authentication, streaming,
@@ -23,6 +23,37 @@ refreshing that login concurrently. Normal provider usage applies. `/gondolin`
 shows the mode. Try `!uname -sm; pwd; ls /sys/class/net`. Expect Linux,
 `/workspace` and `lo`. `/reload` keeps the VM. Session replacement is refused.
 **`/quit` discards the workspace.** There is no resume, export or mobile sharing.
+
+## Managed Restricted start
+
+After preparing the dependencies above, run from the trusted repository root:
+
+```sh
+devenv -q shell -- bash tests/demo-pi-restricted.sh
+```
+
+This creates a temporary fictional Git repository, local origin and operator
+policy, then invokes `agent-session audit start --sandbox restricted` with the
+real Pi adapter. It uses the dedicated pilot login, not your everyday Pi
+profile. `!./total` should print `1000`. Ask Pi to subtract refunds and verify
+the result, or run `!sed -i s/+/-/ src/total.cjs; ./total` for a no-model
+check. Expect `600`, also after `/reload`. `/quit` discards all edits. The
+script checks the managed checkout and removes the demo on exit.
+
+`restricted.sh` accepts **start only**. `launch` and `resume` refuse rather
+than substitute a new VM. No patch export or persistence yet. Do not bind the
+Disposable launcher to this profile. See the [managed contract](../../../flake/agent-session/README.md#managed-restricted-execution).
+
+The adapter checks the v4 session ID, canonical worktree, initial `agent/<slug>`
+branch and creation commit. These checks detect mismatches, not caller identity.
+Only raw committed regular files are copied over guest stdin, including tracked
+dotfiles and binaries. Staged, unstaged and untracked changes are not imported.
+No `.git` history, host directory mount, checkout filters or archive substitutions
+are needed for the import. Links, submodules, unsupported names, more than
+4,096 files, over 1 MiB of tree listing or over 8 MiB of file data are refused.
+The host clone, Git configuration, worktree creation and session metadata must
+still be trusted. **Do not use a repository containing sensitive data:** tools
+can read all imported files and send their contents to the model provider.
 
 ## Optional standalone `agent-session` binding
 
@@ -51,7 +82,7 @@ No binding is installed by this pilot.
 - `prepare.mjs` extracts just the file/search operations from the hash-checked
   Pi 1.12.0 Gondolin example into ignored `node_modules`. Repeat after `npm ci`.
   The sample's host mount, shell environment and VM startup code are excluded.
-- The launcher accepts no arguments. A temporary Mac home and working directory
+- The Disposable launcher accepts no arguments. A temporary Mac home and working directory
   keep normal user and repository resources out. The SDK registers seven fixed
   tools and one inline control extension, no MCP or package extensions. The
   guest boots and passes preflight before Pi starts. Manual shell routing does
@@ -70,4 +101,7 @@ No binding is installed by this pilot.
 `npm test` uses real VMs, scripted SDK turns and a native pseudo-terminal with
 fictional credentials. No live model call is needed. The terminal test exercises
 startup failure, missing adapter/login, manual commands, cancellation, reload,
-replacement refusal and a fresh workspace on restart.
+replacement refusal and a fresh workspace on restart. The Restricted PTY test
+uses the same demo with fictional credentials, edits guest files with shell
+commands and verifies the host checkout after Pi exits. Run from this repository
+through devenv so the matching `agent-session` command is available.
