@@ -204,7 +204,7 @@ function previewSessionTree(root: string, invocationRoot: string, slug: string, 
 	const candidates = keepBranch ? selected.map((record) => {
 		observer?.checking(record.slug);
 		const candidate = inspectCandidate(root, invocationRoot, record.slug, { now: Date.parse(observedAt), processes, report, context });
-		if (record.version !== 3) {
+		if (record.version < 3) {
 			candidate.reason = "unresolved-ownership";
 			candidate.problem = "Legacy ownership needs an explicitly reviewed mapping; preserved.";
 			candidate.blockers.push({ reason: candidate.reason, problem: candidate.problem });
@@ -221,7 +221,7 @@ function previewSessionTree(root: string, invocationRoot: string, slug: string, 
 		observer?.complete(candidate);
 		return candidate;
 	}) : [];
-	const executable = keepBranch && !sharedBranches.length && selected.length > 0 && selected.every((record) => record.version === 3) &&
+	const executable = keepBranch && !sharedBranches.length && selected.length > 0 && selected.every((record) => record.version >= 3) &&
 		plans.length === selected.length && candidates.every((candidate) => candidate.snapshot);
 	const token = executable ? encodeTreeReceipt({ version: 1, slug, sessionId: target.sessionId!, rootKey: rootKey(root),
 		observedAt, keepBranch: true, targets: candidates.map((candidate, index) => ({ ...candidate.snapshot!,
@@ -297,7 +297,7 @@ function applySessionTree(root: string, invocationRoot: string, slug: string, to
 					const exact = inspectExactResource(root, target.worktreePath, context);
 					if (exact.resourceState === "absent" && journal.started(target)) return { target, kind: "absent" as const };
 					const record = context.recordsBySlug.get(target.slug);
-					if (!record || record.sessionId !== target.sessionId || record.parentSessionId !== target.parentSessionId || record.version !== 3) throw new CliError(`Tree ownership changed: ${target.slug}; approved parent ${target.parentSessionId ?? "root"}, current parent ${record ? record.parentSessionId ?? "root" : "unknown"}. Resource preserved.`);
+					if (!record || record.sessionId !== target.sessionId || record.parentSessionId !== target.parentSessionId || record.version < 3) throw new CliError(`Tree ownership changed: ${target.slug}; approved parent ${target.parentSessionId ?? "root"}, current parent ${record ? record.parentSessionId ?? "root" : "unknown"}. Resource preserved.`);
 					if (journal.started(target) && residualRecord(root, target, exact)) {
 						for (const [branch, revision] of Object.entries(target.branches)) {
 							if (git(root, ["rev-parse", "--verify", `refs/heads/${branch}`]) !== revision) throw new CliError(`Branch evidence changed: ${branch}.`);

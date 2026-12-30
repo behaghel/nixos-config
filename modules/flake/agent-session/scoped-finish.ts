@@ -57,14 +57,14 @@ export function inspectScopedFinish(root: string, invocationRoot: string, slug: 
 	const branchClaims = sharedBranchClaims([...context.recordsBySlug.values()]);
 	const shared = new Set(branchClaims.filter(({ claims }) => claims.some((claim) => claim.slug === slug)).map(({ name }) => name));
 	const branches = target && !defaults.keepBranches ? inspectTreeBranches(root, [target], defaults.mergeBranches).map((branch) => {
-		const reason = metadata?.version !== 3 ? "legacy ownership is not verified"
+		const reason = !metadata || metadata.version < 3 ? "legacy ownership is not verified"
 			: shared.has(branch.name) ? "shared ownership claim" : branch.reason;
 		return { ...branch, reason };
 	}) : [];
 	const unmerged = branches.filter((branch) => branch.reason === "unmerged");
 	const knownNames = [...new Set([...(metadata?.branches?.map(({ name }) => name) ?? []), ...(candidate.git?.currentBranch ? [candidate.git.currentBranch] : [])])];
 	const reviewedRefs = target && metadata ? Object.fromEntries(knownNames.flatMap((name) => {
-		if (metadata.version === 3 && candidate.git?.ownedBranches.includes(name)) return [];
+		if (metadata.version >= 3 && candidate.git?.ownedBranches.includes(name)) return [];
 		const tip = target.branches[name] ?? run("git", ["show-ref", "--verify", "--hash", `refs/heads/${name}`], root).stdout;
 		return /^[a-f0-9]{40,64}$/.test(tip) ? [[name, tip]] : [];
 	})) : {};

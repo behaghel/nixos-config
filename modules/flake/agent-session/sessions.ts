@@ -248,9 +248,14 @@ function readSessionMetadata(root: string, slug: string, primary: string, path =
 	}
 	const metadata = value as Partial<SessionMetadata>;
 	if (
-		(metadata.version !== 1 && metadata.version !== 2 && metadata.version !== 3) ||
-		(metadata.version === 3 && (!validSessionId(metadata.sessionId) || !Array.isArray(metadata.branches) || typeof metadata.initialBranchOwned !== "boolean")) ||
-		(metadata.version !== 3 && metadata.branches !== undefined) ||
+		(metadata.version !== 1 && metadata.version !== 2 && metadata.version !== 3 && metadata.version !== 4) ||
+		(metadata.version === 4 ? (
+			metadata.execution?.profile !== "restricted" || metadata.pr !== undefined || metadata.initialBranchOwned !== true ||
+			typeof metadata.execution.harness !== "string" || !metadata.execution.harness.trim() ||
+			typeof metadata.execution.executable !== "string" || !isAbsolute(metadata.execution.executable) || metadata.execution.executable.includes("\0")
+		) : metadata.execution !== undefined) ||
+		(metadata.version >= 3 && (!validSessionId(metadata.sessionId) || !Array.isArray(metadata.branches) || typeof metadata.initialBranchOwned !== "boolean")) ||
+		(metadata.version < 3 && metadata.branches !== undefined) ||
 		(metadata.creatorConversation !== undefined &&
 			(metadata.version !== 3 || !metadata.creatorConversation ||
 				!validSessionId(metadata.creatorConversation.parentSessionId) ||
@@ -343,10 +348,15 @@ export function creationParentSessionId(root: string): string | null {
 // Hold the global lock only while updating evidence, never while work runs.
 // A crashed or interrupted owner leaves a lease: polling must not erase it or
 // invent a completion time. Preview refuses such uncertain activity evidence.
-export function beginSessionActivity(root: string, slug: string) {
+export function beginSessionActivity(root: string, slug: string, launch?: SessionMetadata) {
 	const operation = { id: randomUUID(), pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() };
 	const binding = withOperationLock(root, "activity-start", () => {
 		const metadata = readMetadata(root, slug);
+		// Check under the same lock as the activity claim, not just at argument parsing.
+		if (!launch && metadata.execution) throw new CliError("Restricted sessions do not support host run.");
+		if (launch && (launch.sessionId !== metadata.sessionId || launch.worktreePath !== metadata.worktreePath ||
+			launch.createdAt !== metadata.createdAt || JSON.stringify(launch.execution) !== JSON.stringify(metadata.execution)))
+			throw new CliError("Managed execution binding changed before launch.");
 		writeMetadata(root, {
 			...metadata,
 			lastWorkAt: operation.startedAt,
@@ -371,8 +381,8 @@ export function beginSessionActivity(root: string, slug: string) {
 	});
 }
 
-export function withSessionActivity<T>(root: string, slug: string, work: () => T): T {
-	const settle = beginSessionActivity(root, slug);
+export function withSessionActivity<T>(root: string, metadata: SessionMetadata, work: () => T): T {
+	const settle = beginSessionActivity(root, metadata.slug, metadata);
 	try { return work(); }
 	finally { settle(); }
 }
