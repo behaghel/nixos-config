@@ -42,19 +42,22 @@ test('pi-peers scopes stock remote-pi at launch, without changing plain Pi', t =
   writeFileSync(join(pkg, 'dist/index.js'), '');
   writeFileSync(join(pkg, 'package.json'), '{"name":"remote-pi","version":"0.7.0"}');
   const [scope, config, ...args] = launch(owner);
-  assert.deepEqual(args, ['-e', join(pkg, 'dist/index.js'), '/remote-pi']);
+  // Add peer tools even when the transcript removed them, without replacing its other tools.
+  const peerArgs = ['-e', join(pkg, 'dist/index.js'), '--tools', '+list_peers,+agent_send,+agent_request'];
+  assert.deepEqual(args, [...peerArgs, '/remote-pi']);
   assert.deepEqual(JSON.parse(config), { agent_name: 'owner', auto_start_relay: false });
   const file = join(dir, 'creator conversation.jsonl');
   writeFileSync(file, '');
   for (const selection of [['--continue'], ['--session', file]]) {
-    assert.deepEqual(launch(owner, ...selection), [scope, config, '-e', join(pkg, 'dist/index.js'), ...selection, '/remote-pi']);
+    assert.deepEqual(launch(owner, ...selection), [scope, config, ...peerArgs, ...selection, '/remote-pi']);
   }
-  for (const invalid of [['--continue', 'prompt'], ['--session'], ['--session', '--print'], ['--session', file, 'prompt'], ['--print']]) {
+  for (const invalid of [['--continue', 'prompt'], ['--session'], ['--session', '--print'], ['--session', file, 'prompt'], ['--print'], ['--tools', '+bash']]) {
     assert.throws(() => launch(owner, ...invalid), /Usage/);
   }
   assert.equal(launch(worker)[0], scope);
   assert.notEqual(launch(other)[0], scope);
-  const shared = launch(owner, '--peer-group', 'review')[0];
+  const [shared, , ...groupArgs] = launch(owner, '--peer-group', 'review');
+  assert.deepEqual(groupArgs, args);
   assert.notEqual(shared, scope);
   assert.equal(launch(other, '--peer-group', 'review')[0], shared);
   assert.notEqual(launch(other, '--peer-group', 'another')[0], shared);
@@ -88,7 +91,7 @@ print(json.dumps([sys.argv[1:], json.loads(s.recv(4096)), os.getenv('PROJECT_ONL
   const launches = new Set();
   for (const selection of [[], ['--continue'], ['--session', file]]) {
     const [argv, [nonce, cwd, inherited], project] = JSON.parse(launch(owner, ...selection)[0]);
-    assert.deepEqual(argv, ['-e', extension, '-e', join(pkg, 'dist/index.js'), ...selection, '/remote-pi']);
+    assert.deepEqual(argv, ['-e', extension, ...peerArgs, ...selection, '/remote-pi']);
     assert.equal(cwd, '/');
     assert.equal(inherited, null);
     assert.equal(project, 'workspace');
