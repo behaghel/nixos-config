@@ -7081,7 +7081,7 @@ describe("subject-first invocation", () => {
 	it("requires an explicit escape for slugs that collide with command words", () => {
 		const fixture = createRepositoryFixture();
 		try {
-			for (const slug of ["status", "list", "doctor", "finish", "create", "run", "completion"]) {
+			for (const slug of ["status", "list", "doctor", "finish", "create", "run", "completion", "sandbox"]) {
 				expect(runCli(fixture.checkout, ["--", slug, "create"]).status).toBe(0);
 				const result = runCli(fixture.checkout, ["--", slug, "list", "--inspect", "--json"]);
 				expect(result.status).toBe(0);
@@ -7102,6 +7102,80 @@ describe("subject-first invocation", () => {
 		} finally {
 			rmSync(fixture.root, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("standalone sandbox", () => {
+	it("runs only the operator's matching launcher, without a checkout, inherited project state or session", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			const dir = join(fixture.root, "agent-session");
+			mkdirSync(dir);
+			const executable = join(dir, "other harness"), marker = join(dir, "unexpected");
+			writeFileSync(executable, `#!/bin/sh\n[ "$#" = 0 ] && [ "$PWD" = / ] || exit 12\n` +
+				`[ -z "$AGENT_SESSION_CONFIG$AGENT_SESSION_PI_PEERS$UNRELATED" ] || exit 13\necho isolated; exit 23\n`);
+			chmodSync(executable, 0o700);
+			const fallback = createFakeAgent(fixture.root, marker);
+			writeConfig(fixture.checkout, fallback, [fallback]);
+			const env = { XDG_CONFIG_HOME: fixture.root, AGENT_SESSION_PI_PEERS: "1", UNRELATED: "canary" };
+			const args = ["sandbox", "disposable"];
+			const policy = join(dir, "sandbox.json");
+			writeFileSync(policy, JSON.stringify({ harness: "other", disposable: { other: executable } }));
+			for (const cwd of [fixture.root, fixture.checkout]) {
+				const result = runCli(cwd, args, env);
+				expect(result.status).toBe(23);
+				expect(result.stdout).toBe("isolated\n");
+			}
+			expect(existsSync(marker)).toBe(false);
+			expect(existsSync(fixture.worktrees)).toBe(false);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	});
+
+	it("refuses missing, mismatched and malformed bindings, extra arguments and slug forms", () => {
+		const root = mkdtempSync(join(tmpdir(), "sandbox-refusal-"));
+		try {
+			const env = { XDG_CONFIG_HOME: root }, marker = join(root, "launched");
+			const executable = createFakeAgent(root, marker);
+			const dir = join(root, "agent-session"), policy = join(dir, "sandbox.json");
+			mkdirSync(dir);
+			const args = ["sandbox", "disposable"];
+			expect(runCli(root, args, env).stderr).toContain("sandbox.json");
+			for (const binding of [null, { harness: "other", disposable: { pi: executable } },
+				{ harness: "pi", disposable: { pi: "./fake-agent" } }, { harness: "pi", disposable: { pi: [executable] } }]) {
+				writeFileSync(policy, JSON.stringify(binding));
+				expect(runCli(root, args, env).status).toBe(64);
+			}
+			writeFileSync(policy, JSON.stringify({ harness: "pi", disposable: { pi: executable } }));
+			chmodSync(policy, 0o666);
+			expect(runCli(root, args, env).status).toBe(64);
+			chmodSync(policy, 0o600);
+			for (const invalid of [["sandbox"], ["sandbox", "restricted"], [...args, "--resume"], ["task", ...args], [".", ...args]]) {
+				expect(runCli(root, invalid, env).status).toBe(64);
+			}
+			expect(existsSync(marker)).toBe(false);
+			rmSync(executable);
+			expect(runCli(root, args, env).stderr).toContain("ENOENT");
+		} finally { rmSync(root, { recursive: true, force: true }); }
+	});
+
+	it("advertises a global command only and completes exactly one profile", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			const bin = installFixtureCLI(fixture);
+			expect(runCli(fixture.root, []).stderr).toContain("agent-session sandbox disposable");
+			expect(runCli(fixture.root, ["__complete", "targets"]).stdout).toContain("sandbox\n");
+			expect(runCli(fixture.root, ["__complete", "commands"]).stdout.includes("sandbox")).toBe(false);
+			for (const shell of ["bash", "zsh", "fish"]) {
+				const path = join(fixture.root, "generated");
+				writeFileSync(path, runCli(fixture.root, ["completion", shell]).stdout);
+				const script = shell === "bash" ? `source ./generated; COMP_WORDS=(as sandbox ''); COMP_CWORD=2; _agent_session; echo "\${COMPREPLY[@]}"; COMP_WORDS=(as sandbox disposable ''); COMP_CWORD=3; _agent_session; echo "\${COMPREPLY[@]}"`
+					: shell === "zsh" ? `_describe() { print -l -- $candidates; }; probe() { source ./generated; }; words=(as sandbox ''); CURRENT=3; probe; words=(as sandbox disposable ''); CURRENT=4; probe; :`
+					: `source ./generated; complete -C 'agent-session sandbox '; complete -C 'agent-session sandbox disposable '; true`;
+				const result = spawnSync(shell, ["-c", script], { cwd: fixture.root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+				expect(result.status).toBe(0);
+				expect(result.stdout.trim()).toBe("disposable");
+			}
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 });
 

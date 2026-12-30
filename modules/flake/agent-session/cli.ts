@@ -5,6 +5,7 @@ import { sessionDirectory, resolveSessionTarget } from "./sessions.ts";
 import { create, createBranch, runInSession, launch, resume, start, repair } from "./lifecycle.ts";
 import { browseInventory, showInventory } from "./inventory.ts";
 import { showStatus, showExactStatus } from "./inspection.ts";
+import { launchDisposable } from "./sandbox.ts";
 import { doctor } from "./doctor.ts";
 import { finish } from "./finish.ts";
 import { finishBulk } from "./finish-bulk.ts";
@@ -89,6 +90,11 @@ export async function main(args: string[]): Promise<number> {
 				options.trustPr,
 				options,
 			);
+		}
+		if (command === "sandbox") {
+			if (rest.length !== 1 || rest[0] !== "disposable")
+				throw argumentError("Expected 'agent-session sandbox disposable' with no other arguments.");
+			return launchDisposable();
 		}
 		if (command === "completion") {
 			if (rest.length === 0) {

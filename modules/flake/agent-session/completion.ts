@@ -21,6 +21,7 @@ const commandOptions: Record<string, string[]> = {
 	start: ["--no-agent", ...prOptions, ...presentationOptions],
 	list: ["--inspect", "--json", "--refresh", ...presentationOptions],
 	doctor: ["--json", ...presentationOptions],
+	"global-sandbox": ["disposable"],
 	"global-doctor": ["--json", ...presentationOptions],
 	finish: ["--interactive", "--all", "--branches", "--keep-branch", "--delete-branches", "--expected", "--force", "--yes", "--dry-run", "--json", ...presentationOptions],
 	"global-list": ["--inspect", "--interactive", "--no-interactive", "--json", "--refresh", "--worktree", ...presentationOptions],
@@ -93,6 +94,7 @@ _agent_session() {
     scope=targets
     [[ $subject -eq 2 ]] && scope=sessions
   elif [[ $subject -eq 1 && " ${globalCommandNames.join(" ")} " == *" \${COMP_WORDS[1]} "* ]]; then
+    if [[ \${COMP_WORDS[1]} == sandbox && $COMP_CWORD -gt 2 ]]; then COMPREPLY=(); return; fi
     if [[ \${COMP_WORDS[1]} == completion ]]; then
       [[ $COMP_CWORD -eq 2 ]] || { COMPREPLY=(); return; }
       scope=shells
@@ -138,6 +140,7 @@ if (( CURRENT == subject )); then
   return
 fi
 if (( subject == 2 )) && [[ " ${globalCommandNames.join(" ")} " == *" $words[2] "* ]]; then
+  if [[ $words[2] == sandbox ]] && (( CURRENT > 3 )); then return; fi
   if [[ $words[2] == completion ]]; then
     (( CURRENT == 3 )) || return
     scope=shells
@@ -192,6 +195,9 @@ function __agent_session_candidates
       set scope sessions
     end
   else if test $subject -eq 2; and contains -- "$words[2]" ${globalCommandNames.join(" ")}
+    if test "$words[2]" = sandbox; and test $count_words -gt 2
+      return
+    end
     if test "$words[2]" = completion
       test $count_words -eq 2; or return
       set scope shells
