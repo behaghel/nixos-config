@@ -79,7 +79,9 @@ export async function open({ image, models, model, source }) {
     const tools = customTools.map(t => t.name).sort();
     const agentDir = process.env.PI_CODING_AGENT_DIR;
     const settingsManager = SettingsManager.inMemory();
+    const review = source ? await import('./patch.mjs') : undefined;
     function controls(pi) {
+      if (review) review.registerReview(pi, source, () => review.scanGuest(vm));
       pi.on('session_start', (_, ctx) => ctx.ui.setStatus('gondolin', status));
       pi.on('session_shutdown', async ({ reason }) => { if (reason !== 'reload') await vm.close(); });
       const refuse = (_, ctx) => {
@@ -92,7 +94,7 @@ export async function open({ image, models, model, source }) {
       pi.registerCommand('gondolin', { description: 'Guest status', handler: (_, ctx) => ctx.ui.notify(`${status} · ${cwd}`) });
     }
     const resourceLoader = new DefaultResourceLoader({
-      cwd: process.cwd(), agentDir, settingsManager, extensionFactories: [controls],
+      cwd: process.cwd(), agentDir, settingsManager, extensionFactories: [{ name: `gondolin-${profile.toLowerCase()}`, factory: controls }],
       noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       appendSystemPrompt: [],
       systemPrompt: `You are a coding agent in a ${profile.toLowerCase()} Linux VM. Work in ${cwd}.${source ? ` The files are a copy of commit ${source.commit}, without Git history.` : ''} No guest network or host mounts. Files are discarded on exit.`,

@@ -28,6 +28,7 @@ def run(home, commands, expected_exit=0, script=launcher):
                             stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
     os.close(slave)
     try:
+        frames = []
         for index, (command, expected) in enumerate(commands):
             if command:
                 os.write(master, command.encode())
@@ -49,7 +50,9 @@ def run(home, commands, expected_exit=0, script=launcher):
                     break
             if expected:
                 assert expected in text, (expected, text[-800:])
+            frames.append(text)
         assert proc.wait(timeout=5) == expected_exit
+        return frames
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGTERM)
@@ -97,11 +100,29 @@ with tempfile.TemporaryDirectory() as temp:
     run(home, [ready, ('!!test ! -e marker && echo NEW-$(uname -s)-END\r', 'NEW-Linux-END'), quit_pi])
     print('Native Pi: failed boot, !, !!, replacement refusal, reload, cancellation and fresh VM passed')
     demo = launcher.parents[4] / 'tests/demo-pi-restricted.sh'
-    run(home, [('', 'Restricted · Linux'),
+    frames = run(home, [('', 'Restricted · Linux'),
+               ('/changes\r', 'No guest changes'),
+               ('!ln -s /etc/passwd link; echo CREATED-$(uname -s)\r', 'CREATED-Linux'),
+               ('/changes\r', 'Cannot review'),
+               ('!rm link; echo REMOVED-$(uname -s)\r', 'REMOVED-Linux'),
                ('!echo BEFORE-$(./total)-END\r', 'BEFORE-1000-END'),
                ('!!test ! -e .git && echo NET-$(ls /sys/class/net)-END\r', 'NET-lo-END'),
                ('!sed -i s/+/-/ src/total.cjs; echo AFTER-$(./total)-END\r', 'AFTER-600-END'),
                ('/reload\r', 'guest offline'),
                ('!echo STILL-$(./total)-END\r', 'STILL-600-END'),
+               ('/changes\r', '+module.exports'),
+               ('/export-patch\r', 'Save patch'),
+               ('\r', 'Export cancelled'),
+               ('/changes\r', '+module.exports'),
+               ('/export-patch\r', 'Save patch'),
+               ('\x1b[B\r', '.patch'),
                ('/quit\r', 'Host checkout unchanged.')], script=demo)
-    print('Restricted: actual managed start, guest-only edit, reload and clean host passed')
+    exported = re.search(r'/tmp/pi-candidate-[a-zA-Z0-9]{6}/[0-9a-f]{40}\.patch', frames[-2])
+    assert exported, frames[-2][-500:]
+    patch = Path(exported.group())
+    try:
+        assert '+module.exports = (price, refund) => price - refund;' in patch.read_text()
+    finally:
+        patch.unlink()
+        patch.parent.rmdir()
+    print('Restricted: guest-only edit, review, cancel, confirmed export and clean host passed')
