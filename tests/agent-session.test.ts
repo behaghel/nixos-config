@@ -1429,26 +1429,30 @@ describe("receipt-bound recursive finish", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
-	it("does not rewind the recursive review when prompt echo is unobservable", () => {
-		const fixture = setup();
+	function reviewOutput(terminal: Record<string, string>) {
+		const fixture = createRepositoryFixture();
 		try {
-			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish", "--all", "--keep-branch"], "yes\n", "", { ...fixture.environment, TERM: "xterm-256color", NO_COLOR: "1", TEST_PTY_NO_ECHO: "1", TEST_PTY_ROWS: "80", TEST_PTY_COLUMNS: "200" });
-			expect(result.status).toBe(0);
-			expect(/\u001b\[\d+A/.test(result.output.slice(0, result.output.indexOf("Cleaning up")))).toBe(false);
-			expect(result.output).toContain("3 worktrees removed");
+			const result = runFixtureOnTerminal(fixture, ["node", resolve("tests/agent-session-finish-output.ts")],
+				"yes\n", "", { TERM: "xterm-256color", NO_COLOR: "1", ...terminal });
+			if (result.status !== 0) throw new Error(result.output);
+			expect(result.answered).toBe(true);
+			return result.output as string;
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}
+
+	it("does not rewind the recursive review when prompt echo is unobservable", () => {
+		const output = reviewOutput({ TEST_PTY_NO_ECHO: "1", TEST_PTY_ROWS: "80", TEST_PTY_COLUMNS: "200" });
+		expect(output).toContain("Cleaning up");
+		expect(/\u001b\[\d+A/.test(output.slice(0, output.indexOf("Cleaning up")))).toBe(false);
+		expect(output).toContain("3 worktrees removed");
 	});
 
 	it("bounds recursive asset updates on an oversized narrow terminal and retains every final identity", () => {
-		const fixture = setup();
-		try {
-			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish", "--all", "--keep-branch"], "yes\n", "", { ...fixture.environment, TERM: "xterm-256color", NO_COLOR: "1", TEST_PTY_ROWS: "10", TEST_PTY_COLUMNS: "36" });
-			expect(result.status).toBe(0);
-			expect([...result.output.matchAll(/\u001b\[(\d+)A/g)].every((match) => Number(match[1]) <= 8)).toBe(true);
-			const final = result.output.slice(result.output.lastIndexOf("Finished"));
-			for (const word of ["parent", "child", "grandchild", "Removed", "Preserved"]) expect(final).toContain(word);
-			expect(final.includes("…")).toBe(false);
-		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+		const output = reviewOutput({ TEST_PTY_ROWS: "10", TEST_PTY_COLUMNS: "36" });
+		expect([...output.matchAll(/\u001b\[(\d+)A/g)].every((match) => Number(match[1]) <= 8)).toBe(true);
+		const final = output.slice(output.lastIndexOf("Finished"));
+		for (const word of ["parent", "child", "grandchild", "Removed", "Preserved"]) expect(final).toContain(word);
+		expect(final.includes("…")).toBe(false);
 	});
 
 	it("reviews exact recursive assets and eligible branch deletions before one interactive approval", () => {
@@ -10039,18 +10043,12 @@ describe("agent-session finish", () => {
 		let first: string;
 		let second: string;
 		let dirty: string;
-		// Fixture provisioning and cleanup commands each retain the default bound.
 		beforeEach(() => {
 			fixture = createRepositoryFixture();
-		});
-		beforeEach(() => {
-			first = startManagedSession(fixture, "first").worktree;
-		});
-		beforeEach(() => {
-			second = startManagedSession(fixture, "second").worktree;
-		});
-		beforeEach(() => {
-			dirty = startManagedSession(fixture, "dirty").worktree;
+			writeConfig(fixture.checkout, createFakeAgent(fixture.root, join(fixture.root, "agent-log")));
+			first = prepareFinishSession(fixture, "first").worktreePath;
+			second = prepareFinishSession(fixture, "second").worktreePath;
+			dirty = prepareFinishSession(fixture, "dirty").worktreePath;
 			writeFileSync(join(dirty, "unfinished.txt"), "keep\n");
 		});
 		afterEach(() => {
