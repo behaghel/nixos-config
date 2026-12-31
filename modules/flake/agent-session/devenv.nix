@@ -15,6 +15,19 @@ let
     disposable_paths = cfg.disposablePaths;
     generated_links = generatedLinks;
   });
+  # Compile both entrypoints once, not on every command and worker startup.
+  javascript = pkgs.runCommand "agent-session-js"
+    {
+      nativeBuildInputs = [ pkgs.esbuild ];
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.fileFilter (file: file.hasExt "ts") ./.;
+      };
+    } ''
+    cd "$src"
+    esbuild cli.ts inspection-worker.ts --bundle --platform=node --format=esm \
+      --target=node24 --out-extension:.js=.mjs --outdir="$out"
+  '';
   agentSessionCommand = pkgs.writeShellApplication {
     name = "agent-session";
     runtimeInputs = [ pkgs.nodejs_24 pkgs.git pkgs.gh pkgs.lsof pkgs.coreutils ];
@@ -29,7 +42,7 @@ let
         exit 64
       fi
       export AGENT_SESSION_CONFIG=${runtimeConfig}
-      exec ${lib.getExe pkgs.nodejs_24} ${./.}/cli.ts "$@"
+      exec ${lib.getExe pkgs.nodejs_24} ${javascript}/cli.mjs "$@"
     '';
   };
   aliasPackage = pkgs.runCommand "agent-session-as-alias" { } ''
@@ -68,6 +81,7 @@ let
   agentSessionPackage = pkgs.symlinkJoin {
     name = "agent-session-with-completions";
     paths = [ agentSessionCommand aliasPackage completionPackage ];
+    passthru.cli = "${javascript}/cli.mjs";
   };
 in
 {
