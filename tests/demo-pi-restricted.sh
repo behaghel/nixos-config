@@ -2,9 +2,18 @@
 # Run from the trusted checkout. The adapter receives only a fictional project.
 set -euo pipefail
 umask 077
-if (( $# > 1 )) || [[ $# == 1 && $1 != --contribution ]]; then
-  echo 'Usage: demo-pi-restricted.sh [--contribution]' >&2
+if (( $# > 1 )) || [[ $# == 1 && $1 != --contribution && $1 != --mobile ]]; then
+  echo 'Usage: demo-pi-restricted.sh [--contribution|--mobile]' >&2
   exit 64
+fi
+if [[ ${1:-} == --mobile ]]; then
+  if [[ ${PILOT_PHONE_ONLY:-} != confirmed || ! -t 0 || ! -t 1 ]]; then
+    echo 'Confirm phone-only access to Mac TCP 9443 and use a private terminal.' >&2
+    exit 64
+  fi
+  fork=$(cd "${PILOT_MOBILE_FORK:-$HOME/ws/pi-mobile}" && pwd -P)
+  tailscale=$(type -P tailscale)
+  [[ $tailscale == /* ]]
 fi
 pilot=$(cd "$(dirname "$0")/../modules/home/pi/disposable" && pwd -P)
 agent-session __complete options:start | grep -Fxq -- --sandbox
@@ -20,6 +29,8 @@ mkdir agent-session
   if [[ ${1:-} == --contribution ]]; then
     printf 'exec /bin/bash %q contribution %q %q "$@"\n' \
       "$pilot/boot.sh" "$(type -P python3)" "$scratch/demo"
+  elif [[ ${1:-} == --mobile ]]; then
+    printf 'exec /bin/bash %q mobile %q %q "$@"\n' "$pilot/boot.sh" "$fork" "$tailscale"
   else
     printf 'exec %q "$@"\n' "$pilot/restricted.sh"
   fi
@@ -30,22 +41,39 @@ jq -n --arg executable "$scratch/adapter" '{harness:"pi", restricted:{pi:$execut
 git init -q -b master demo
 cd demo
 echo .worktrees/ > .gitignore
-mkdir src
-printf 'module.exports = (price, refund) => price + refund;\n' > src/total.cjs
-printf '#!/bin/sh\nnode -e "console.log(require(\x27./src/total.cjs\x27)(800, 200))"\n' > total
-chmod 755 total
-git add .gitignore src total
+if [[ ${1:-} == --mobile ]]; then
+  cat > expenses.csv <<'CSV'
+date,currency,amount,category,description
+2026-03-29,EUR,18.75,food,"Lunch, two people"
+2026-03-30,USD,12.00,transport,Taxi
+2026-04-02,EUR,-4.25,food,March lunch refund
+2026-04-03,EUR,0.10,food,Apple
+2026-04-03,EUR,0.20,food,Pear
+2026-04-05,USD,9.99,books,Map
+CSV
+  git add .gitignore expenses.csv
+else
+  mkdir src
+  printf 'module.exports = (price, refund) => price + refund;\n' > src/total.cjs
+  printf '#!/bin/sh\nnode -e "console.log(require(\x27./src/total.cjs\x27)(800, 200))"\n' > total
+  chmod 755 total
+  git add .gitignore src total
+fi
 git -c user.name=Demo -c user.email=demo@example.invalid commit -qm initial
 git clone -q --bare . ../origin.git
 git remote add origin ../origin.git
 git fetch -q origin
 git branch -u origin/master
 base=$(git rev-parse HEAD)
-printf '\nTry !./total (1000), then fix the refund calculation in the VM.\n'
+if [[ ${1:-} == --mobile ]]; then
+  printf '\nFictional expenses only. Private until /phone share. Use /phone off before desktop review.\n\n'
+else
+  printf '\nTry !./total (1000), then fix the refund calculation in the VM.\n'
+fi
 if [[ ${1:-} == --contribution ]]; then
   printf 'Use /quit to review the change, revise it or sign a temporary checkpoint.\n\n'
 else
-  printf 'Review with /changes. Use /export-patch to save a private patch (not applied).\nCopy the saved path before /quit. The guest is discarded; saved patches remain.\n\n'
+  printf 'Use /quit to review and export a private patch, or /export-patch after /changes to keep working.\nNothing is applied. Saved patches survive exit.\n\n'
 fi
 agent-session audit start --sandbox restricted
 # Never execute checkout files on the host, even to verify the result.

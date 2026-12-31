@@ -38,9 +38,9 @@ policy, then invokes `agent-session audit start --sandbox restricted` with the
 real Pi adapter. It uses the dedicated pilot login, not your everyday Pi
 profile. `!./total` should print `1000`. Ask Pi to subtract refunds and verify
 the result, or run `!sed -i s/+/-/ src/total.cjs; ./total` for a no-model
-check. Expect `600`, also after `/reload`. Before quitting, try the patch
-review below. `/quit` discards guest state. The script checks the managed
-checkout and removes the demo; an explicitly saved patch survives.
+check. Expect `600`, also after `/reload`. The footer should say `review on quit`.
+The script checks the managed checkout and removes the demo after Pi exits;
+an explicitly saved patch survives.
 
 `restricted.sh` accepts **start only**. `launch` and `resume` refuse rather
 than substitute a new VM. No workspace persistence yet. Do not bind the
@@ -58,6 +58,19 @@ still be trusted. **Do not use a repository containing sensitive data:** tools
 can read all imported files and send their contents to the model provider.
 
 ### Review and export a candidate
+
+Every Restricted pilot checks for changes on interactive `/quit`. With a clean
+workspace Pi exits normally. With changes, Enter keeps working. Choose **Review
+and export**, inspect the diff on the desktop, then **Save patch and quit**.
+The terminal prints the private patch path. Nothing is applied or signed.
+The contribution rehearsal below offers submission instead of export.
+
+Cancellation, a changed diff or a failed save keeps the VM alive. **Discard
+changes** exits without saving, even if the change cannot be represented as a
+patch. A previous manual export does not mark guest files clean. Forced exit,
+signals and terminal loss are not interactive review or recovery paths.
+
+To inspect or export while continuing to work:
 
 1. In idle native Pi, use `/changes` to display the complete unified diff
    against the imported commit. Review all additions, deletions and mode changes.
@@ -91,7 +104,7 @@ devenv -q shell -- bash tests/demo-pi-restricted.sh --contribution
 ```
 
 In Pi run `!sed -i s/+/-/ src/total.cjs; ./total` (expect `600`), then `/quit`.
-Only this demo opts into interactive quit review. No changes means normal exit.
+Only this demo configures a trusted verifier. No changes means normal exit.
 With edits, Enter keeps working. Select **Review and submit changes** to see
 the host-checked diff or **Discard changes** to exit without signing.
 
@@ -116,6 +129,72 @@ This is not a production signer. The host trusts the demo repository, tools,
 operator terminal and local account. It never runs the candidate, contacts a
 publisher or uses personal signing keys. The signature does not establish
 correctness, guest provenance or an authenticated human approval record.
+
+### Continue a fictional expense tracker from a phone
+
+Opt-in personal trial only. Prepare the native VM pilot as above. Separately
+prepare a trusted checkout of `https://github.com/behaghel/pi-mobile` at
+`1d549c3b1f7b4cf13cbf0e17596765877cde0c21` under `~/ws/pi-mobile`, with
+its locked dependencies (`npm ci --ignore-scripts`). Do not install it in
+normal Pi. The trial checks HEAD and runtime paths; the checkout, installed
+dependencies and host tools are trusted. No Docker or standalone relay.
+
+**Before launching:** confirm in the live tailnet policy that only the
+intended phone can reach this Mac on TCP 9443 over both address families.
+The flag records your confirmation; it cannot check the policy. Require
+Tailscale HTTPS and a private terminal. HTTPS certificates publicly disclose
+the host DNS name. Clear any earlier pilot site data on the phone first.
+
+```sh
+PILOT_PHONE_ONLY=confirmed devenv -q shell -- bash tests/demo-pi-restricted.sh --mobile
+```
+
+Start on the Mac. Suggested prompt (uses the dedicated model subscription):
+
+> Build a small JavaScript CLI for monthly spending reports from expenses.csv.
+> Use only Node built-ins. Handle quoted CSV, integer cents, refunds and multiple
+> currencies. Inspect the sample and ask me how to attribute refunds across months
+> before implementing. Stop for my answer. Then add tests and report progress.
+
+At that pause, use `/phone share` on the Mac. Scan the single-use QR privately
+in Chrome on the designated phone. Do not copy, log or share it. Open **Expense
+tracker**, answer the question as a chat message, and change a requirement while
+the agent works. For instance, ask for a per-category breakdown. Compare the
+phone and desktop histories. Human-facing messages may contain sensitive text:
+use fictional data only. The trial permits conversational input and interruption,
+not remote control of desktop dialogs, slash commands, device settings, push or
+voice. No extra summarizer. Some unsupported controls may still be visible.
+
+Run `/phone off` on the Mac and confirm the phone can no longer send. The guest
+stays live. Check `!node --test` and `/changes`, then `/quit` to review and
+export. Quit decisions are desktop-only. While the menu is open the phone
+cannot send or interrupt. No signing or automatic application. Remove any saved patch
+when done. The browser may keep pairing state; clear site data after the trial.
+
+The QR expires after ten minutes. Pairing grants **seven days** in this running
+Pi process. `/phone status` shows the UTC expiry and whether a phone stream is
+connected. A disconnected phone can reconnect with its existing pairing while
+the grant is active and the Mac is awake and reachable. `/phone renew` on the
+Mac resets an active pairing to seven days from now. It cannot revive a revoked
+or expired pairing. `/phone off`, reload, tree navigation, expiry or loss of the
+hub or HTTPS process ends the grant. Run `/phone share` again and scan the new
+code in the same VM. To replace a still-active pairing, use `/phone off` first.
+Quitting Pi still discards the VM. The phone’s offline timestamp is its last
+connection time, not necessarily the time sharing stopped.
+
+After disconnecting, confirm `tailscale serve status --json` has no active
+`Foreground` or `TCP` mappings. Check manually after abnormal termination;
+never reset unrelated Serve settings. This is not hardened device authentication.
+
+Offline verification from the repository root (prepared fork required):
+
+```sh
+devenv -q shell -- node modules/home/pi/disposable/mobile.test.mjs
+devenv -q shell -- python3 modules/home/pi/disposable/terminal.py --mobile
+```
+
+These use a scripted model, real offline VM, simulated phone on loopback and
+simulated Serve in the terminal test. They do not prove live phone usability.
 
 ## Optional standalone `agent-session` binding
 

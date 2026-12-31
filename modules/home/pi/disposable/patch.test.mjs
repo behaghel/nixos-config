@@ -7,6 +7,33 @@ import test from 'node:test';
 import { candidate, registerReview, savePatch } from './patch.mjs';
 import { reviewQuit } from './contribution.mjs';
 
+test('Restricted quit saves only the current displayed diff after desktop approval', async () => {
+  const messages = [], saved = [];
+  const choices = [];
+  const ui = { notify(text) { messages.push(text); }, select: async (title, items) => {
+    messages.push(title);
+    assert.ok(!items.includes('Accept and sign'));
+    return items[choices.shift()];
+  } };
+  const save = patch => { saved.push(patch); return '/tmp/example.patch'; };
+  const read = async () => '+demo';
+  for (const sequence of [[0], [1, 0], [1, -1]]) {
+    choices.push(...sequence);
+    assert.equal(await reviewQuit(ui, read, undefined, save), false);
+  }
+  let version = 0;
+  choices.push(1, 1);
+  assert.equal(await reviewQuit(ui, async () => String(++version), undefined, save), false);
+  choices.push(1, 1);
+  assert.equal(await reviewQuit(ui, read, undefined, () => { throw Error('disk full'); }), false);
+  assert.deepEqual(saved, []);
+  messages.length = 0;
+  choices.push(1, 1);
+  assert.equal(await reviewQuit(ui, read, undefined, save), true);
+  assert.deepEqual(saved, ['+demo']);
+  assert.match(messages.join('\n'), /\+demo[\s\S]*\/tmp\/example.patch/);
+});
+
 test('stale reviews, escape, refusal and unreadable changes stay in Pi', async () => {
   let patch = 'initial';
   const ui = { notify() {}, select: async (_, choices) => choices[1] };
