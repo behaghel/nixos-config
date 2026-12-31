@@ -30,8 +30,6 @@ def run(home, commands, expected_exit=0, script=launcher, args=()):
     try:
         frames = []
         for index, (command, expected) in enumerate(commands):
-            if callable(command):
-                command = command(frames)
             if command:
                 os.write(master, command.encode())
             end = time.monotonic() + 25
@@ -102,11 +100,6 @@ with tempfile.TemporaryDirectory() as temp:
     run(home, [ready, ('!!test ! -e marker && echo NEW-$(uname -s)-END\r', 'NEW-Linux-END'), quit_pi])
     print('Native Pi: failed boot, !, !!, replacement refusal, reload, cancellation and fresh VM passed')
     demo = launcher.parents[4] / 'tests/demo-pi-restricted.sh'
-    def export_path(frames):
-        match = re.search(r'/tmp/pi-candidate-[a-zA-Z0-9]{6}/[0-9a-f]{40}\.patch', frames[-2])
-        assert match, frames[-2][-500:]
-        return match.group() + '\r'
-
     frames = run(home, [('', 'Restricted · Linux'),
                ('/changes\r', 'No guest changes'),
                ('!ln -s /etc/passwd link; echo CREATED-$(uname -s)\r', 'CREATED-Linux'),
@@ -123,15 +116,37 @@ with tempfile.TemporaryDirectory() as temp:
                ('/changes\r', '+module.exports'),
                ('/export-patch\r', 'Save patch'),
                ('\x1b[B\r', '.patch'),
-               ('/quit\r', 'Paste the exported patch path'),
-               (export_path, 'Type apply to approve'),
-               ('apply\r', 'Host checkout unchanged.')], script=demo, args=('--contribution',))
-    assert 'Verified signature, parent and complete tree:' in frames[-1]
-    assert 'Temporary clone and key removed. Nothing published.' in frames[-1]
-    patch = Path(export_path(frames[:-2]).strip())
+               ('/quit\r', 'Host checkout unchanged.')], script=demo)
+    exported = re.search(r'/tmp/pi-candidate-[a-zA-Z0-9]{6}/[0-9a-f]{40}\.patch', frames[-2])
+    assert exported, frames[-2][-500:]
+    patch = Path(exported.group())
     try:
         assert '+module.exports = (price, refund) => price - refund;' in patch.read_text()
     finally:
         patch.unlink()
         patch.parent.rmdir()
-    print('Restricted: export, host approval, signed checkpoint and clean host passed')
+    print('Restricted: manual patch export and clean host passed')
+    contribution = ('--contribution',)
+    start = ('', 'Restricted · Linux')
+    quit_clean = ('/quit\r', 'Host checkout unchanged.')
+    change = ('!sed -i s/+/-/ src/total.cjs; echo FIX-$(./total)-END\r', 'FIX-600-END')
+    menu = ('/quit\r', 'Review and submit changes')
+    review = ('\x1b[B\r', 'Accept and sign')
+    frames = run(home, [start, change, menu, ('\r', 'Continuing work'),
+                        menu, review, ('\r', 'Returned for revision'),
+                        ('!echo STILL-$(./total)-END\r', 'STILL-600-END'),
+                        ('!sed -i s/price/amount/g src/total.cjs; echo NEW-$(./total)-END\r', 'NEW-600-END'),
+                        menu, review, ('\x1b[B\r', 'Host checkout unchanged.')],
+                 script=demo, args=contribution)
+    assert 'price - refund' in frames[5] and 'amount - refund' in frames[-2]
+    assert 'Verified signature, parent and complete tree:' in frames[-1]
+    frames = run(home, [start, change, menu, ('\x1b[B\x1b[B\r', 'Host checkout unchanged.')],
+                 script=demo, args=contribution)
+    assert 'Verified signature' not in frames[-1]
+    run(home, [start, ('!touch extra; echo EXTRA-$(uname -s)\r', 'EXTRA-Linux'), menu,
+               ('\x1b[B\r', 'No verified checkpoint'),
+               ('!test -f extra && rm extra; ln -s /etc/passwd link; echo LINK-$(uname -s)\r', 'LINK-Linux'),
+               ('/quit\r', 'Cannot review these changes'), ('\r', 'Continuing work'),
+               ('!rm link; echo CLEAN-$(uname -s)\r', 'CLEAN-Linux'), quit_clean],
+        script=demo, args=contribution)
+    print('Restricted: continue, reject, revise, sign, discard and unchanged exit passed')

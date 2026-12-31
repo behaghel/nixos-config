@@ -5,6 +5,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { candidate, registerReview, savePatch } from './patch.mjs';
+import { reviewQuit } from './contribution.mjs';
+
+test('stale reviews, escape, refusal and unreadable changes stay in Pi', async () => {
+  let patch = 'initial';
+  const ui = { notify() {}, select: async (_, choices) => choices[1] };
+  let signed = false, checks = 0;
+  const decide = async (_, approve) => {
+    patch = 'changed';
+    signed = await approve('review');
+    return signed ? 'checkpoint' : null;
+  };
+  const read = async () => { checks++; return patch; };
+  assert.equal(await reviewQuit(ui, read, decide), false);
+  assert.equal(checks, 2);
+  assert.equal(signed, false);
+  ui.select = async () => undefined;
+  assert.equal(await reviewQuit(ui, read, assert.fail), false);
+  assert.equal(await reviewQuit(ui, async () => { throw Error(); }, assert.fail), false);
+  ui.select = async (_, choices) => choices[1];
+  assert.equal(await reviewQuit(ui, read, async () => { throw Error(); }), false);
+  assert.equal(await reviewQuit(ui, async () => '', assert.fail), true);
+});
 
 const file = (path, text, mode = '100644') => ({ path, mode, data: Buffer.from(text).toString('base64') });
 const base = { commit: 'a'.repeat(40), files: [file('total', 'add\n'), file('old', 'gone'), file('mode', 'ok')] };

@@ -2,8 +2,13 @@ import { InteractiveMode, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { open } from './runtime.mjs';
 
 const [, , image, authPath, profile, ...args] = process.argv;
-let source;
-if (profile === 'restricted' && args.length === 2) {
+let source, contribution;
+if (profile === 'contribution' && args.length === 5 && args[2] === 'start') {
+  const [python, repo, , id, cwd] = args;
+  const { snapshot } = await import('./snapshot.mjs');
+  source = snapshot(id, cwd);
+  contribution = { python, cwd: repo, base: source.commit };
+} else if (profile === 'restricted' && args.length === 2) {
   const { snapshot } = await import('./snapshot.mjs');
   source = snapshot(...args);
 } else if (profile !== 'disposable' || args.length) throw Error('Invalid sandbox invocation');
@@ -12,8 +17,13 @@ let runtime;
 try {
   const model = models.getModel('openai-codex', 'gpt-6.3-astra');
   if (!model || !models.hasConfiguredAuth(model.provider)) throw Error('Dedicated Codex login required');
-  runtime = await open({ image, models, model, source });
-  await new InteractiveMode(runtime).run();
+  runtime = await open({ image, models, model, source, contribution });
+  const mode = new InteractiveMode(runtime);
+  if (contribution) {
+    const { installReview } = await import('./contribution.mjs');
+    installReview(mode, contribution);
+  }
+  await mode.run();
 } finally {
   await runtime?.dispose();
   models.dispose();

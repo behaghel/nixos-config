@@ -1,9 +1,9 @@
 """Local refund rehearsal only. Never run candidate code or publish a ref."""
 
+import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -29,34 +29,11 @@ def git(repo, *args, **kwargs):
                **kwargs).decode('ascii').strip()
 
 
-def read_export(path, base):
-    match = re.fullmatch(r'/tmp/pi-candidate-[A-Za-z0-9_]{6,8}/([a-f0-9]{40})\.patch', path)
-    if not match or match[1] != base:
-        raise ValueError('Expected the export for the original demo commit')
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    directory = os.open(os.path.dirname(path), flags | os.O_DIRECTORY)
-    try:
-        info = os.fstat(directory)
-        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            raise ValueError('Not a private export directory')
-        fd = os.open(os.path.basename(path), flags, dir_fd=directory)
-        with os.fdopen(fd, 'rb') as stream:
-            info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
-                    info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
-                raise ValueError('Not a private regular export')
-            patch = stream.read(32769)
-    finally:
-        os.close(directory)
-    if len(patch) > 32768:
-        raise ValueError('Oversized export')
-    return patch
-
-
-def candidate(repo, base, path):
+def candidate(repo, base, patch):
     if git(repo, 'rev-parse', 'HEAD') != base:
         raise ValueError('Demo base moved')
-    patch = read_export(path, base)
+    if len(patch) > 32768:
+        raise ValueError('Oversized candidate')
     original = run(repo, 'git', 'show', f'{base}:{FILE}')
     prefix = (f'diff --git a/{FILE} b/{FILE}\n--- a/{FILE}\n+++ b/{FILE}\n'
               '@@ -1,1 +1,1 @@\n-').encode() + original + b'+'
@@ -76,14 +53,13 @@ def verify(work, commit, base, tree):
         raise ValueError('Unexpected checkpoint parent or tree')
 
 
-def admit(repo, base, path, decide, work):
-    patch, line = candidate(repo, base, path)
-    review = (f'\nLocal rehearsal only. Base: {base}\n{patch.decode("ascii")}\n'
-              'Apply in a throwaway clone and sign with a disposable key?\n'
-              'Type apply to approve, anything else cancels: ')
-    if decide(review) != 'apply':
+def admit(repo, base, patch, decide, work):
+    patch, line = candidate(repo, base, patch)
+    review = (f'Local rehearsal · base {base}\n{patch.decode("ascii")}\n'
+              'Apply in a temporary clone, sign with a disposable key and quit?')
+    if decide(review) is not True:
         return None
-    if candidate(repo, base, path) != (patch, line):
+    if candidate(repo, base, patch) != (patch, line):
         raise ValueError('Candidate changed since review')
 
     clone = work / 'review'
@@ -113,17 +89,18 @@ def admit(repo, base, path, decide, work):
 
 
 def main():
-    if len(sys.argv) != 2 or not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise ValueError('Run from the interactive refund demo')
-    path = input('Paste the exported patch path (Enter to skip): ')
-    if path:
-        with tempfile.TemporaryDirectory() as work:
-            commit = admit(Path.cwd(), sys.argv[1], path, input, Path(work).resolve())
-        if commit:
-            print(f'Verified signature, parent and complete tree: {commit}')
-            print('Temporary clone and key removed. Nothing published.')
-            return
-    print('Cancelled. No checkpoint created.')
+    if len(sys.argv) != 2 or sys.stdin.isatty():
+        raise ValueError('Use the native refund demo')
+
+    def decide(review):
+        print(json.dumps({'review': review}), flush=True)
+        return sys.stdin.buffer.readline(8) == b'true\n'
+
+    # Separate JSON records: candidate text cannot supply the decision.
+    patch = json.loads(sys.stdin.buffer.readline(65536)).encode('utf-8')
+    with tempfile.TemporaryDirectory() as work:
+        commit = admit(Path.cwd(), sys.argv[1], patch, decide, Path(work).resolve())
+    print(json.dumps({'commit': commit}))
 
 
 if __name__ == '__main__':
