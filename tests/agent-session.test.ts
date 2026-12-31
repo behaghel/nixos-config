@@ -38,7 +38,8 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const cliScript = resolve("modules/flake/agent-session/cli.ts");
+const sourceCli = resolve("modules/flake/agent-session/cli.ts");
+const cliScript = process.env.AGENT_SESSION_TEST_CLI ?? sourceCli;
 
 function git(cwd: string, ...args: string[]): string {
 	const result = spawnSync("git", args, {
@@ -7383,6 +7384,18 @@ complete -C 'agent-session sandbox disposable '; true`;
 });
 
 describe("agent-session create and start", () => {
+	it("runs installed completions without the TypeScript loader and matches source output", () => {
+		const args = ["completion", "bash"];
+		const source = spawnSync("node", [sourceCli, ...args], { encoding: "utf8" });
+		expect(source.status).toBe(0);
+		expect(source.stdout.length).toBeGreaterThan(0);
+		const installed = spawnSync("agent-session", args, {
+			encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "--no-experimental-strip-types" },
+		});
+		if (installed.status !== 0) throw new Error(installed.stderr);
+		expect(installed.stdout).toBe(source.stdout);
+	});
+
 	it("creates, inspects and receipt-finishes sessions through the installed package outside the source checkout", () => {
 		const fixture = createRepositoryFixture();
 		try {
@@ -7395,6 +7408,11 @@ describe("agent-session create and start", () => {
 			const creationReceipt = JSON.parse(created.stdout);
 			expect(creationReceipt.version).toBe(1);
 			expect(creationReceipt.dryRun).toBe(false);
+			const inventory = installed("agent-session", ["list", "--json"]);
+			const source = spawnSync("node", [sourceCli, "list", "--json"], { cwd: fixture.checkout, encoding: "utf8" });
+			expect(inventory.status).toBe(0);
+			expect(source.status).toBe(0);
+			expect(inventory.stdout).toBe(source.stdout);
 			const worktree = join(realpathSync(fixture.worktrees), "installed-package");
 			expect(creationReceipt.session.worktreePath).toBe(worktree);
 			const nested = join(worktree, "nested");

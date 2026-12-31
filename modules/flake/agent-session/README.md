@@ -1852,8 +1852,12 @@ For manual Zsh setup, save `agent-session completion zsh` output as
 
 ## Implementation layout
 
-`cli.ts` remains the executable entrypoint for packaged and source-based consumers.
-It dispatches to modules with explicit imports and no initialization side effects:
+Run `cli.ts` directly with Node 24 during development. Nix bundles it and
+`inspection-worker.ts` into sibling `.mjs` files at build time, so installed
+commands and workers need neither TypeScript loading nor a writable cache.
+The flake tests exercise the packaged CLI and compare completion output with source.
+
+The CLI dispatches to these modules:
 
 | Module | Responsibility |
 |--------|----------------|

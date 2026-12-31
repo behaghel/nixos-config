@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { assertReviewSource, pullRequestSummary } from "./github.ts";
 import { sessionCommand } from "./arguments.ts";
@@ -474,7 +474,7 @@ async function inspectMany(records: SessionMetadata[], progress?: InspectionProg
 	const workers: Worker[] = [];
 	try {
 		await Promise.all(Array.from({ length: inspectionWorkers }, (_, index) => new Promise<void>((resolve, reject) => {
-			const worker = new Worker(new URL("./inspection-worker.ts", import.meta.url), {
+			const worker = new Worker(new URL(`./inspection-worker${extname(import.meta.filename)}`, import.meta.url), {
 				workerData: records.filter((_, position) => position % inspectionWorkers === index),
 			});
 			workers.push(worker);

@@ -31,6 +31,8 @@ pkgs.runCommand "agent-session-tests"
 {
   nativeBuildInputs = cfg.packages ++ [ pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.bash pkgs.zsh pkgs.fish pkgs.nix pkgs.python3 pkgs.lsof ];
   inherit (cfg.env) AGENT_SESSION_CONFIG AGENT_SESSION_COMPLETION_ROOT AGENT_SESSION_SHELL_ROOT;
+  # Test the deployed JavaScript even when fixtures supply their own config.
+  AGENT_SESSION_TEST_CLI = (builtins.head cfg.packages).cli;
   GENERATED_HOOK_TEST_TARGET = hookConfig;
   NO_HOOKS_CONFIG = evaluated.config.env.AGENT_SESSION_CONFIG;
   DISABLED_HOOKS_CONFIG = (withHooks.extendModules {
