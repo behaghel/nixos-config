@@ -3,18 +3,29 @@
 import { FinishOutput } from "../modules/flake/agent-session/finish-output.ts";
 
 const output = new FinishOutput({ color: "never" });
-const scopes = ["grandchild", "child", "parent"].map((slug) => ({
+const bulk = process.argv[2] === "bulk";
+const slugs = bulk ? ["first", "second", "dirty"] : ["grandchild", "child", "parent"];
+const scopes = slugs.map((slug) => ({
 	slug, worktreePath: `/checkout/.worktrees/${slug}`,
 	metadataPath: `/checkout/.git/agent-session/sessions/${slug}.json`,
 	ownedBranches: [`agent/${slug}`], keepBranch: true,
 }));
-output.planTree("parent", scopes, []);
+if (bulk) {
+	output.planBulk("all", scopes.map((scope) => ({
+		slug: scope.slug, scope, problem: scope.slug === "dirty" ? "Uncommitted changes" : undefined,
+	})), false);
+} else {
+	output.planTree("parent", scopes, []);
+}
 if (!output.confirm()) throw new Error("Review not confirmed");
 output.begin();
 const outcomes = scopes.map(({ slug, worktreePath }) => {
-	output.starting("worktree", "Removing", slug);
-	const outcome = { slug, worktreePath, outcome: "finished" as const, reason: "removed" };
-	output.treeResource(outcome);
+	if (slug !== "dirty") output.starting("worktree", "Removing", slug);
+	const outcome = slug === "dirty"
+		? { slug, worktreePath, outcome: "refused" as const, reason: "dirty" }
+		: { slug, worktreePath, outcome: "finished" as const, reason: "confirmed-removal" };
+	if (bulk) output.bulkResource(outcome);
+	else output.treeResource(outcome);
 	return outcome;
 });
-process.stdout.write(output.finishTree(outcomes, []));
+process.stdout.write(bulk ? output.finishBulk(outcomes) : output.finishTree(outcomes, []));

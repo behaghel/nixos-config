@@ -17,6 +17,7 @@ declare const process: {
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { parseFinishArguments } from "../modules/flake/agent-session/arguments.ts";
 import { branchCreationMessage } from "../modules/flake/agent-session/sessions.ts";
 import {
 	chmodSync,
@@ -1429,10 +1430,10 @@ describe("receipt-bound recursive finish", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
-	function reviewOutput(terminal: Record<string, string>) {
+	function reviewOutput(mode: "tree" | "bulk", terminal: Record<string, string>) {
 		const fixture = createRepositoryFixture();
 		try {
-			const result = runFixtureOnTerminal(fixture, ["node", resolve("tests/agent-session-finish-output.ts")],
+			const result = runFixtureOnTerminal(fixture, ["node", resolve("tests/agent-session-finish-output.ts"), mode],
 				"yes\n", "", { TERM: "xterm-256color", NO_COLOR: "1", ...terminal });
 			if (result.status !== 0) throw new Error(result.output);
 			expect(result.answered).toBe(true);
@@ -1441,17 +1442,27 @@ describe("receipt-bound recursive finish", () => {
 	}
 
 	it("does not rewind the recursive review when prompt echo is unobservable", () => {
-		const output = reviewOutput({ TEST_PTY_NO_ECHO: "1", TEST_PTY_ROWS: "80", TEST_PTY_COLUMNS: "200" });
+		const output = reviewOutput("tree", { TEST_PTY_NO_ECHO: "1", TEST_PTY_ROWS: "80", TEST_PTY_COLUMNS: "200" });
 		expect(output).toContain("Cleaning up");
 		expect(/\u001b\[\d+A/.test(output.slice(0, output.indexOf("Cleaning up")))).toBe(false);
 		expect(output).toContain("3 worktrees removed");
 	});
 
 	it("bounds recursive asset updates on an oversized narrow terminal and retains every final identity", () => {
-		const output = reviewOutput({ TEST_PTY_ROWS: "10", TEST_PTY_COLUMNS: "36" });
+		const output = reviewOutput("tree", { TEST_PTY_ROWS: "10", TEST_PTY_COLUMNS: "36" });
 		expect([...output.matchAll(/\u001b\[(\d+)A/g)].every((match) => Number(match[1]) <= 8)).toBe(true);
 		const final = output.slice(output.lastIndexOf("Finished"));
 		for (const word of ["parent", "child", "grandchild", "Removed", "Preserved"]) expect(final).toContain(word);
+		expect(final.includes("…")).toBe(false);
+	});
+
+	it("retains the bulk review on a narrow unobservable-echo terminal without losing final identities", () => {
+		const output = reviewOutput("bulk", { TEST_PTY_NO_ECHO: "1", TEST_PTY_ROWS: "10", TEST_PTY_COLUMNS: "36" });
+		expect(output).toContain("Cleaning up");
+		expect(/\u001b\[\d+A/.test(output.slice(0, output.indexOf("Cleaning up")))).toBe(false);
+		expect([...output.matchAll(/\u001b\[(\d+)A/g)].every((match) => Number(match[1]) <= 8)).toBe(true);
+		const final = output.slice(output.lastIndexOf("Cleanup incomplete"));
+		for (const word of ["first", "second", "dirty", "Removed", "Preserved", "Not attempted"]) expect(final).toContain(word);
 		expect(final.includes("…")).toBe(false);
 	});
 
@@ -8303,7 +8314,8 @@ describe("Node terminal confirmation", () => {
 			it(`handles ${JSON.stringify(answer)} for ${mode} cleanup on a real terminal`, () => {
 				const fixture = createRepositoryFixture();
 				try {
-					const { worktree } = startManagedSession(fixture);
+					writeConfig(fixture.checkout, createFakeAgent(fixture.root, join(fixture.root, "agent-log")));
+					const { worktreePath: worktree } = prepareFinishSession(fixture, "git-hygiene");
 					const unrecorded = mode.startsWith("unrecorded");
 					if (unrecorded) {
 						rmSync(sessionMetadataPath(fixture.checkout, "git-hygiene"));
@@ -9805,30 +9817,27 @@ describe("agent-session finish", () => {
 			rmSync(fixture.root, { recursive: true, force: true });
 		}
 	});
-	it("rejects malformed, forced or bulk guarded finish requests before cleanup", () => {
+	it("rejects malformed, forced or bulk guarded finish requests during parsing", () => {
+		const receipt = "a".repeat(64);
+		for (const [args, reason] of [
+			[["git-hygiene", "--keep-branch", "--expected"], "requires one preview receipt"],
+			[["git-hygiene", "--keep-branch", "--expected", "invalid"], "requires one preview receipt"],
+			[["git-hygiene", "--expected", receipt], "explicit branch disposition"],
+			[["git-hygiene", "--keep-branch", "--force", "--expected", receipt], "non-forced cleanup"],
+			[["--all", "--keep-branch", "--expected", receipt, "--delete-branches"], "Receipt does not match"],
+		] as const) {
+			expect(() => parseFinishArguments([...args, "--yes"])).toThrow(reason);
+		}
+	});
+
+	it("refuses forced receipt use before any cleanup", () => {
 		const fixture = createRepositoryFixture();
 		try {
 			const { worktree } = startManagedSession(fixture);
-			for (const args of [
-				["git-hygiene", "--keep-branch", "--expected"],
-				["git-hygiene", "--keep-branch", "--expected", "invalid"],
-				["git-hygiene", "--expected", "a".repeat(64)],
-				[
-					"git-hygiene",
-					"--keep-branch",
-					"--force",
-					"--expected",
-					"a".repeat(64),
-				],
-				["--all", "--keep-branch", "--expected", "a".repeat(64)],
-			]) {
-				const invocation = args[0]?.startsWith("--")
-					? ["finish", ...args, "--delete-branches", "--yes"]
-					: [args[0] ?? "", "finish", ...args.slice(1), "--yes"];
-				const result = runCli(fixture.checkout, invocation);
-				expect(result.status).toBe(64);
-				expect(existsSync(worktree)).toBe(true);
-			}
+			const result = runCli(fixture.checkout, ["git-hygiene", "finish", "--keep-branch", "--force", "--expected", "a".repeat(64), "--yes"]);
+			expect(result.status).toBe(64);
+			expect(result.stderr).toContain("non-forced cleanup");
+			expect(existsSync(worktree)).toBe(true);
 		} finally {
 			rmSync(fixture.root, { recursive: true, force: true });
 		}
@@ -10105,16 +10114,6 @@ describe("agent-session finish", () => {
 			expect(result.output).toContain("3 worktrees removed");
 			for (const target of [first, second, dirty]) expect(existsSync(target)).toBe(false);
 			for (const slug of ["first", "second", "dirty"]) expect(git(fixture.checkout, "branch", "--list", `agent/${slug}`)).toContain(`agent/${slug}`);
-		});
-
-		it("retains the bulk review on a narrow unobservable-echo terminal without losing final identities", () => {
-			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "finish", "--all", "--keep-branch"], "yes\n", "", { TERM: "xterm-256color", NO_COLOR: "1", TEST_PTY_NO_ECHO: "1", TEST_PTY_ROWS: "10", TEST_PTY_COLUMNS: "36" });
-			expect(result.status).toBe(0);
-			expect(/\u001b\[\d+A/.test(result.output.slice(0, result.output.indexOf("Cleaning up")))).toBe(false);
-			expect([...result.output.matchAll(/\u001b\[(\d+)A/g)].every((match) => Number(match[1]) <= 8)).toBe(true);
-			const final = result.output.slice(result.output.lastIndexOf("Cleanup incomplete"));
-			for (const word of ["first", "second", "dirty", "Removed", "Preserved", "Not attempted"]) expect(final).toContain(word);
-			expect(final.includes("…")).toBe(false);
 		});
 
 		for (const force of [false, true]) {
