@@ -294,11 +294,14 @@ function applySessionTree(root: string, invocationRoot: string, slug: string, to
 				const shared = sharedBranchClaims([...context.recordsBySlug.values()]).filter((branch) => branch.claims.some((claim) => approvedSlugs.has(claim.slug)));
 				if (shared.length) throw new CliError(`Shared branch claims changed or remain unresolved: ${shared.map((branch) => `${branch.name} (${branch.claims.map((claim) => claim.slug).join(", ")})`).join("; ")}; resources preserved.`);
 				const states = receipt.targets.map((target) => {
-					const exact = inspectExactResource(root, target.worktreePath, context);
-					if (exact.resourceState === "absent" && journal.started(target)) return { target, kind: "absent" as const };
+					// Only a journaled attempt can be absent or partially removed.
+					// inspectCandidate checks live Git state at preflight and again
+					// for the individual target before removal.
+					const recovery = journal.started(target) ? inspectExactResource(root, target.worktreePath, context) : undefined;
+					if (recovery?.resourceState === "absent") return { target, kind: "absent" as const };
 					const record = context.recordsBySlug.get(target.slug);
 					if (!record || record.sessionId !== target.sessionId || record.parentSessionId !== target.parentSessionId || record.version < 3) throw new CliError(`Tree ownership changed: ${target.slug}; approved parent ${target.parentSessionId ?? "root"}, current parent ${record ? record.parentSessionId ?? "root" : "unknown"}. Resource preserved.`);
-					if (journal.started(target) && residualRecord(root, target, exact)) {
+					if (recovery && residualRecord(root, target, recovery)) {
 						for (const [branch, revision] of Object.entries(target.branches)) {
 							if (git(root, ["rev-parse", "--verify", `refs/heads/${branch}`]) !== revision) throw new CliError(`Branch evidence changed: ${branch}.`);
 						}
