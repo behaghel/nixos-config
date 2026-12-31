@@ -182,7 +182,7 @@ export function metadataPath(root: string, slug: string): string {
 export function writeMetadata(root: string, metadata: SessionMetadata): void {
 	const statePath = metadataPath(root, metadata.slug);
 	const temporaryState = `${statePath}.tmp.${process.pid}`;
-	mkdirSync(sessionsDirectory(root), { recursive: true });
+	mkdirSync(dirname(statePath), { recursive: true });
 	try {
 		writeFileSync(temporaryState, `${JSON.stringify(metadata, null, 2)}\n`);
 		renameSync(temporaryState, statePath);
@@ -213,11 +213,20 @@ export function readMetadata(root: string, slug: string): SessionMetadata {
 	return readSessionMetadata(root, slug, primaryRoot(root));
 }
 
+// Scope path discovery to one read pass. Never cache records across actions.
+export function metadataReader(root: string, primary = primaryRoot(root)) {
+	const directory = sessionsDirectory(root);
+	const path = (slug: string) => join(directory, `${slug}.json`);
+	return {
+		slugs: () => slugsIn(directory),
+		has: (slug: string) => existsSync(path(slug)),
+		read: (slug: string) => readSessionMetadata(root, slug, primary, path(slug)),
+	};
+}
+
 export function readMetadataInventory(root: string): SessionMetadata[] {
-	// Repository topology is shared across this inventory, not a per-record probe.
-	const primary = primaryRoot(root), directory = sessionsDirectory(root);
-	return metadataSlugs(root).map((slug) =>
-		readSessionMetadata(root, slug, primary, join(directory, `${slug}.json`)));
+	const reader = metadataReader(root);
+	return reader.slugs().map(reader.read);
 }
 
 function validActiveOperation(operation: ActiveOperation): boolean {
@@ -388,7 +397,10 @@ export function withSessionActivity<T>(root: string, metadata: SessionMetadata, 
 }
 
 export function metadataSlugs(root: string): string[] {
-	const directory = sessionsDirectory(root);
+	return slugsIn(sessionsDirectory(root));
+}
+
+function slugsIn(directory: string): string[] {
 	try {
 		return readdirSync(directory)
 			.filter((name) => name.endsWith(".json"))
@@ -397,7 +409,7 @@ export function metadataSlugs(root: string): string[] {
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		// ENOENT through a dangling store is not a complete empty inventory.
-		assertMetadataStore(root);
+		assertMetadataStore(directory);
 		return [];
 	}
 }
@@ -476,8 +488,7 @@ export function assertConfiguredWorktreePath(
 }
 
 // ENOENT through a dangling store symlink is not a missing record.
-function assertMetadataStore(root: string): void {
-	const store = sessionsDirectory(root);
+function assertMetadataStore(store: string): void {
 	for (const directory of [store, dirname(store)]) {
 		try {
 			const stat = lstatSync(directory);
@@ -495,7 +506,7 @@ export function sessionRecordExists(root: string, slug: string): boolean {
 	try { lstatSync(path); return true; } catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new CliError(`Cannot establish session-record absence for ${slug}.`);
 	}
-	assertMetadataStore(root);
+	assertMetadataStore(dirname(path));
 	return false;
 }
 
