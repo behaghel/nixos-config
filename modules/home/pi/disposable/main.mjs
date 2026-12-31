@@ -3,12 +3,20 @@ import { open } from './runtime.mjs';
 
 const [, , image, authPath, profile, ...args] = process.argv;
 let source, contribution, mobile, state;
-if (profile === 'persistent' && args.length === 4) {
-  const [dir, action, session, cwd] = args;
+if ((profile === 'persistent' && args.length === 4) || (profile === 'mobile-resume' && args.length === 6)) {
+  const [dir] = args;
+  const [action, session, cwd] = args.slice(-3);
   const { snapshot } = await import('./snapshot.mjs');
   source = snapshot(session, cwd);
   const { checkpoint } = await import('./checkpoint.mjs');
-  state = checkpoint(dir, action, { session, cwd, commit: source.commit, launcher: source.launcher });
+  const binding = { session, cwd, commit: source.commit, launcher: source.launcher };
+  if (profile === 'mobile-resume') {
+    const [, fork, tailscale] = args;
+    const { mobilePilot, foreground } = await import('./mobile.mjs');
+    mobile = await mobilePilot(fork, foreground(tailscale));
+    binding.profile = profile;
+  }
+  state = checkpoint(dir, action, binding);
 } else if (profile === 'mobile' && args.length === 5 && args[2] === 'start') {
   const [fork, tailscale, , id, cwd] = args;
   const { snapshot } = await import('./snapshot.mjs');

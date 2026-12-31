@@ -40,16 +40,20 @@ export async function reviewQuit(ui, read, send, save, lifecycle = {}) {
   const action = send ? 'Review and submit changes' : 'Review and export';
   const choices = ['Continue working'];
   if (lifecycle.suspend) choices.push('Suspend and quit');
+  const paired = lifecycle.suspend && lifecycle.canKeepPhone?.();
+  if (paired) choices.push('Suspend with phone');
   if (patch) choices.push(action);
   const discard = lifecycle.suspend ? 'Discard session and quit' : 'Discard changes';
   choices.push(discard);
-  const title = lifecycle.suspend
-    ? 'Suspend saves files and Pi history privately on this Mac. Other exits remove the saved session.'
-    : 'Quitting removes the guest workspace.';
+  const title = paired
+    ? 'Suspend and quit disconnects the phone. Suspend with phone restores access on resume until the original expiry. Other exits remove the saved session.'
+    : lifecycle.suspend
+      ? 'Suspend saves files and Pi history privately on this Mac. Other exits remove the saved session.'
+      : 'Quitting removes the guest workspace.';
   const choice = await ui.select((patch === undefined ? 'Cannot review these changes. ' : '') + title, choices);
-  if (choice === 'Suspend and quit' && lifecycle.suspend) {
+  if ((choice === 'Suspend and quit' && lifecycle.suspend) || (choice === 'Suspend with phone' && paired)) {
     try {
-      await lifecycle.suspend();
+      await lifecycle.suspend(choice === 'Suspend with phone');
       ui.notify('Session saved. Resume from the same managed workspace.');
       return true;
     } catch { return keep('Could not save this session. Guest retained; check file types, limits and storage.'); }

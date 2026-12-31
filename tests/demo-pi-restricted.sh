@@ -2,11 +2,17 @@
 # Run from the trusted checkout. The adapter receives only a fictional project.
 set -euo pipefail
 umask 077
-if (( $# > 1 )) || [[ $# == 1 && $1 != --contribution && $1 != --mobile && $1 != --resume ]]; then
-  echo 'Usage: demo-pi-restricted.sh [--contribution|--mobile|--resume]' >&2
-  exit 64
-fi
-if [[ ${1:-} == --mobile ]]; then
+mobile=no
+resume=no
+case ${1:-} in
+  --mobile-resume) mobile=yes; resume=yes ;;
+  --mobile) mobile=yes ;;
+  --resume) resume=yes ;;
+  --contribution|'') ;;
+  *) echo 'Usage: demo-pi-restricted.sh [--contribution|--mobile|--resume|--mobile-resume]' >&2; exit 64 ;;
+esac
+(( $# <= 1 )) || exit 64
+if [[ $mobile == yes ]]; then
   if [[ ${PILOT_PHONE_ONLY:-} != confirmed || ! -t 0 || ! -t 1 ]]; then
     echo 'Confirm phone-only access to Mac TCP 9443 and use a private terminal.' >&2
     exit 64
@@ -29,6 +35,8 @@ mkdir agent-session
   if [[ ${1:-} == --contribution ]]; then
     printf 'exec /bin/bash %q contribution %q %q "$@"\n' \
       "$pilot/boot.sh" "$(type -P python3)" "$scratch/demo"
+  elif [[ ${1:-} == --mobile-resume ]]; then
+    printf 'exec /bin/bash %q mobile-resume %q %q %q "$@"\n' "$pilot/boot.sh" "$scratch/state" "$fork" "$tailscale"
   elif [[ ${1:-} == --resume ]]; then
     printf 'exec /bin/bash %q persistent %q "$@"\n' "$pilot/boot.sh" "$scratch/state"
   elif [[ ${1:-} == --mobile ]]; then
@@ -43,7 +51,7 @@ jq -n --arg executable "$scratch/adapter" '{harness:"pi", restricted:{pi:$execut
 git init -q -b master demo
 cd demo
 echo .worktrees/ > .gitignore
-if [[ ${1:-} == --mobile ]]; then
+if [[ $mobile == yes ]]; then
   cat > expenses.csv <<'CSV'
 date,currency,amount,category,description
 2026-03-29,EUR,18.75,food,"Lunch, two people"
@@ -67,24 +75,33 @@ git remote add origin ../origin.git
 git fetch -q origin
 git branch -u origin/master
 base=$(git rev-parse HEAD)
-if [[ ${1:-} == --mobile ]]; then
-  printf '\nFictional expenses only. Private until /phone share. Use /phone off before desktop review.\n\n'
+if [[ $mobile == yes ]]; then
+  printf '\nFictional expenses only. Private until /phone share. Use /phone off to revoke.\n\n'
 else
   printf '\nTry !./total (1000), then fix the refund calculation in the VM.\n'
 fi
 if [[ ${1:-} == --contribution ]]; then
   printf 'Use /quit to review the change, revise it or sign a temporary checkpoint.\n\n'
-elif [[ ${1:-} == --resume ]]; then
-  printf 'Choose Suspend and quit in /quit. Keep this demo shell open: closing it removes the temporary project and saved state.\n\n'
+elif [[ $resume == yes ]]; then
+  printf 'Use /quit to suspend. Keep this demo shell open: closing it removes the temporary project and saved state.\n\n'
 else
   printf 'Use /quit to review and export a private patch, or /export-patch after /changes to keep working.\nNothing is applied. Saved patches survive exit.\n\n'
 fi
 agent-session audit start --sandbox restricted
-if [[ ${1:-} == --resume ]]; then
+if [[ $resume == yes ]]; then
   while compgen -G "$scratch/state/*.json" >/dev/null; do
-    printf 'Suspended. Press Enter to resume in a fresh VM, or type stop to remove the demo: '
+    if compgen -G "$scratch/state/*.json.phone" >/dev/null; then
+      printf 'Suspended. Press Enter to resume with the phone if still authorized, private to revoke, or stop to remove the demo: '
+    else
+      printf 'Suspended. Press Enter to resume in a fresh VM, or type stop to remove the demo: '
+    fi
     read -r reply || break
-    [[ $reply != stop ]] || break
+    case $reply in
+      '') ;;
+      private) rm -f -- "$scratch/state/"*.json.phone ;;
+      stop) break ;;
+      *) continue ;;
+    esac
     agent-session audit resume
   done
 fi

@@ -17,10 +17,116 @@ process.chdir(home);
 test('no competing exposure or fallback to HTTP', () => {
   const state = { BackendState: 'Running', Self: { DNSName: 'demo.example.ts.net.' }, CertDomains: ['demo.example.ts.net'] };
   assert.equal(preflight(state, {}), 'https://demo.example.ts.net:9443');
+  assert.throws(() => preflight(state, {}, 'https://other.example.ts.net:9443'), /origin changed/);
   for (const key of ['TCP', 'Foreground', 'Web', 'AllowFunnel'])
     assert.throws(() => preflight(state, { [key]: { other: true } }));
   assert.throws(() => preflight({ ...state, CertDomains: [] }, {}));
   assert.throws(() => preflight({ ...state, BackendState: 'Stopped' }, {}));
+});
+
+test('suspended pairing follows only the resumed conversation, with its old deadline and replay protection', async t => {
+  const { Phone, until } = await import(`${fork}/test/phone.ts`);
+  const { checkpoint } = await import('./checkpoint.mjs');
+  const { reviewQuit } = await import('./contribution.mjs');
+  const { open } = await import('./runtime.mjs');
+  const { ModelRuntime } = await import('@earendil-works/pi-coding-agent');
+  const models = await ModelRuntime.create({ allowModelNetwork: false, modelsPath: null, refreshOnCreate: false });
+  t.after(() => models.dispose());
+  const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  models.registerProvider('fiction', { api: 'openai-completions', baseUrl: 'https://test.invalid', apiKey: 'fake',
+    models: [{ id: 'test', name: 'test', reasoning: false, input: ['text'], cost, contextWindow: 128000, maxTokens: 1024 }] });
+  const phone = new Phone();
+  const source = { commit: 'a'.repeat(40), files: [] };
+  const binding = { session: '01234567-89ab-4cde-8123-456789abcdef', cwd: '/audit', commit: source.commit, launcher: '/trusted' };
+  let now = Date.now(), offers = 0, exposures = 0, status, rt, state, quitReview, turns = 0;
+  async function close() { phone.close(); await rt?.dispose(); state?.close(); }
+  t.after(close);
+  async function boot(action) {
+    state = checkpoint(join(home, 'saved'), action, binding);
+    const mobile = await mobilePilot(fork, async port => {
+      exposures++;
+      phone.base = `http://127.0.0.1:${port}`;
+      return { origin: 'https://demo.example.ts.net:9443', stop() {} };
+    }, async url => {
+      offers++;
+      assert.ok((await phone.pair(phone.base + '/' + new URL(url).hash)).ok);
+    }, () => now);
+    quitReview = {};
+    rt = await open({ models, model: models.getModel('fiction', 'test'), image, source, mobile, state, quitReview });
+    rt.session.agent.streamFunction = () => { turns++; throw Error('Unexpected inference'); };
+    await rt.session.bindExtensions({ mode: 'tui', uiContext: {
+      setStatus(key, text) { if (key === 'phone') status = text; }, notify() {},
+    } });
+  }
+  async function suspend(withPhone) {
+    let choices;
+    const ui = { notify() {}, select: async (_, items) => {
+      choices = items;
+      return items.find(i => i === (withPhone ? 'Suspend with phone' : 'Suspend and quit'));
+    } };
+    assert.ok(await reviewQuit(ui, quitReview.read, null, null, quitReview), choices.join(', '));
+    await close();
+  }
+  await boot('start');
+  await rt.session.executeBash('echo guest > marker');
+  state.manager.appendMessage({ role: 'user', content: 'Keep April totals', timestamp: Date.now() });
+  await rt.session.prompt('/phone share');
+  await until(() => status?.includes('disconnected'));
+  const expiry = status.split('until ')[1];
+  const body = phone.body('hub');
+  assert.equal((await phone.raw(body)).status, 200);
+  const first = await phone.rpc('hub');
+  await suspend(true);
+  await assert.rejects(phone.rpc('hub'));
+  now += 3600000;
+  await boot('resume');
+  const second = await phone.rpc('hub');
+  assert.equal(offers, 1);
+  assert.equal(second.machine.id, first.machine.id);
+  assert.notEqual(second.agents[0].agent, first.agents[0].agent);
+  assert.equal(status.split('until ')[1], expiry);
+  assert.equal((await phone.raw(body)).status, 401);
+  const agent = second.agents[0].agent;
+  const snapshot = await phone.rpc('agent', { agent, m: 'snapshot' });
+  assert.match(JSON.stringify(snapshot), /Keep April totals/);
+  await assert.rejects(phone.rpc('agent', { agent: first.agents[0].agent, m: 'send', p: { text: 'Late' } }), /unavailable/i);
+  assert.equal(turns, 0);
+  rt.session.agent.streamFunction = async (_, context) => {
+    turns++;
+    const history = JSON.stringify(context.messages);
+    const text = history.includes('Keep April totals') && history.includes('Include refunds') ? 'April with refunds' : 'Missing context';
+    const message = { role: 'assistant', api: 'openai-completions', provider: 'fiction', model: 'test',
+      content: [{ type: 'text', text }], timestamp: Date.now(), usage: { ...cost, totalTokens: 0, cost }, stopReason: 'stop' };
+    return { async *[Symbol.asyncIterator]() { yield { type: 'done', reason: 'stop', message }; }, result: async () => message };
+  };
+  await phone.stream(undefined, agent);
+  await phone.rpc('agent', { agent, m: 'send', p: { text: 'Include refunds' } });
+  await phone.waitFor(e => JSON.stringify(e).includes('April with refunds'));
+  await until(() => !rt.session.isStreaming);
+  assert.equal((await rt.session.executeBash('cat marker')).output.trim(), 'guest');
+  await suspend(false);
+  await boot('resume');
+  assert.equal(exposures, 2);
+  assert.match(status, /private/);
+  now = Date.now();
+  await rt.session.prompt('/phone share');
+  await until(() => status?.includes('disconnected'));
+  await suspend(true);
+  now += 7 * 86400000;
+  await boot('resume');
+  assert.equal(exposures, 3);
+  assert.match(status, /expired/);
+  now = Date.now();
+  await rt.session.prompt('/phone share');
+  await until(() => status?.includes('disconnected'));
+  await rt.session.prompt('/phone off');
+  assert.equal(quitReview.canKeepPhone(), false);
+  await assert.rejects(quitReview.suspend(true), /unavailable/);
+  await suspend(false);
+  await boot('resume');
+  assert.equal(exposures, 4);
+  assert.match(status, /private/);
+  assert.equal(turns, 1);
 });
 
 test('phone continues a desktop assignment using real guest tools, never desktop controls', async t => {

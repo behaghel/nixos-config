@@ -218,7 +218,7 @@ cannot send or interrupt. No signing or automatic application. Remove any saved 
 when done. The browser may keep pairing state; clear site data after the trial.
 
 The QR expires after ten minutes. Pairing grants **seven days** in this running
-Pi process. `/phone status` shows the UTC expiry and whether a phone stream is
+Pi process (see the optional continuation trial below). `/phone status` shows the UTC expiry and whether a phone stream is
 connected. A disconnected phone can reconnect with its existing pairing while
 the grant is active and the Mac is awake and reachable. `/phone renew` on the
 Mac resets an active pairing to seven days from now. It cannot revive a revoked
@@ -231,6 +231,44 @@ connection time, not necessarily the time sharing stopped.
 After disconnecting, confirm `tailscale serve status --json` has no active
 `Foreground` or `TCP` mappings. Check manually after abnormal termination;
 never reset unrelated Serve settings. This is not hardened device authentication.
+
+### Suspend a shared conversation and reconnect without scanning again
+
+Use the same fictional-only setup and first verify the live phone-only policy
+above. This separate opt-in combines the expense demo and managed resume:
+
+```sh
+PILOT_PHONE_ONLY=confirmed devenv -q shell -- bash tests/demo-pi-restricted.sh --mobile-resume
+```
+
+1. Start the expense assignment. Run `/phone share`, scan once and exchange a
+   message. Note the UTC deadline in `/phone status`.
+2. While idle, choose `/quit` → **Suspend with phone**. This option appears
+   only when paired. Both Pi and the VM exit; the phone cannot reach the
+   session while suspended. Leave the temporary demo shell open.
+3. If phone-only access is still in effect, press Enter to resume. To revoke
+   before resuming instead, type `private`. Type `stop` to remove the demo.
+4. Return to the original Chrome tab. Reopen **Expense tracker** if needed.
+   Check the earlier messages, send a follow-up and verify it on the Mac.
+   No new QR or extension of the original deadline is expected. The Mac must
+   be awake and reachable. Resume does not launch a new model turn.
+5. `/phone off` revokes. Finish with `/quit` → **Discard session and quit**
+   or export a reviewed patch. Clear site data and verify Serve cleanup as above.
+
+**Suspend and quit** saves only the conversation and files. Only **Suspend
+with phone** also stores a private, unencrypted, single-use `.json.phone` file
+alongside the demo checkpoint. Treat it as a credential. It contains the paired
+client record, replay history, HTTPS origin, display identity, conversation ID
+and original expiry, not a QR code. The workspace checkpoint contains only a
+checksum of that handoff, not the pairing key. The handoff is consumed before
+restoring access. A missing, mismatched or expired handoff does not authorize
+sharing. If HTTPS cannot restart at the original origin, the session stays
+private; use `/phone share` to pair again. The conversation route rotates on
+resume, so resend any unacknowledged message only after checking history.
+
+This is not protection against same-account tampering or restoring backups of
+both files. Do not copy the files. No persistent binding is installed, and
+ordinary `--resume` and `--mobile` retain their existing behavior.
 
 Offline verification from the repository root (prepared fork required):
 
