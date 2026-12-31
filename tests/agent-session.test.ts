@@ -8417,6 +8417,29 @@ describe("state-first inspection output", () => {
 		return { ...fixture, terminal };
 	}
 
+	it("discovers topology once per inspection rather than per session", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			writeConfig(fixture.checkout, "true");
+			const sessions = ["one", "two", "three", "four"].map((slug) => prepareFinishSession(fixture, slug));
+			const trace = join(fixture.root, "git-trace");
+			const inspect = () => {
+				writeFileSync(trace, "");
+				const result = runCli(fixture.checkout, ["list", "--inspect", "--json"], { GIT_TRACE: trace });
+				if (result.status !== 0) throw new Error(result.stderr);
+				return JSON.parse(result.stdout).sessions;
+			};
+			const before = inspect();
+			expect(before.map((session) => session.state)).toEqual(sessions.map(() => "ready"));
+			const calls = readFileSync(trace, "utf8").split("\n");
+			const count = (args: string) => calls.filter((line) => line.endsWith(`built-in: git ${args}`)).length;
+			expect({ common: count("rev-parse --git-common-dir"), topology: count("worktree list --porcelain"),
+				branches: count("branch --show-current") }).toEqual({ common: 2, topology: 2, branches: sessions.length });
+			git(sessions[0].worktreePath, "switch", "--detach");
+			expect(inspect().find((session) => session.slug === "one").state).toBe("conflict");
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("unifies live state under list --inspect while keeping inventory cheap and machine payloads stable", () => {
 		const fixture = setup();
 		try {

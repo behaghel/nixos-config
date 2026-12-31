@@ -14,9 +14,7 @@ import {
 	assertConfiguredWorktreePath,
 	discoverManagedWorktrees,
 	loadConfig,
-	metadataPath,
-	metadataSlugs,
-	readMetadata,
+	metadataReader,
 	readMetadataInventory,
 	readOperationLock,
 	resolveWorktreeRoot,
@@ -101,7 +99,11 @@ export function sharedBranchClaims(records: SessionMetadata[]) {
 		.map(([name, claims]) => ({ name, claims })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function sessionBranchSets(metadata: SessionMetadata, cwd = metadata.worktreePath): { owned: string[]; allowed: string[]; unresolved: string[] } {
+export function sessionBranchSets(metadata: SessionMetadata, cwd = metadata.worktreePath) {
+	return branchSets(metadata, cwd);
+}
+
+function branchSets(metadata: SessionMetadata, cwd: string, observedBranch?: string) {
 	const local = localBranches(cwd);
 	const owned = new Set<string>();
 	const unresolved = new Set<string>();
@@ -119,7 +121,7 @@ export function sessionBranchSets(metadata: SessionMetadata, cwd = metadata.work
 		// from timestamps, checkout messages or rename history.
 		owned.add(metadata.branch);
 	}
-	const current = git(cwd, ["branch", "--show-current"]);
+	const current = observedBranch ?? git(cwd, ["branch", "--show-current"]);
 	if (current && !owned.has(current)) unresolved.add(current);
 	const allowed = new Set(owned);
 	if (metadata.initialBranchOwned === false || !metadata.branches) allowed.add(metadata.branch);
@@ -162,7 +164,7 @@ export function inspectSession(
 		["branch", "--show-current"],
 		metadata.worktreePath,
 	);
-	const { owned: ownedBranches, allowed: allowedBranches } = sessionBranchSets(metadata);
+	const { owned: ownedBranches, allowed: allowedBranches } = branchSets(metadata, metadata.worktreePath, actualBranch.stdout);
 	if (
 		actualRoot.status !== 0 ||
 		realpathSync(actualRoot.stdout) !== metadata.worktreePath ||
@@ -467,17 +469,16 @@ export function showStatus(
 	if (slug) validateSlug(slug);
 	const config = loadConfig(root);
 	const discovered = discoverManagedWorktrees(root, config);
-	if (slug && !existsSync(metadataPath(root, slug)) && !discovered.has(slug)) {
+	// The CLI already resolved root to the primary checkout for this inspection.
+	const records = metadataReader(root, root);
+	if (slug && !records.has(slug) && !discovered.has(slug)) {
 		throw new CliError(`No managed session: ${slug}`);
 	}
-	const knownSlugs = [
-		...new Set([...metadataSlugs(root), ...discovered.keys()]),
-	].sort();
-	const slugs = slug ? [slug] : knownSlugs;
+	const slugs = slug ? [slug] : [...new Set([...records.slugs(), ...discovered.keys()])].sort();
 	const refreshedDefaults = new Map<string, string>();
 	const statuses = slugs.map((sessionSlug) => {
 		progress?.update(`Inspecting ${sessionSlug}`);
-		if (!existsSync(metadataPath(root, sessionSlug))) {
+		if (!records.has(sessionSlug)) {
 			const worktree = discovered.get(sessionSlug);
 			return worktree
 				? unrecordedStatus(worktree)
@@ -485,7 +486,7 @@ export function showStatus(
 		}
 		let metadata: SessionMetadata;
 		try {
-			metadata = readMetadata(root, sessionSlug);
+			metadata = records.read(sessionSlug);
 		} catch (error) {
 			const problem =
 				error instanceof CliError
