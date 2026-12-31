@@ -144,7 +144,7 @@ export async function main(args: string[]): Promise<number> {
 				});
 				return await browseInventory(root, options, (marked, progress) => prepareMarkedFinish(root, invocationRoot, marked, options, progress));
 			}
-			return withInspection(options.inspect ? "Inspecting sessions" : "Reading session inventory", options.json, options, (progress) => {
+			return await withInspection(options.inspect ? "Inspecting sessions" : "Reading session inventory", options.json, options, async (progress) => {
 				if (!options.inspect) {
 					showInventory(primaryRoot(repositoryRoot()), options.json, options, progress);
 					return 0;
@@ -153,7 +153,7 @@ export async function main(args: string[]): Promise<number> {
 					showExactStatus(primaryRoot(repositoryRoot()), options.worktree, options.json, options, progress);
 					return 0;
 				}
-				showStatus(primaryRoot(repositoryRoot()),
+				await showStatus(primaryRoot(repositoryRoot()),
 					options.slug === undefined ? undefined : resolveSessionTarget(options.slug),
 					options.json, options.refresh, options, progress);
 				return 0;
