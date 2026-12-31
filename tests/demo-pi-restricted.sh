@@ -6,7 +6,6 @@ if (( $# > 1 )) || [[ $# == 1 && $1 != --contribution ]]; then
   echo 'Usage: demo-pi-restricted.sh [--contribution]' >&2
   exit 64
 fi
-here=$(cd "$(dirname "$0")" && pwd -P)
 pilot=$(cd "$(dirname "$0")/../modules/home/pi/disposable" && pwd -P)
 agent-session __complete options:start | grep -Fxq -- --sandbox
 scratch=$(mktemp -d)
@@ -18,7 +17,12 @@ cd "$scratch"
 mkdir agent-session
 {
   printf '#!/bin/bash\nexport PATH=%q:"$PATH"\n' "$(dirname "$(type -P qemu-img)")"
-  printf 'exec %q "$@"\n' "$pilot/restricted.sh"
+  if [[ ${1:-} == --contribution ]]; then
+    printf 'exec /bin/bash %q contribution %q %q "$@"\n' \
+      "$pilot/boot.sh" "$(type -P python3)" "$scratch/demo"
+  else
+    printf 'exec %q "$@"\n' "$pilot/restricted.sh"
+  fi
 } > adapter
 chmod 700 adapter
 jq -n --arg executable "$scratch/adapter" '{harness:"pi", restricted:{pi:$executable}}' > agent-session/sandbox.json
@@ -37,12 +41,15 @@ git remote add origin ../origin.git
 git fetch -q origin
 git branch -u origin/master
 base=$(git rev-parse HEAD)
-printf '\nTry !./total (1000), then fix the refund calculation in the VM.\nReview with /changes. Use /export-patch to save a private patch (not applied).\nCopy the saved path before /quit. The guest is discarded; saved patches remain.\n\n'
+printf '\nTry !./total (1000), then fix the refund calculation in the VM.\n'
+if [[ ${1:-} == --contribution ]]; then
+  printf 'Use /quit to review the change, revise it or sign a temporary checkpoint.\n\n'
+else
+  printf 'Review with /changes. Use /export-patch to save a private patch (not applied).\nCopy the saved path before /quit. The guest is discarded; saved patches remain.\n\n'
+fi
 agent-session audit start --sandbox restricted
 # Never execute checkout files on the host, even to verify the result.
-if [[ ${1:-} == --contribution ]]; then
-  python3 -I "$here/synthetic_contribution.py" "$base"
-fi
+test "$(git rev-parse HEAD)" = "$base"
 test "$(git -C .worktrees/audit rev-parse HEAD)" = "$base"
 git -C .worktrees/audit diff --exit-code --quiet HEAD --
 test -z "$(git -C .worktrees/audit status --porcelain --untracked-files=all)"

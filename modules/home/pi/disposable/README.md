@@ -82,7 +82,7 @@ complex changes refuse the whole export. This does not detect secrets or certify
 that the VM reported its filesystem faithfully. The confirmation is local to the
 trusted Pi interface and does not authorize applying a patch.
 
-### Rehearse a separate host decision
+### Review on quit and revise in the same VM
 
 From the trusted repository root, with `ssh-keygen` available:
 
@@ -90,20 +90,27 @@ From the trusted repository root, with `ssh-keygen` available:
 devenv -q shell -- bash tests/demo-pi-restricted.sh --contribution
 ```
 
-In Pi run `!sed -i s/+/-/ src/total.cjs; ./total` (expect `600`), `/changes`,
-then `/export-patch`. Select **Save patch**, copy the path and `/quit`.
-The VM shuts down before the host asks for the path. Paste it, inspect the
-base and diff again, and type `apply` to approve. Anything else cancels.
+In Pi run `!sed -i s/+/-/ src/total.cjs; ./total` (expect `600`), then `/quit`.
+Only this demo opts into interactive quit review. No changes means normal exit.
+With edits, Enter keeps working. Select **Review and submit changes** to see
+the host-checked diff or **Discard changes** to exit without signing.
+
+- **Reject and revise** (default) returns to the same live VM. Try `!./total`
+  again, revise the change and `/quit` to review the new version.
+- **Accept and sign** rechecks the guest diff and base. A failed check keeps
+  Pi open. Success exits with `Verified signature, parent and complete tree`
+  and `Host checkout unchanged.` The clone, key and checkpoint are temporary.
+
+Pi sends the candidate over a private pipe, not an exported file. `/changes`
+and manual `/export-patch` remain independent. Stop active work before quitting.
+Signals and forced exit do not offer recovery. The quit hook depends on the
+pinned Pi interactive implementation; exercise the PTY tests on upgrades.
 
 This test accepts only a single printable ASCII replacement line in
-`src/total.cjs` against the original fictional commit. The host checks the
-file and base again after approval. It constructs the expected Git tree from
-that line independently of applying the patch in a separate local clone. It
-compares the complete staged tree **before signing**, then verifies the signed
-commit against the temporary SSH public key, sole parent and expected tree.
-Expect `Verified signature, parent and complete tree` and `Host checkout
-unchanged.` The clone, key and checkpoint are temporary. The exported patch
-is still yours to remove (delete that file and its now-empty directory).
+`src/total.cjs` against the original fictional commit. The host constructs the
+expected Git tree from that line independently of applying the patch in a
+separate local clone. It compares the complete staged tree **before signing**,
+then verifies the temporary SSH signature, sole parent and expected tree.
 
 This is not a production signer. The host trusts the demo repository, tools,
 operator terminal and local account. It never runs the candidate, contacts a
