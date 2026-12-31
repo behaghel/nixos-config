@@ -50,6 +50,7 @@ pkgs.runCommand "agent-session-tests"
     mkdir -p modules/flake/agent-session tests
     cp ${../modules/flake/agent-session}/* modules/flake/agent-session/
     cp ${./agent-session.test.ts} tests/agent-session.test.ts
+    cp ${./agent-session-finish-output.ts} tests/agent-session-finish-output.ts
     cp ${./agent-session-templates.test.ts} tests/agent-session-templates.test.ts
     cp ${./agent-session-runner.mjs} tests/agent-session-runner.mjs
     cp ${./agent-session-runner.test.mjs} tests/agent-session-runner.test.mjs

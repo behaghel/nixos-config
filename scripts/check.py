@@ -37,6 +37,7 @@ SOURCES = {
                            'scripts/activation-receipt.py', 'tests/test-activation-receipt.py'),
     'agent-session': ('modules/flake/agent-session/*', 'tests/agent-session.test.ts',
                       'tests/agent-session-runner*', 'tests/agent-session-templates.test.ts',
+                      'tests/agent-session-finish-output.ts',
                       'marketplace/plugins/devenv-workflow/pi/session-activity.ts',
                       'templates/*', 'devenv.nix', 'AGENTS.md', '.gitignore'),
     'aws-session-once': ('modules/home/darwin/aws-session-once/*',
