@@ -1,9 +1,13 @@
-// One fictional assignment, one pairing, one temporary Pi process. Never load
+// One fictional assignment, one phone at a time, one temporary Pi process. Never load
 // the normal mobile extension, its voice integrations or its machine settings.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+
+const week = 7 * 86400000;
 
 export function preflight(state, config) {
   const host = state.Self.DNSName.replace(/\.$/, '');
@@ -14,13 +18,20 @@ export function preflight(state, config) {
 }
 
 export function foreground(tailscale) {
+  let previous;
   const status = (...args) => JSON.parse(execFileSync(tailscale, [...args, 'status', '--json'],
     { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }));
   return async (port, ended) => {
+    // A fast off → share can race the previous foreground process releasing
+    // its listener. Wait for our own child only; never reset an existing Serve.
+    if (previous) await Promise.race([previous, sleep(2000, undefined, { ref: false })]);
     const origin = preflight(status(), status('serve'));
     const base = `http://127.0.0.1:${port}`;
     const child = spawn(tailscale, ['serve', '--https=9443', base], { stdio: 'ignore' });
     const stop = () => child.kill('SIGINT');
+    previous = new Promise(resolve => child.once('close', resolve));
+    process.once('exit', stop);
+    child.once('close', () => process.off('exit', stop));
     child.once('error', ended);
     child.once('exit', ended);
     try {
@@ -51,7 +62,7 @@ function showCode(qr, ctx, grant) {
   });
 }
 
-export async function mobilePilot(fork, expose, pair) {
+export async function mobilePilot(fork, expose, pair, now = Date.now) {
   const git = (...args) => execFileSync('git', ['-C', fork, ...args], { encoding: 'utf8', timeout: 5000 }).trim();
   if (git('rev-parse', 'HEAD') !== '1d549c3b1f7b4cf13cbf0e17596765877cde0c21' ||
       git('status', '--porcelain', '--untracked-files=all', '--', 'src', 'web', 'packages', 'package.json', 'package-lock.json'))
@@ -63,40 +74,77 @@ export async function mobilePilot(fork, expose, pair) {
   class ExpenseBridge extends Bridge {
     info() { return { ...super.info(), name: 'Expense tracker' }; }
   }
-  let used = false;
+  const { stateDir, DeviceStore, OfferStore, PushStore } = await load('store');
+  // Fleet replaces its stale entry by machine id. Authentication and the
+  // conversation route, unlike this display identity, rotate on every share.
+  const machine = { id: randomBytes(12).toString('hex'), name: 'Expense trial' };
   return function mobile(pi) {
-    let active;
-    function stop() {
-      const grant = active;
-      if (!grant) return;
+    let active, status = 'Phone private · /phone share';
+    function display(grant) {
+      if (active !== grant) return;
+      const state = grant.paired ? (grant.connected ? 'connected' : 'disconnected') : 'awaiting scan';
+      status = `Phone ${state} · until ${new Date(grant.expires).toISOString()} · /phone off`;
+      grant.ui.setStatus('phone', status);
+    }
+    function stop(grant, reason) {
+      if (!grant || grant !== active) return;
       active = undefined;
       clearTimeout(grant.deadline);
       grant.dismiss?.();
       grant.endpoint?.stop();
       grant.bridge?.stop();
       grant.hub.close();
-      grant.ui.setStatus('phone', 'Phone off');
+      rmSync(grant.dir, { recursive: true, force: true });
+      status = `Phone ${reason} · /phone share`;
+      grant.ui.setStatus('phone', status);
     }
-    pi.on('session_shutdown', stop);
-    pi.on('session_before_tree', stop);
+    // Mac sleep can delay timers. Also check the absolute deadline at ingress
+    // and before flushing any queued conversation data to an open stream.
+    function current(grant) {
+      if (!grant || grant !== active) return false;
+      if (now() < grant.expires) return true;
+      stop(grant, grant.paired ? 'sharing expired' : 'QR expired');
+      return false;
+    }
+    function schedule(grant) {
+      clearTimeout(grant.deadline);
+      if (!current(grant)) return;
+      grant.deadline = setTimeout(() => schedule(grant), Math.min(30000, grant.expires - now()));
+    }
+    pi.on('session_start', (_, ctx) => ctx.ui.setStatus('phone', status));
+    pi.on('session_shutdown', () => stop(active, 'off'));
+    pi.on('session_before_tree', () => stop(active, 'off'));
     pi.on('agent_start', () => active?.bridge?.agentStart());
     pi.on('agent_settled', e => active?.bridge?.agentSettled(!!e.aborted));
     pi.on('message_start', e => active?.bridge?.messageStart(e.message));
     pi.on('message_end', e => active?.bridge?.messageEnd(e.message));
     pi.on('session_compact', () => active?.bridge?.reset());
     pi.registerCommand('phone', {
-      description: 'share this fictional conversation once, or off to disconnect',
+      description: 'share, status, renew for seven days, or off to revoke',
       async handler(args, ctx) {
-        if (args === 'off') { stop(); return ctx.ui.notify('Phone off. Guest retained.'); }
-        if (args !== 'share' || ctx.mode !== 'tui' || !ctx.hasUI || used || !ctx.isIdle())
-          return ctx.ui.notify('Use /phone share once while idle, or /phone off.', 'warning');
-        used = true;
+        if (ctx.mode !== 'tui' || !ctx.hasUI) return;
+        current(active);
+        if (args === 'off') { stop(active, 'off'); return ctx.ui.notify('Phone off. Guest retained.'); }
+        if (!args || args === 'status') return ctx.ui.notify(status);
+        if (args === 'renew' && active?.paired) {
+          active.expires = now() + week;
+          schedule(active);
+          display(active);
+          return ctx.ui.notify(status);
+        }
+        if (args !== 'share' || active || !ctx.isIdle())
+          return ctx.ui.notify(`${status}. Use /phone share while idle, /phone renew when paired, or /phone off before replacing a phone.`, 'warning');
         const secret = randomBytes(32).toString('hex');
         const route = randomBytes(12).toString('hex');
         // Pinned fork dispatch point, tested over the sealed phone protocol.
         class TrialHub extends Hub {
+          async handle(req, res) {
+            if (!current(grant)) return res.destroy();
+            return super.handle(req, res);
+          }
+          flush(client) { if (current(grant)) super.flush(client); }
           async deviceCall(device, method, p) {
-            if (active?.hub !== this) throw Error('Phone unavailable');
+            if (!current(grant)) throw Error('Phone unavailable');
             if (method === 'hub') return { ...await super.deviceCall(device, method, p), features: [], relay: false };
             if (method === 'focus') return super.deviceCall(device, method, p);
             if (method !== 'agent' || p?.agent !== route || !['snapshot', 'send', 'abort'].includes(p.m) ||
@@ -106,8 +154,11 @@ export async function mobilePilot(fork, expose, pair) {
           }
         }
         const config = { enabled: false, port: 0, tailscale: false };
-        const hub = new TrialHub({ config, secret, machine: { id: route, name: 'Expense trial' } });
-        const grant = active = { hub, ui: ctx.ui, deadline: setTimeout(stop, 30 * 60_000) };
+        // Hub defaults otherwise reuse devices.json across successive shares.
+        const dir = mkdtempSync(join(stateDir(), 'grant-'));
+        const hub = new TrialHub({ config, secret, machine,
+          devices: new DeviceStore(dir), push: new PushStore(dir), offers: new OfferStore(dir) });
+        const grant = active = { hub, dir, ui: ctx.ui, expires: now() + 600000 };
         try {
           await hub.listen();
           if (active !== grant) return hub.close();
@@ -116,31 +167,41 @@ export async function mobilePilot(fork, expose, pair) {
           const context = { hasUI: false, ui: { notify() {} }, sessionManager: ctx.sessionManager,
             isIdle: () => ctx.isIdle(), hasPendingMessages: () => ctx.hasPendingMessages(), abort: () => ctx.abort() };
           const api = { sendUserMessage(text, options) {
-            if (active !== grant) throw Error('Phone off');
+            if (!current(grant)) throw Error('Phone off');
             pi.sendUserMessage(text, { ...options, expandPromptTemplates: false });
           } };
           const bridge = grant.bridge = new ExpenseBridge(api, context, () => config, secret, route);
           bridge.onMessage = msg => {
-            if (msg.t === 'paired' && active === grant) {
+            if (msg.t === 'paired' && current(grant)) {
+              grant.paired = true;
+              grant.expires = now() + week;
               grant.dismiss?.();
-              ctx.ui.setStatus('phone', 'Phone paired · /phone off');
+              schedule(grant);
+              display(grant);
             }
           };
           bridge.start();
           for (let i = 0; !bridge.isLinked && i < 100; i++) await sleep(25);
           if (active !== grant || !bridge.isLinked || bridge.linkState.hubPid !== process.pid) throw Error('No local hub');
-          bridge.onState = state => { if (state.kind !== 'linked') stop(); };
-          grant.endpoint = await expose(hub.port, stop);
+          bridge.onState = state => {
+            if (state.kind !== 'linked') return stop(grant, 'hub disconnected');
+            grant.connected = state.clients.count > 0;
+            display(grant);
+          };
+          grant.endpoint = await expose(hub.port, () => stop(grant, 'HTTPS stopped'));
           if (active !== grant) return grant.endpoint.stop();
-          const fragment = new URL(hub.createPairing().links[0].url).hash;
+          const pairing = hub.createPairing();
+          const fragment = new URL(pairing.links[0].url).hash;
           const url = `${grant.endpoint.origin}/${fragment}`;
-          ctx.ui.setStatus('phone', 'Sharing up to 30 min · /phone off');
+          grant.expires = pairing.expiresAt;
+          schedule(grant);
+          display(grant);
           if (pair) await pair(url);
           else await showCode(qrLines(url), ctx, grant);
           grant.dismiss = undefined;
         } catch {
-          stop();
-          ctx.ui.notify('Phone trial stopped. Check fork, loopback and foreground HTTPS.', 'warning');
+          stop(grant, 'setup failed');
+          ctx.ui.notify('Phone trial stopped. Check fork, loopback and foreground HTTPS. Retry /phone share.', 'warning');
         }
       },
     });

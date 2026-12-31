@@ -161,7 +161,7 @@ case "$*" in
   'serve status --json') if test -f "$HOME/fake"; then cat "$HOME/fake"; else echo '{}'; fi ;;
   'serve --https=9443 http://127.0.0.1:'*)
     echo '{"Foreground":{"trial":{"TCP":{"9443":{"HTTPS":true}},"Web":{"demo.example.ts.net:9443":{"Handlers":{"/":{"Proxy":"'"$3"'"}}}}}}}' > "$HOME/fake"
-    trap 'exit 0' INT TERM
+    trap 'rm -f "$HOME/fake"; exit 0' INT TERM
     for ((i=0;i<200;i++)); do sleep 0.1; done ;;
   *) exit 1 ;;
 esac
@@ -171,7 +171,9 @@ esac
                     PILOT_MOBILE_FORK=str(Path.home() / 'ws/pi-mobile'))
         assert shutil.which('tailscale', path=opts['PATH']) == str(fake)
         run(home, [start, ('!head -1 expenses.csv\r', 'date,currency'),
-                   ('/phone share\r', 'Scan privately'), ('x', 'Sharing up to 30 min'),
+                   ('/phone share\r', 'Scan privately'), ('x', 'Phone awaiting scan'),
+                   ('/phone off\r', 'Phone off. Guest retained.'),
+                   ('/phone share\r', 'Scan privately'), ('x', 'Phone awaiting scan'),
                    ('/phone off\r', 'Phone off. Guest retained.'), quit_clean],
             script=demo, args=('--mobile',), extra=opts)
         print('Mobile: opt-in, native pairing panel with simulated Serve, disconnect and clean exit passed')

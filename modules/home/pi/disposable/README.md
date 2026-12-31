@@ -155,9 +155,20 @@ voice. No extra summarizer. Some unsupported controls may still be visible.
 Run `/phone off` on the Mac and confirm the phone can no longer send. The guest
 stays live. Check `!node --test` and `/changes`, then optionally `/export-patch`
 **before** `/quit`. No signing or automatic application. Remove any saved patch
-when done. One share per launch: disconnect, reload, tree navigation or a
-30-minute deadline ends access. The browser may keep pairing state; clear site
-data after the trial. Confirm `tailscale serve status --json` has no active
+when done. The browser may keep pairing state; clear site data after the trial.
+
+The QR expires after ten minutes. Pairing grants **seven days** in this running
+Pi process. `/phone status` shows the UTC expiry and whether a phone stream is
+connected. A disconnected phone can reconnect with its existing pairing while
+the grant is active and the Mac is awake and reachable. `/phone renew` on the
+Mac resets an active pairing to seven days from now. It cannot revive a revoked
+or expired pairing. `/phone off`, reload, tree navigation, expiry or loss of the
+hub or HTTPS process ends the grant. Run `/phone share` again and scan the new
+code in the same VM. To replace a still-active pairing, use `/phone off` first.
+Quitting Pi still discards the VM. The phone’s offline timestamp is its last
+connection time, not necessarily the time sharing stopped.
+
+After disconnecting, confirm `tailscale serve status --json` has no active
 `Foreground` or `TCP` mappings. Check manually after abnormal termination;
 never reset unrelated Serve settings. This is not hardened device authentication.
 

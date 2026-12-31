@@ -34,15 +34,22 @@ test('phone continues a desktop assignment using real guest tools, never desktop
   models.registerProvider('fiction', { api: 'openai-completions', baseUrl: 'https://test.invalid', apiKey: 'fake',
     models: [{ id: 'test', name: 'test', reasoning: false, input: ['text'], cost, contextWindow: 128000, maxTokens: 1024 }] });
   const phone = new Phone();
-  let paired = false, stopped = false;
-  const mobile = await mobilePilot(fork, async port => ({ origin: `http://127.0.0.1:${port}`, stop() { stopped = true; } }),
-    async url => { paired = (await phone.pair(url)).ok; });
+  let paired = false, stopped = false, now = Date.now(), pairing = phone;
+  const day = 86400000;
+  const endpoints = [];
+  const mobile = await mobilePilot(fork, async (port, ended) => {
+    endpoints.push(ended);
+    return { origin: `http://127.0.0.1:${port}`, stop() { stopped = true; } };
+  }, async url => { paired = (await pairing.pair(url)).ok; }, () => now);
   const source = { commit: 'a'.repeat(40), files: [{ path: 'expenses.csv', mode: '100644', data: Buffer.from('800,200').toString('base64') }] };
   const rt = await open({ models, model: models.getModel('fiction', 'test'), image, source, mobile });
   t.after(async () => { phone.close(); await rt.dispose(); });
   const s = rt.session;
   const notices = [];
-  await s.bindExtensions({ mode: 'tui', uiContext: { setStatus() {}, notify(text) { notices.push(text); } } });
+  let status;
+  await s.bindExtensions({ mode: 'tui', uiContext: {
+    setStatus(key, text) { if (key === 'phone') status = text; }, notify(text) { notices.push(text); },
+  } });
   let turns = 0;
   s.agent.streamFunction = async (_, context) => {
     turns++;
@@ -66,6 +73,18 @@ test('phone continues a desktop assignment using real guest tools, never desktop
   const agent = roster.agents[0].agent;
   const call = (m, p = {}) => phone.rpc('agent', { agent, m, p });
   await phone.stream(undefined, agent);
+  await until(() => status?.startsWith('Phone connected · until'));
+  phone.close();
+  await until(() => status?.startsWith('Phone disconnected · until'));
+  now += 2 * 3600000;
+  await phone.stream(undefined, agent);
+  await until(() => status?.startsWith('Phone connected · until'));
+  await s.prompt('/phone status');
+  assert.match(notices.at(-1), /^Phone connected · until/);
+  now += 5 * day;
+  await s.prompt('/phone renew');
+  assert.ok(notices.at(-1).includes(new Date(now + 7 * day).toISOString()));
+  now += 3 * day; // Beyond the original expiry, still within renewal.
   assert.match(JSON.stringify(await call('snapshot')), /How should I treat refunds/);
   for (const m of ['pair', 'push', 'devices', 'vapid', 'revoke']) await assert.rejects(phone.rpc(m), /unavailable/i);
   for (const m of ['answer', 'tool', 'voice', 'commands']) await assert.rejects(call(m), /unavailable/i);
@@ -84,8 +103,32 @@ test('phone continues a desktop assignment using real guest tools, never desktop
   await assert.rejects(call('send', { text: 'No' }));
   assert.equal((await s.executeBash('cat result')).output.trim(), 'HIDDEN-600');
   assert.equal(turns, 3);
+  const second = pairing = new Phone();
+  t.after(() => second.close());
   paired = false;
+  now = Date.now();
   await s.prompt('/phone share');
-  assert.equal(paired, false);
-  assert.match(notices.at(-1), /once/);
+  assert.ok(paired, notices.join('\n'));
+  endpoints[0](); // A delayed Serve exit must not close a newer grant.
+  const replacement = await second.rpc('hub');
+  assert.equal(replacement.machine.id, roster.machine.id);
+  const next = replacement.agents[0].agent;
+  assert.notEqual(next, agent);
+  phone.base = second.base;
+  await assert.rejects(phone.rpc('hub'), /401/);
+  await assert.rejects(second.rpc('agent', { agent, m: 'snapshot' }), /unavailable/i);
+  await second.stream(undefined, next);
+  await until(() => status?.startsWith('Phone connected · until'));
+  second.close();
+  await until(() => status?.includes('disconnected · until'));
+  assert.match(JSON.stringify(await second.rpc('agent', { agent: next, m: 'snapshot' })), /Net: 600/);
+  await second.stream(undefined, next);
+  await until(() => status?.startsWith('Phone connected · until'));
+  now += 7 * day;
+  await assert.rejects(second.rpc('hub'));
+  await until(() => status?.includes('expired'));
+  await s.prompt('/phone renew');
+  assert.match(notices.at(-1), /\/phone share/);
+  assert.equal((await s.executeBash('cat result')).output.trim(), 'HIDDEN-600');
+  assert.equal(turns, 3);
 });
