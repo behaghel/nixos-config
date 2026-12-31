@@ -117,6 +117,60 @@ operator terminal and local account. It never runs the candidate, contacts a
 publisher or uses personal signing keys. The signature does not establish
 correctness, guest provenance or an authenticated human approval record.
 
+### Continue a fictional expense tracker from a phone
+
+Opt-in personal trial only. Prepare the native VM pilot as above. Separately
+prepare a trusted checkout of `https://github.com/behaghel/pi-mobile` at
+`1d549c3b1f7b4cf13cbf0e17596765877cde0c21` under `~/ws/pi-mobile`, with
+its locked dependencies (`npm ci --ignore-scripts`). Do not install it in
+normal Pi. The trial checks HEAD and runtime paths; the checkout, installed
+dependencies and host tools are trusted. No Docker or standalone relay.
+
+**Before launching:** confirm in the live tailnet policy that only the
+intended phone can reach this Mac on TCP 9443 over both address families.
+The flag records your confirmation; it cannot check the policy. Require
+Tailscale HTTPS and a private terminal. HTTPS certificates publicly disclose
+the host DNS name. Clear any earlier pilot site data on the phone first.
+
+```sh
+PILOT_PHONE_ONLY=confirmed devenv -q shell -- bash tests/demo-pi-restricted.sh --mobile
+```
+
+Start on the Mac. Suggested prompt (uses the dedicated model subscription):
+
+> Build a small JavaScript CLI for monthly spending reports from expenses.csv.
+> Use only Node built-ins. Handle quoted CSV, integer cents, refunds and multiple
+> currencies. Inspect the sample and ask me how to attribute refunds across months
+> before implementing. Stop for my answer. Then add tests and report progress.
+
+At that pause, use `/phone share` on the Mac. Scan the single-use QR privately
+in Chrome on the designated phone. Do not copy, log or share it. Open **Expense
+tracker**, answer the question as a chat message, and change a requirement while
+the agent works. For instance, ask for a per-category breakdown. Compare the
+phone and desktop histories. Human-facing messages may contain sensitive text:
+use fictional data only. The trial permits conversational input and interruption,
+not remote control of desktop dialogs, slash commands, device settings, push or
+voice. No extra summarizer. Some unsupported controls may still be visible.
+
+Run `/phone off` on the Mac and confirm the phone can no longer send. The guest
+stays live. Check `!node --test` and `/changes`, then optionally `/export-patch`
+**before** `/quit`. No signing or automatic application. Remove any saved patch
+when done. One share per launch: disconnect, reload, tree navigation or a
+30-minute deadline ends access. The browser may keep pairing state; clear site
+data after the trial. Confirm `tailscale serve status --json` has no active
+`Foreground` or `TCP` mappings. Check manually after abnormal termination;
+never reset unrelated Serve settings. This is not hardened device authentication.
+
+Offline verification from the repository root (prepared fork required):
+
+```sh
+devenv -q shell -- node modules/home/pi/disposable/mobile.test.mjs
+devenv -q shell -- python3 modules/home/pi/disposable/terminal.py --mobile
+```
+
+These use a scripted model, real offline VM, simulated phone on loopback and
+simulated Serve in the terminal test. They do not prove live phone usability.
+
 ## Optional standalone `agent-session` binding
 
 For `as sandbox disposable`, use a reviewed, stable copy of this prepared

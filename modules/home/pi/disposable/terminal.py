@@ -11,6 +11,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -19,11 +20,12 @@ launcher = Path(__file__).resolve().with_name('launch.sh')
 assets = Path('.cache/gondolin/images/objects/54dcf475-f250-58af-9aec-79b62dab0ad1')
 
 
-def run(home, commands, expected_exit=0, script=launcher, args=()):
+def run(home, commands, expected_exit=0, script=launcher, args=(), extra=None):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 42, 150, 0, 0))
     env = dict(HOME=str(home), PATH=os.environ['PATH'], TERM='xterm-256color',
                FICTIONAL_HOST_ONLY='BLUEBERRY', PI_CODING_AGENT_DIR=str(home / 'wrong'))
+    env.update(extra or {})
     proc = subprocess.Popen(['/bin/bash', script, *args], cwd=home, env=env,
                             stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
     os.close(slave)
@@ -150,3 +152,26 @@ with tempfile.TemporaryDirectory() as temp:
                ('!rm link; echo CLEAN-$(uname -s)\r', 'CLEAN-Linux'), quit_clean],
         script=demo, args=contribution)
     print('Restricted: continue, reject, revise, sign, discard and unchanged exit passed')
+    if sys.argv[1:] == ['--mobile']:
+        run(home, [('', 'Confirm phone-only')], 64, demo, ('--mobile',))
+        fake = home / 'tailscale'
+        fake.write_text('''#!/bin/bash
+case "$*" in
+  'status --json') echo '{"BackendState":"Running","Self":{"DNSName":"demo.example.ts.net."},"CertDomains":["demo.example.ts.net"]}' ;;
+  'serve status --json') if test -f "$HOME/fake"; then cat "$HOME/fake"; else echo '{}'; fi ;;
+  'serve --https=9443 http://127.0.0.1:'*)
+    echo '{"Foreground":{"trial":{"TCP":{"9443":{"HTTPS":true}},"Web":{"demo.example.ts.net:9443":{"Handlers":{"/":{"Proxy":"'"$3"'"}}}}}}}' > "$HOME/fake"
+    trap 'exit 0' INT TERM
+    for ((i=0;i<200;i++)); do sleep 0.1; done ;;
+  *) exit 1 ;;
+esac
+''')
+        fake.chmod(0o700)
+        opts = dict(PATH=f'{home}:{os.environ["PATH"]}', PILOT_PHONE_ONLY='confirmed',
+                    PILOT_MOBILE_FORK=str(Path.home() / 'ws/pi-mobile'))
+        assert shutil.which('tailscale', path=opts['PATH']) == str(fake)
+        run(home, [start, ('!head -1 expenses.csv\r', 'date,currency'),
+                   ('/phone share\r', 'Scan privately'), ('x', 'Sharing up to 30 min'),
+                   ('/phone off\r', 'Phone off. Guest retained.'), quit_clean],
+            script=demo, args=('--mobile',), extra=opts)
+        print('Mobile: opt-in, native pairing panel with simulated Serve, disconnect and clean exit passed')

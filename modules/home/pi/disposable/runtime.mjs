@@ -61,7 +61,7 @@ function guestTools(vm, operations) {
   ];
 }
 
-export async function open({ image, models, model, source, contribution }) {
+export async function open({ image, models, model, source, contribution, mobile }) {
   const profile = source ? 'Restricted' : 'Disposable';
   const revision = source ? ` · ${source.commit.slice(0, 12)}` : '';
   const status = `${profile} · Linux · guest offline${revision} · discarded on exit`;
@@ -82,6 +82,7 @@ export async function open({ image, models, model, source, contribution }) {
     const review = source ? await import('./patch.mjs') : undefined;
     if (contribution) contribution.read = async () => review.candidate(source, await review.scanGuest(vm));
     function controls(pi) {
+      if (mobile) mobile(pi);
       if (review) review.registerReview(pi, source, () => review.scanGuest(vm));
       pi.on('session_start', (_, ctx) => ctx.ui.setStatus('gondolin', status));
       pi.on('session_shutdown', async ({ reason }) => { if (reason !== 'reload') await vm.close(); });
