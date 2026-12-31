@@ -43,7 +43,7 @@ The script checks the managed checkout and removes the demo after Pi exits;
 an explicitly saved patch survives.
 
 `restricted.sh` accepts **start only**. `launch` and `resume` refuse rather
-than substitute a new VM. No workspace persistence yet. Do not bind the
+than substitute a new VM. For opt-in suspension use `persistent.sh` below. Do not bind the
 Disposable launcher to this profile. See the [managed contract](../../../flake/agent-session/README.md#managed-restricted-execution).
 
 The adapter checks the v4 session ID, canonical worktree, initial `agent/<slug>`
@@ -57,10 +57,56 @@ The host clone, Git configuration, worktree creation and session metadata must
 still be trusted. **Do not use a repository containing sensitive data:** tools
 can read all imported files and send their contents to the model provider.
 
+### Suspend and resume a managed Restricted session
+
+From the trusted repository root, try the isolated demo:
+
+```sh
+devenv -q shell -- bash tests/demo-pi-restricted.sh --resume
+```
+
+1. Run `!sed -i s/+/-/ src/total.cjs; ./total` (expect `600`). Optionally
+   ask Pi a question so there is a model conversation to continue.
+2. `/quit` → **Suspend and quit**. The first VM and Pi process exit. Leave
+   the demo shell open: it owns the temporary repository, policy and state.
+3. Press Enter. The shell runs `agent-session audit resume`. Expect **Resumed
+   Restricted**, previous history, `!./total` → `600`, and `/changes` showing
+   the diff against the same original commit. Resume itself sends no prompt.
+4. `/quit` → **Discard session and quit** to remove the demo. Exporting a
+   reviewed patch on quit also ends the session; remove any saved patch separately.
+
+For independent invocations, a trusted operator can bind a **fresh** managed
+session to `persistent.sh` under `restricted.pi` in the operator policy. Use
+an absolute wrapper like the one below but end with
+`exec /absolute/trusted/pi-disposable/persistent.sh "$@"`. Run
+`as audit start --sandbox restricted` and later `as audit resume` from the
+same trusted project. Unlike the demo these do not require a waiting shell.
+`launch` is not a synonym for resume. No existing binding changes automatically.
+
+Suspension writes **plaintext** Pi history (including tool data, other branches
+and the selected leaf) plus all regular `/workspace` files, including ignored
+files, into a single private `~/.pi-restricted/<session-id>.json` outside the
+checkout. It excludes the separate login store, phone pairing and VM state.
+No automatic sharing, running processes, empty directories, package installs
+outside the workspace, or file metadata beyond the executable bit survive.
+The ordinary workspace limits apply, with 32 MiB for the combined record.
+Unsupported files or a failed save keep Pi open. Keep this fictional-only.
+
+The adapter rechecks the managed binding and creation commit. Missing, damaged,
+unsafe or mismatched checkpoints do not start a fresh session. The checksum
+only detects accidental damage. A private lock directory blocks concurrent
+use. After a crash, confirm the prior process has stopped before inspecting
+any leftover `<session-id>.json.lock`; never remove a live lock. Only explicit
+suspension saves work. A crash may leave the last suspended version, not later
+edits. Finishing by discard or quit-export removes the saved session. Removal
+is not secure erasure. Finish or discard before retiring the managed worktree;
+agent-session does not manage these adapter files.
+
 ### Review and export a candidate
 
 Every Restricted pilot checks for changes on interactive `/quit`. With a clean
-workspace Pi exits normally. With changes, Enter keeps working. Choose **Review
+workspace Pi exits normally unless suspension is enabled, in which case even a
+conversation without file changes can be saved. With changes, Enter keeps working. Choose **Review
 and export**, inspect the diff on the desktop, then **Save patch and quit**.
 The terminal prints the private patch path. Nothing is applied or signed.
 The contribution rehearsal below offers submission instead of export.

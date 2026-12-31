@@ -173,6 +173,18 @@ with tempfile.TemporaryDirectory() as temp:
                ('!rm link; echo CLEAN-$(uname -s)\r', 'CLEAN-Linux'), quit_clean],
         script=demo, args=contribution)
     print('Restricted: continue, reject, revise, sign, discard and unchanged exit passed')
+    suspended = ('/quit\r', 'Suspend and quit')
+    resume = ('\x1b[B\r', 'Suspended. Press Enter to resume')
+    frames = run(home, [start, change,
+                        ('!touch /tmp/transient; echo HISTORY-$(./total)-END\r', 'HISTORY-600-END'),
+                        suspended, resume, ('\r', 'Resumed Restricted'),
+                        ('!test ! -e /tmp/transient && echo FRESH-$(./total)-END\r', 'FRESH-600-END'),
+                        ('/changes\r', '+module.exports'), suspended,
+                        ('\x1b[B\x1b[B\r', 'Save patch and quit'), finish],
+                 script=demo, args=('--resume',))
+    assert 'HISTORY-600-END' in frames[5]
+    check_export(frames, '+module.exports')
+    print('Restricted: fresh process restored Pi history, guest files and original diff passed')
     if sys.argv[1:] == ['--mobile']:
         run(home, [('', 'Confirm phone-only')], 64, demo, ('--mobile',))
         fake = home / 'tailscale'

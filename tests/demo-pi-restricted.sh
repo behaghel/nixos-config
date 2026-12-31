@@ -2,8 +2,8 @@
 # Run from the trusted checkout. The adapter receives only a fictional project.
 set -euo pipefail
 umask 077
-if (( $# > 1 )) || [[ $# == 1 && $1 != --contribution && $1 != --mobile ]]; then
-  echo 'Usage: demo-pi-restricted.sh [--contribution|--mobile]' >&2
+if (( $# > 1 )) || [[ $# == 1 && $1 != --contribution && $1 != --mobile && $1 != --resume ]]; then
+  echo 'Usage: demo-pi-restricted.sh [--contribution|--mobile|--resume]' >&2
   exit 64
 fi
 if [[ ${1:-} == --mobile ]]; then
@@ -29,6 +29,8 @@ mkdir agent-session
   if [[ ${1:-} == --contribution ]]; then
     printf 'exec /bin/bash %q contribution %q %q "$@"\n' \
       "$pilot/boot.sh" "$(type -P python3)" "$scratch/demo"
+  elif [[ ${1:-} == --resume ]]; then
+    printf 'exec /bin/bash %q persistent %q "$@"\n' "$pilot/boot.sh" "$scratch/state"
   elif [[ ${1:-} == --mobile ]]; then
     printf 'exec /bin/bash %q mobile %q %q "$@"\n' "$pilot/boot.sh" "$fork" "$tailscale"
   else
@@ -72,10 +74,20 @@ else
 fi
 if [[ ${1:-} == --contribution ]]; then
   printf 'Use /quit to review the change, revise it or sign a temporary checkpoint.\n\n'
+elif [[ ${1:-} == --resume ]]; then
+  printf 'Choose Suspend and quit in /quit. Keep this demo shell open: closing it removes the temporary project and saved state.\n\n'
 else
   printf 'Use /quit to review and export a private patch, or /export-patch after /changes to keep working.\nNothing is applied. Saved patches survive exit.\n\n'
 fi
 agent-session audit start --sandbox restricted
+if [[ ${1:-} == --resume ]]; then
+  while compgen -G "$scratch/state/*.json" >/dev/null; do
+    printf 'Suspended. Press Enter to resume in a fresh VM, or type stop to remove the demo: '
+    read -r reply || break
+    [[ $reply != stop ]] || break
+    agent-session audit resume
+  done
+fi
 # Never execute checkout files on the host, even to verify the result.
 test "$(git rev-parse HEAD)" = "$base"
 test "$(git -C .worktrees/audit rev-parse HEAD)" = "$base"

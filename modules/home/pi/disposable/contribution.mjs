@@ -32,16 +32,32 @@ async function submit({ python, cwd, base }, patch, approve) {
   }
 }
 
-export async function reviewQuit(ui, read, send, save) {
+export async function reviewQuit(ui, read, send, save, lifecycle = {}) {
   const keep = message => { ui.notify(message); return false; };
   let patch;
   try { patch = await read(); } catch { /* still allow explicit discard */ }
-  if (patch === '') return true;
+  if (patch === '' && !lifecycle.suspend) return true;
   const action = send ? 'Review and submit changes' : 'Review and export';
-  const choice = await ui.select(patch ? 'Quitting removes the guest workspace.' : 'Cannot review these changes.',
-    patch ? ['Continue working', action, 'Discard changes']
-      : ['Continue working', 'Discard changes']);
-  if (choice === 'Discard changes') return true;
+  const choices = ['Continue working'];
+  if (lifecycle.suspend) choices.push('Suspend and quit');
+  if (patch) choices.push(action);
+  const discard = lifecycle.suspend ? 'Discard session and quit' : 'Discard changes';
+  choices.push(discard);
+  const title = lifecycle.suspend
+    ? 'Suspend saves files and Pi history privately on this Mac. Other exits remove the saved session.'
+    : 'Quitting removes the guest workspace.';
+  const choice = await ui.select((patch === undefined ? 'Cannot review these changes. ' : '') + title, choices);
+  if (choice === 'Suspend and quit' && lifecycle.suspend) {
+    try {
+      await lifecycle.suspend();
+      ui.notify('Session saved. Resume from the same managed workspace.');
+      return true;
+    } catch { return keep('Could not save this session. Guest retained; check file types, limits and storage.'); }
+  }
+  if (choice === discard) {
+    try { lifecycle.forget?.(); return true; }
+    catch { return keep('Could not remove the saved session. Guest retained.'); }
+  }
   if (!patch || choice !== action) return keep('Continuing work.');
   if (!send) {
     ui.notify(`Guest changes against the imported commit:\n${patch}`);
@@ -51,6 +67,8 @@ export async function reviewQuit(ui, read, send, save) {
     try {
       if (await read() !== patch) return keep('Changes have moved. Review again before quitting.');
       const path = save(patch);
+      try { lifecycle.forget?.(); }
+      catch { return keep(`Saved patch: ${path}\nCould not remove the saved session. Guest retained.`); }
       ui.notify(`Saved patch: ${path}\nNothing applied. Remove the file after review.`);
       return true;
     } catch {
@@ -88,7 +106,7 @@ export function installReview(mode, config) {
     }
     config.busy = true;
     try {
-      if (await reviewQuit(ui, config.read, send, config.save)) await shutdown(options);
+      if (await reviewQuit(ui, config.read, send, config.save, config)) await shutdown(options);
     } finally { config.busy = false; }
   };
 }

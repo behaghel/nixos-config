@@ -58,7 +58,7 @@ export function snapshot(sessionId, cwd) {
     return { path, mode, data };
   });
   if (offset !== batch.length) throw Error('Unexpected snapshot data');
-  return { commit, files };
+  return { commit, files, launcher: record.execution.executable };
 }
 
 // The empty VM receives data over stdin. No host paths, shared directory,
