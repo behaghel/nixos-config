@@ -16,8 +16,11 @@ declare const process: {
 };
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { branchCreationMessage } from "../modules/flake/agent-session/sessions.ts";
 import {
 	chmodSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	lstatSync,
@@ -48,19 +51,19 @@ function git(cwd: string, ...args: string[]): string {
 	return result.stdout.trim();
 }
 
-function createRepositoryFixture(prefix = "agent-session-"): {
-	root: string;
-	remote: string;
-	seed: string;
-	checkout: string;
-	worktrees: string;
-} {
+function fixturePaths(prefix: string) {
 	const root = mkdtempSync(join(tmpdir(), prefix));
 	const remote = join(root, "remote.git");
 	const seed = join(root, "seed");
 	const checkout = join(root, "checkout");
 	const worktrees = join(checkout, ".worktrees");
 
+	return { root, remote, seed, checkout, worktrees };
+}
+
+function initializeRepository() {
+	const fixture = fixturePaths("agent-session-template-");
+	const { root, remote, seed, checkout } = fixture;
 	git(root, "init", "--bare", remote);
 	git(root, "init", seed);
 	git(seed, "config", "user.name", "Agent Session Test");
@@ -77,7 +80,27 @@ function createRepositoryFixture(prefix = "agent-session-"): {
 	git(checkout, "config", "user.name", "Agent Session Test");
 	git(checkout, "config", "user.email", "agent-session@example.invalid");
 
-	return { root, remote, seed, checkout, worktrees };
+	return fixture;
+}
+
+// One untouched template per worker. Copy files (never hard-link writable Git
+// state) and redirect both remotes before handing a checkout to a test.
+let repositoryTemplate: ReturnType<typeof fixturePaths> | undefined;
+afterAll(() => {
+	if (repositoryTemplate) rmSync(repositoryTemplate.root, { recursive: true, force: true });
+});
+
+function createRepositoryFixture(prefix = "agent-session-") {
+	repositoryTemplate ??= initializeRepository();
+	const fixture = fixturePaths(prefix);
+	try {
+		cpSync(repositoryTemplate.root, fixture.root, { recursive: true });
+		for (const cwd of [fixture.seed, fixture.checkout]) git(cwd, "remote", "set-url", "origin", fixture.remote);
+		return fixture;
+	} catch (error) {
+		rmSync(fixture.root, { recursive: true, force: true });
+		throw error;
+	}
 }
 
 function tomlString(value: string): string {
@@ -343,7 +366,7 @@ describe("creator conversation trees", () => {
 			const bin = join(fixture.root, "test-bin"); mkdirSync(bin);
 			writeFileSync(join(bin, "lsof"), `#!/bin/sh\nprintf 'p1\\000fcwd\\000n%s\\000\\n' '${fixture.parent.worktree}'\n`, { mode: 0o755 });
 			const env = { PATH: `${bin}:${process.env.PATH}`, TERM: "xterm-256color", TEST_PTY_ROWS: "32", TEST_PTY_COLUMNS: "120", NO_COLOR: "1",
-				TEST_PTY_TIMEOUT: "12", TEST_PTY_PROMPTS: JSON.stringify(["F: Finish marked", "\nDiscard 1 local change and remove"]) };
+				TEST_PTY_PROMPTS: JSON.stringify(["F: Finish marked", "\nDiscard 1 local change and remove"]) };
 			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "list"], ["m*\rf\x1b[B ", "r\ry"], "marked-recheck", env, child.worktreePath);
 			if (result.status !== 0) throw new Error(result.output);
 			expect(result.output).toMatch(/parent\s+Session\s+Blocked/);
@@ -1272,6 +1295,61 @@ describe("reviewed legacy ownership mapping", () => {
 	});
 });
 
+// Finish tests need real registered worktrees and ownership evidence, not
+// repeated remote discovery and agent setup. Only for fresh, local sessions.
+function prepareFinishSession(fixture: ReturnType<typeof createRepositoryFixture>, slug: string, parentSessionId: string | null = null) {
+	const { checkout, worktrees } = fixture;
+	const branch = `agent/${slug}`;
+	const sessionId = randomUUID();
+	const ownership = { name: branch, id: randomUUID(), creationCommit: git(checkout, "rev-parse", "origin/master") };
+	const preexistingBranches = git(checkout, "branch", "--format=%(refname:short)").split("\n").sort();
+	git(checkout, "update-ref", "--create-reflog", "-m", branchCreationMessage(sessionId, ownership.id),
+		`refs/heads/${branch}`, ownership.creationCommit, "");
+	const path = join(worktrees, slug);
+	git(checkout, "worktree", "add", path, branch);
+	const session = {
+		version: 3, sessionId, parentSessionId, branches: [ownership], slug, branch,
+		worktreePath: realpathSync(path), remote: "origin", defaultBranch: "master",
+		createdAt: new Date().toISOString(), conversation: null, preexistingBranches, initialBranchOwned: true,
+	};
+	const record = sessionMetadataPath(checkout, slug);
+	mkdirSync(dirname(record), { recursive: true });
+	writeFileSync(record, JSON.stringify(session));
+	return session;
+}
+
+describe("finish fixtures", () => {
+	it("isolates seed pushes, checkout state and remotes between fixtures", () => {
+		const first = createRepositoryFixture();
+		const second = createRepositoryFixture();
+		try {
+			const original = git(second.checkout, "rev-parse", "HEAD");
+			const advanced = advanceRemoteDefault(first);
+			expect(git(first.remote, "rev-parse", "master")).toBe(advanced);
+			expect(git(second.remote, "rev-parse", "master")).toBe(original);
+			git(first.checkout, "pull", "--ff-only");
+			expect(git(first.checkout, "rev-parse", "HEAD")).toBe(advanced);
+			expect(git(second.checkout, "status", "--porcelain")).toBe("");
+		} finally {
+			for (const fixture of [first, second]) rmSync(fixture.root, { recursive: true, force: true });
+		}
+	});
+
+	it("accepts a CLI-created descendant of a prepared session and verifies ownership", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			writeConfig(fixture.checkout, createFakeAgent(fixture.root, join(fixture.root, "agent-log")));
+			const parent = prepareFinishSession(fixture, "parent");
+			const child = runCli(parent.worktreePath, ["child", "create", "--json"]);
+			if (child.status !== 0) throw new Error(child.stderr);
+			expect(JSON.parse(child.stdout).session.parentSessionId).toBe(parent.sessionId);
+			const inspected = runCli(fixture.checkout, ["parent", "list", "--inspect", "--json"]);
+			if (inspected.status !== 0) throw new Error(inspected.stderr);
+			expect(JSON.parse(inspected.stdout).sessions[0].ownedBranches).toEqual([parent.branch]);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+});
+
 describe("receipt-bound recursive finish", () => {
 	function setup() {
 		const fixture = createRepositoryFixture("agent-session-recursive-");
@@ -1288,9 +1366,9 @@ describe("receipt-bound recursive finish", () => {
 			if (result.status !== 0) throw new Error(result.stderr);
 			return JSON.parse(result.stdout).session;
 		};
-		const parent = createAt(fixture.checkout, "parent");
-		const child = createAt(parent.worktreePath, "child");
-		const grandchild = createAt(child.worktreePath, "grandchild");
+		const parent = prepareFinishSession(fixture, "parent");
+		const child = prepareFinishSession(fixture, "child", parent.sessionId);
+		const grandchild = prepareFinishSession(fixture, "grandchild", child.sessionId);
 		const args = ["parent", "finish", "--all", "--keep-branch"];
 		const preview = () => {
 			const result = runCli(fixture.checkout, [...args, "--dry-run", "--json"], environment);
@@ -3672,10 +3750,10 @@ describe("plain finish child selection", () => {
 			return JSON.parse(result.stdout).session;
 		};
 		try {
-			const parent = create(fixture.checkout, "parent");
-			const blocked = create(parent.worktreePath, "blocked-child");
-			const ready = create(parent.worktreePath, "ready-child");
-			const unrelated = create(fixture.checkout, "unrelated-root");
+			const parent = prepareFinishSession(fixture, "parent");
+			const blocked = prepareFinishSession(fixture, "blocked-child", parent.sessionId);
+			const ready = prepareFinishSession(fixture, "ready-child", parent.sessionId);
+			const unrelated = prepareFinishSession(fixture, "unrelated-root");
 			writeFileSync(join(blocked.worktreePath, "unfinished"), "keep this\n");
 			return { ...fixture, parent, blocked, ready, unrelated, environment, create };
 		} catch (error) { rmSync(fixture.root, { recursive: true, force: true }); throw error; }
