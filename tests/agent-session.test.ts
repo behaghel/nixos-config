@@ -1611,9 +1611,24 @@ describe("receipt-bound recursive finish", () => {
 		try {
 			const preview = fixture.preview();
 			expect(preview.executionSupported).toBe(true);
+			const probe = join(fixture.bin, "git"), trace = join(fixture.root, "apply-trace");
+			const script = readFileSync(probe, "utf8");
+			writeFileSync(probe, script.replace("exec ", `case "$1 $2" in
+  '--no-optional-locks status') printf 'check %s\\n' "$PWD" >> ${tomlString(trace)} ;;
+  'worktree remove') printf 'remove %s\\n' "$4" >> ${tomlString(trace)} ;;
+esac
+exec `));
 			const result = runCli(fixture.checkout, ["parent", "finish", "--all", "--keep-branch", "--expected", preview.receipt, "--yes"], { ...fixture.environment, NO_COLOR: "1" });
 			expect(result.status).toBe(0);
 			const sessions = [fixture.grandchild, fixture.child, fixture.parent];
+			// Check the full tree before the first effect, then recheck each
+			// worktree immediately before its own removal, not on every scope read.
+			const events = readFileSync(trace, "utf8").trim().split("\n");
+			expect(events).toEqual([
+				`check ${realpathSync(fixture.checkout)}`,
+				...sessions.map(({ worktreePath }) => `check ${worktreePath}`),
+				...sessions.flatMap(({ worktreePath }) => [`check ${worktreePath}`, `remove ${worktreePath}`]),
+			]);
 			expect(readFileSync(fixture.log, "utf8").trim().split("\n").join(",")).toBe(sessions.map((session) => session.worktreePath).join(","));
 			for (const session of sessions) {
 				expect(existsSync(session.worktreePath)).toBe(false);
