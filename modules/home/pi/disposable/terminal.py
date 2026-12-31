@@ -19,17 +19,19 @@ launcher = Path(__file__).resolve().with_name('launch.sh')
 assets = Path('.cache/gondolin/images/objects/54dcf475-f250-58af-9aec-79b62dab0ad1')
 
 
-def run(home, commands, expected_exit=0, script=launcher):
+def run(home, commands, expected_exit=0, script=launcher, args=()):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 42, 150, 0, 0))
     env = dict(HOME=str(home), PATH=os.environ['PATH'], TERM='xterm-256color',
                FICTIONAL_HOST_ONLY='BLUEBERRY', PI_CODING_AGENT_DIR=str(home / 'wrong'))
-    proc = subprocess.Popen(['/bin/bash', script], cwd=home, env=env,
+    proc = subprocess.Popen(['/bin/bash', script, *args], cwd=home, env=env,
                             stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
     os.close(slave)
     try:
         frames = []
         for index, (command, expected) in enumerate(commands):
+            if callable(command):
+                command = command(frames)
             if command:
                 os.write(master, command.encode())
             end = time.monotonic() + 25
@@ -100,6 +102,11 @@ with tempfile.TemporaryDirectory() as temp:
     run(home, [ready, ('!!test ! -e marker && echo NEW-$(uname -s)-END\r', 'NEW-Linux-END'), quit_pi])
     print('Native Pi: failed boot, !, !!, replacement refusal, reload, cancellation and fresh VM passed')
     demo = launcher.parents[4] / 'tests/demo-pi-restricted.sh'
+    def export_path(frames):
+        match = re.search(r'/tmp/pi-candidate-[a-zA-Z0-9]{6}/[0-9a-f]{40}\.patch', frames[-2])
+        assert match, frames[-2][-500:]
+        return match.group() + '\r'
+
     frames = run(home, [('', 'Restricted · Linux'),
                ('/changes\r', 'No guest changes'),
                ('!ln -s /etc/passwd link; echo CREATED-$(uname -s)\r', 'CREATED-Linux'),
@@ -116,13 +123,15 @@ with tempfile.TemporaryDirectory() as temp:
                ('/changes\r', '+module.exports'),
                ('/export-patch\r', 'Save patch'),
                ('\x1b[B\r', '.patch'),
-               ('/quit\r', 'Host checkout unchanged.')], script=demo)
-    exported = re.search(r'/tmp/pi-candidate-[a-zA-Z0-9]{6}/[0-9a-f]{40}\.patch', frames[-2])
-    assert exported, frames[-2][-500:]
-    patch = Path(exported.group())
+               ('/quit\r', 'Paste the exported patch path'),
+               (export_path, 'Type apply to approve'),
+               ('apply\r', 'Host checkout unchanged.')], script=demo, args=('--contribution',))
+    assert 'Verified signature, parent and complete tree:' in frames[-1]
+    assert 'Temporary clone and key removed. Nothing published.' in frames[-1]
+    patch = Path(export_path(frames[:-2]).strip())
     try:
         assert '+module.exports = (price, refund) => price - refund;' in patch.read_text()
     finally:
         patch.unlink()
         patch.parent.rmdir()
-    print('Restricted: guest-only edit, review, cancel, confirmed export and clean host passed')
+    print('Restricted: export, host approval, signed checkpoint and clean host passed')

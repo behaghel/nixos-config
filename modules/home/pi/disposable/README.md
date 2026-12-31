@@ -82,6 +82,34 @@ complex changes refuse the whole export. This does not detect secrets or certify
 that the VM reported its filesystem faithfully. The confirmation is local to the
 trusted Pi interface and does not authorize applying a patch.
 
+### Rehearse a separate host decision
+
+From the trusted repository root, with `ssh-keygen` available:
+
+```sh
+devenv -q shell -- bash tests/demo-pi-restricted.sh --contribution
+```
+
+In Pi run `!sed -i s/+/-/ src/total.cjs; ./total` (expect `600`), `/changes`,
+then `/export-patch`. Select **Save patch**, copy the path and `/quit`.
+The VM shuts down before the host asks for the path. Paste it, inspect the
+base and diff again, and type `apply` to approve. Anything else cancels.
+
+This test accepts only a single printable ASCII replacement line in
+`src/total.cjs` against the original fictional commit. The host checks the
+file and base again after approval. It constructs the expected Git tree from
+that line independently of applying the patch in a separate local clone. It
+compares the complete staged tree **before signing**, then verifies the signed
+commit against the temporary SSH public key, sole parent and expected tree.
+Expect `Verified signature, parent and complete tree` and `Host checkout
+unchanged.` The clone, key and checkpoint are temporary. The exported patch
+is still yours to remove (delete that file and its now-empty directory).
+
+This is not a production signer. The host trusts the demo repository, tools,
+operator terminal and local account. It never runs the candidate, contacts a
+publisher or uses personal signing keys. The signature does not establish
+correctness, guest provenance or an authenticated human approval record.
+
 ## Optional standalone `agent-session` binding
 
 For `as sandbox disposable`, use a reviewed, stable copy of this prepared

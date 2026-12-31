@@ -2,6 +2,11 @@
 # Run from the trusted checkout. The adapter receives only a fictional project.
 set -euo pipefail
 umask 077
+if (( $# > 1 )) || [[ $# == 1 && $1 != --contribution ]]; then
+  echo 'Usage: demo-pi-restricted.sh [--contribution]' >&2
+  exit 64
+fi
+here=$(cd "$(dirname "$0")" && pwd -P)
 pilot=$(cd "$(dirname "$0")/../modules/home/pi/disposable" && pwd -P)
 agent-session __complete options:start | grep -Fxq -- --sandbox
 scratch=$(mktemp -d)
@@ -31,9 +36,14 @@ git clone -q --bare . ../origin.git
 git remote add origin ../origin.git
 git fetch -q origin
 git branch -u origin/master
+base=$(git rev-parse HEAD)
 printf '\nTry !./total (1000), then fix the refund calculation in the VM.\nReview with /changes. Use /export-patch to save a private patch (not applied).\nCopy the saved path before /quit. The guest is discarded; saved patches remain.\n\n'
 agent-session audit start --sandbox restricted
 # Never execute checkout files on the host, even to verify the result.
+if [[ ${1:-} == --contribution ]]; then
+  python3 -I "$here/synthetic_contribution.py" "$base"
+fi
+test "$(git -C .worktrees/audit rev-parse HEAD)" = "$base"
 git -C .worktrees/audit diff --exit-code --quiet HEAD --
 test -z "$(git -C .worktrees/audit status --porcelain --untracked-files=all)"
 printf 'Host checkout unchanged. Removing demo.\n'
