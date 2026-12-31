@@ -132,12 +132,13 @@ or host `run` (including `as . run`). `as audit list --inspect --json` exposes t
 recorded `execution` requirement. A failed launch leaves the session restricted.
 
 Use the same operator policy file and trust precautions as above. The
-`restricted` and `disposable` maps are independent and may coexist:
+`restricted`, `project` and `disposable` maps are independent and may coexist:
 
 ```json
 {
   "harness": "example",
-  "restricted": { "example": "/absolute/trusted/bin/example-restricted" }
+  "restricted": { "example": "/absolute/trusted/bin/example-restricted" },
+  "project": { "example": "/absolute/trusted/bin/example-project" }
 }
 ```
 
@@ -151,7 +152,7 @@ responsible for the code installed at that path.
 
 The adapter receives exactly three arguments: `start`, `launch` or `resume`;
 the stable managed session ID; and the absolute source worktree path. Same
-minimal environment and `/` working directory as Disposable. The adapter must
+minimal environment and `/` working directory as Disposable. The Restricted adapter must
 import an isolated snapshot without write-through, keep guest credentials and
 network off, bind continuation to the same session, and export only for separate
 review. It must refuse unsupported operations and prevent independent host-side
@@ -160,11 +161,28 @@ demonstrates a fresh start, reviewed patch export and optional explicit suspensi
 and resume with a fictional repository. The adapter owns checkpoint storage and
 cleanup. No adapter is installed by this module.
 
+### Managed Project execution
+
+`as task start --sandbox project` explicitly permits **live writes** in the
+new managed worktree. Only use this for trusted projects. The same fresh-only,
+no-host-run and no-preparation rules, v4 binding and launcher protocol apply.
+The operator must configure a separate Project adapter that confines writes to
+the intended workspace. A Restricted binding does not grant Project access.
+There is no conversion between profiles. The CLI does not implement or attest
+the sandbox. Adapters must reject unsupported actions, not fall back to a host
+agent. Keep Git administration, credentials, signing and publication outside.
+
+The [Pi Project pilot](../../home/pi/disposable/README.md#managed-project-start)
+permits only `src/`, offline, at `start`. Its changes persist in the worktree,
+not in a patch awaiting approval. Review before running anything on the host.
+
+### Shared trust assumptions
+
 This controls agent-session entry points, not the operator's whole account.
 Use a trusted primary clone, Git configuration, hooks, filters and CLI. Git
 still fetches, checks out and inspects the worktree on the host. Do not enter
 an untrusted devenv or use `cd` with automatic shell hooks to run project code.
-Protect session metadata; do not repair a lost Restricted record as an ordinary
+Protect session metadata; do not repair a lost sandboxed record as an ordinary
 session.
 Update scripts and their pinned input together; older pins keep their old grammar.
 Existing non-PR session records and cleanup receipt schemas remain supported.

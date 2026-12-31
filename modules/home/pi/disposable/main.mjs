@@ -2,7 +2,7 @@ import { InteractiveMode, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { open } from './runtime.mjs';
 
 const [, , image, authPath, profile, ...args] = process.argv;
-let source, contribution, mobile, state;
+let source, contribution, mobile, state, project;
 if ((profile === 'persistent' && args.length === 4) || (profile === 'mobile-resume' && args.length === 6)) {
   const [dir] = args;
   const [action, session, cwd] = args.slice(-3);
@@ -28,6 +28,9 @@ if ((profile === 'persistent' && args.length === 4) || (profile === 'mobile-resu
   const { snapshot } = await import('./snapshot.mjs');
   source = snapshot(id, cwd);
   contribution = { python, cwd: repo, base: source.commit };
+} else if (profile === 'project' && args.length === 2) {
+  const { projectRoot } = await import('./snapshot.mjs');
+  project = projectRoot(...args);
 } else if (profile === 'restricted' && args.length === 2) {
   const { snapshot } = await import('./snapshot.mjs');
   source = snapshot(...args);
@@ -38,7 +41,7 @@ try {
   const model = models.getModel('openai-codex', 'gpt-6.3-astra');
   if (!model || !models.hasConfiguredAuth(model.provider)) throw Error('Dedicated Codex login required');
   const quitReview = source ? { verifier: contribution } : undefined;
-  runtime = await open({ image, models, model, source, quitReview, mobile, state });
+  runtime = await open({ image, models, model, source, quitReview, mobile, state, project });
   const mode = new InteractiveMode(runtime);
   if (quitReview) {
     const { installReview } = await import('./contribution.mjs');

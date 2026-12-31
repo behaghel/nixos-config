@@ -7230,6 +7230,30 @@ describe("managed restricted execution", () => {
 		return { ...fixture, call, env, adapter, policy, leak, log, path: sessionMetadataPath(fixture.checkout, "audit") };
 	}
 
+	it("requires explicit project authority and preserves it without host preparation or fallback", () => {
+		const f = setup();
+		try {
+			const start = ["start", "--sandbox", "project"];
+			expect(f.call(...start).stderr).toContain("project launcher");
+			expect(existsSync(f.worktrees)).toBe(false);
+			writeFileSync(f.policy, JSON.stringify({ harness: "pi", project: { pi: f.adapter } }));
+			for (const extra of [["--no-agent"], ["--pr", "7", "--trust-pr"], ["--sandbox", "restricted"]])
+				expect(f.call(...start, ...extra).status).toBe(64);
+			expect(f.call(...start).status).toBe(0);
+			const record = JSON.parse(readFileSync(f.path, "utf8"));
+			expect(record.execution).toEqual({ profile: "project", harness: "pi", executable: f.adapter });
+			expect(existsSync(join(record.worktreePath, ".private"))).toBe(false);
+			expect(f.call("start", "--sandbox", "restricted").stderr).toContain("fresh");
+			expect(f.call("run", "true").stderr).toContain("Project");
+			expect(f.call("resume").status).toBe(0);
+			writeFileSync(f.policy, JSON.stringify({ harness: "pi", restricted: { pi: f.adapter } }));
+			expect(f.call("launch").status).not.toBe(0);
+			expect(f.call("resume").status).not.toBe(0);
+			expect(readFileSync(f.log, "utf8")).toBe(["start", "resume"].map(action => `${action}\n${record.sessionId}\n${record.worktreePath}\n`).join(""));
+			expect(existsSync(f.leak)).toBe(false);
+		} finally { rmSync(f.root, { recursive: true, force: true }); }
+	}, 30000);
+
 	it("keeps the restricted binding across launch and resume and never enters host devenv", () => {
 		const f = setup();
 		try {

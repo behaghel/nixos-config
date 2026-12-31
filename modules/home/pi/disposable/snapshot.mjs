@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 const limit = 8 * 1024 * 1024;
@@ -7,11 +7,11 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // Trust the operator's Git installation, clone and agent-session metadata,
 // not the checkout's files, index, export attributes or working tree links.
-export function snapshot(sessionId, cwd) {
+function binding(sessionId, cwd, profile) {
   const slug = basename(cwd);
   if (!/^[a-z0-9][a-z0-9.-]*$/.test(slug) || realpathSync(cwd) !== cwd ||
       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(sessionId))
-    throw Error('Invalid Restricted binding');
+    throw Error(`Invalid ${profile} binding`);
   function git(args, input, maxBuffer = 1024 * 1024) {
     return execFileSync('git', args, {
       cwd, input, maxBuffer, timeout: 15000, stdio: ['pipe', 'pipe', 'pipe'],
@@ -25,12 +25,41 @@ export function snapshot(sessionId, cwd) {
   const common = value('rev-parse', '--path-format=absolute', '--git-common-dir');
   const record = JSON.parse(readFileSync(join(common, 'agent-session/sessions', `${slug}.json`), 'utf8'));
   if (record.version !== 4 || record.sessionId !== sessionId || record.slug !== slug || record.worktreePath !== cwd ||
-      record.branch !== `agent/${slug}` || record.execution?.profile !== 'restricted' || record.execution.harness !== 'pi')
-    throw Error('Wrong Restricted session binding');
+      record.branch !== `agent/${slug}` || record.execution?.profile !== profile || record.execution.harness !== 'pi')
+    throw Error(`Wrong ${profile} session binding`);
   const commit = record.branches.find(branch => branch.name === record.branch)?.creationCommit;
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) || commit !== value('rev-parse', '--verify', 'HEAD^{commit}'))
     throw Error('Expected the managed creation commit');
 
+  return { git, commit, record };
+}
+
+// A fresh, trusted project with no concurrent host writers. Only src itself
+// is mounted; never rely on hiding the worktree's .git through path filtering.
+export function projectRoot(sessionId, cwd) {
+  binding(sessionId, cwd, 'project');
+  const root = join(cwd, 'src');
+  const device = lstatSync(cwd).dev;
+  const directories = [root];
+  let count = 0;
+  while (directories.length) {
+    const dir = directories.pop();
+    const info = lstatSync(dir);
+    if (!info.isDirectory() || info.dev !== device) throw Error('Unsupported Project directory');
+    for (const name of readdirSync(dir, { encoding: 'buffer' })) {
+      const part = utf8.decode(name);
+      if (++count > 10000 || part.startsWith('.')) throw Error('Unsupported Project entry');
+      const path = join(dir, part);
+      const stat = lstatSync(path);
+      if (stat.isDirectory()) directories.push(path);
+      else if (!stat.isFile() || stat.nlink !== 1 || stat.dev !== device) throw Error('Unsupported Project file');
+    }
+  }
+  return root;
+}
+
+export function snapshot(sessionId, cwd) {
+  const { git, commit, record } = binding(sessionId, cwd, 'restricted');
   // Pin all reads to the verified object, not HEAD. Use raw blobs rather than
   // git archive, which honors export-ignore and export-subst from the tree.
   const entries = utf8.decode(git(['ls-tree', '-r', '-z', '-l', commit])).split('\0');

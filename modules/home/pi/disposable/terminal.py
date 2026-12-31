@@ -102,6 +102,12 @@ with tempfile.TemporaryDirectory() as temp:
     run(home, [ready, ('!!test ! -e marker && echo NEW-$(uname -s)-END\r', 'NEW-Linux-END'), quit_pi])
     print('Native Pi: failed boot, !, !!, replacement refusal, reload, cancellation and fresh VM passed')
     demo = launcher.parents[4] / 'tests/demo-pi-restricted.sh'
+    frames = run(home, [('', 'LIVE host src/'),
+                        ('!test ! -e ../total && test ! -e .git && echo NET-$(ls /sys/class/net)-END\r', 'NET-lo-END'),
+                        ('!sed -i s/+/-/ total.cjs && echo NET-$(node -p "require(\'./total.cjs\')(800,200)")-END\r', 'NET-600-END'),
+                        ('/quit\r', 'Primary unchanged. Removing demo.')], script=demo, args=('--project',))
+    assert ' M src/total.cjs' in frames[-1]
+    print('Project: live source edit, isolated guest and unstaged host change passed')
     frames = run(home, [('', 'Restricted · Linux'),
                ('/changes\r', 'No guest changes'),
                ('!ln -s /etc/passwd link; echo CREATED-$(uname -s)\r', 'CREATED-Linux'),
