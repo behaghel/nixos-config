@@ -1563,6 +1563,24 @@ describe("receipt-bound recursive finish", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
+	it("refuses an empty registration snapshot after preflight rather than reusing earlier evidence", () => {
+		const fixture = setup();
+		try {
+			const preview = fixture.preview();
+			const marker = join(fixture.root, "checked-activity");
+			const lsof = join(fixture.bin, "lsof"), probe = join(fixture.bin, "git");
+			// Process inspection occurs after the preflight namespace snapshot.
+			writeFileSync(lsof, readFileSync(lsof, "utf8") + `touch ${tomlString(marker)}\n`);
+			writeFileSync(probe, readFileSync(probe, "utf8").replace("exec ",
+				`if [ "$*" = 'worktree list --porcelain -z' ] && [ -f ${tomlString(marker)} ]; then exit 0; fi\nexec `));
+			const result = fixture.apply(preview.receipt);
+			expect(result.status).toBe(1);
+			expect(JSON.parse(result.stdout).resources[0].problem).toContain("Git did not report a primary worktree");
+			expect(existsSync(fixture.log)).toBe(false);
+			for (const session of [fixture.parent, fixture.child, fixture.grandchild]) expect(existsSync(session.worktreePath)).toBe(true);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("state-first recursive apply refuses a changed tree without native effects and reports shared failure evidence once", () => {
 		const fixture = setup();
 		try {
@@ -1612,8 +1630,16 @@ describe("receipt-bound recursive finish", () => {
 			const preview = fixture.preview();
 			expect(preview.executionSupported).toBe(true);
 			const probe = join(fixture.bin, "git"), trace = join(fixture.root, "apply-trace");
+			const topology = join(fixture.root, "topology");
 			const script = readFileSync(probe, "utf8");
-			writeFileSync(probe, script.replace("exec ", `case "$1 $2" in
+			writeFileSync(probe, script.replace("exec ", `if [ "$PWD" = ${tomlString(realpathSync(fixture.checkout))} ]; then
+  case "$1 $2" in
+    'worktree list'|'rev-parse --git-common-dir'|'--no-optional-locks status') printf '%s\\n' "$*" >> ${tomlString(topology)} ;;
+  esac
+elif [ "$1 $2" = '--no-optional-locks status' ]; then
+  echo candidate >> ${tomlString(topology)}
+fi
+case "$1 $2" in
   '--no-optional-locks status') printf 'check %s\\n' "$PWD" >> ${tomlString(trace)} ;;
   'worktree remove') printf 'remove %s\\n' "$4" >> ${tomlString(trace)} ;;
 esac
@@ -1624,6 +1650,17 @@ exec `));
 			// Check the full tree before the first effect, then recheck each
 			// worktree immediately before its own removal, not on every scope read.
 			const events = readFileSync(trace, "utf8").trim().split("\n");
+			// Preflight must not rescan the namespace for ancestry or re-query
+			// the primary after it has the complete registration list.
+			const calls = readFileSync(topology, "utf8").trim().split("\n");
+			const start = calls.findIndex((call) => call.startsWith("--no-optional-locks status"));
+			expect(start).toBeGreaterThan(-1);
+			expect(calls.slice(start + 1, calls.indexOf("candidate"))).toEqual([
+				"rev-parse --git-common-dir", // journal
+				"rev-parse --git-common-dir", // receipt policy
+				"rev-parse --git-common-dir", // resource snapshot
+				"worktree list --porcelain -z",
+			]);
 			expect(events).toEqual([
 				`check ${realpathSync(fixture.checkout)}`,
 				...sessions.map(({ worktreePath }) => `check ${worktreePath}`),
