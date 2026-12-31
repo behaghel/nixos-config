@@ -12,9 +12,7 @@ import { readMetadataInventory, validateSlug, withOperationLock } from "./sessio
 import { inspectTreeBranches, assertTreeBranchUnchanged, deleteTreeBranch, type TreeBranch } from "./tree-branches.ts";
 import type { PresentationOptions, ProgressReporter, SessionMetadata } from "./types.ts";
 
-function selectSessionTree(root: string, slug: string) {
-	validateSlug(slug);
-	const records = readMetadataInventory(root);
+function selectSessionTree(records: SessionMetadata[], slug: string) {
 	const target = records.find((record) => record.slug === slug);
 	if (!target) throw new CliError(`No managed session: ${slug}`);
 	const byId = new Map<string, SessionMetadata>();
@@ -94,6 +92,7 @@ function treePreviewProposal(slug: string, plan?: Record<string, unknown>, candi
 }
 
 export function finishSessionTree(root: string, invocationRoot: string, slug: string, keepBranch: boolean, dryRun: boolean, json: boolean, expected?: string, options: PresentationOptions = {}): number {
+	validateSlug(slug);
 	if (expected && !dryRun) return withInspection("Checking approved recursive cleanup", json, options,
 		(progress) => applySessionTree(root, invocationRoot, slug, expected, json, undefined, options, progress));
 	if (!dryRun && !process.stdin.isTTY) throw new CliError("Recursive finish requires a terminal, or --keep-branch --expected <tree-receipt> --yes after a dry-run preview.");
@@ -162,7 +161,7 @@ export function finishSessionTree(root: string, invocationRoot: string, slug: st
 }
 
 function previewSessionTree(root: string, invocationRoot: string, slug: string, keepBranch: boolean, json: boolean, reporter?: ProgressReporter, observer?: TreePreviewObserver) {
-	const { target, selected, skipped, sharedBranches, ancestryIssues } = selectSessionTree(root, slug);
+	const { target, selected, skipped, sharedBranches, ancestryIssues } = selectSessionTree(readMetadataInventory(root), slug);
 	// Keep the structured diagnostics compatible, but don't present unrelated
 	// unknown ancestry as though it belonged to the user's selected tree.
 	const scopedIssues = ancestryIssues.filter((issue) => issue.slug === slug);
@@ -290,8 +289,11 @@ function applySessionTree(root: string, invocationRoot: string, slug: string, to
 			const scope = () => {
 				if (receipt.rootKey !== rootKey(root)) throw new CliError("Tree configuration changed; obtain a fresh preview.");
 				const context = snapshotExactResources(root);
+				if (context.problem) throw new CliError(context.problem);
+				// Claims and ancestry must describe the same complete catalogue.
+				const records = [...context.recordsBySlug.values()];
 				const approvedSlugs = new Set(receipt.targets.map((target) => target.slug));
-				const shared = sharedBranchClaims([...context.recordsBySlug.values()]).filter((branch) => branch.claims.some((claim) => approvedSlugs.has(claim.slug)));
+				const shared = sharedBranchClaims(records).filter((branch) => branch.claims.some((claim) => approvedSlugs.has(claim.slug)));
 				if (shared.length) throw new CliError(`Shared branch claims changed or remain unresolved: ${shared.map((branch) => `${branch.name} (${branch.claims.map((claim) => claim.slug).join(", ")})`).join("; ")}; resources preserved.`);
 				const states = receipt.targets.map((target) => {
 					// Only a journaled attempt can be absent or partially removed.
@@ -311,10 +313,10 @@ function applySessionTree(root: string, invocationRoot: string, slug: string, to
 				});
 				const remaining = states.filter((state) => state.kind !== "absent").map((state) => state.target.sessionId);
 				const allIds = new Set(receipt.targets.map((target) => target.sessionId));
-				for (const record of context.recordsBySlug.values()) {
+				for (const record of records) {
 					if (record.parentSessionId && allIds.has(record.parentSessionId) && !allIds.has(record.sessionId!)) throw new CliError("New descendant appeared; obtain a fresh tree preview.");
 				}
-				const current = remaining.length ? selectSessionTree(root, slug).selected.map((record) => record.sessionId) : [];
+				const current = remaining.length ? selectSessionTree(records, slug).selected.map((record) => record.sessionId) : [];
 				if (JSON.stringify(current) !== JSON.stringify(remaining)) throw new CliError("Tree selection changed; obtain a fresh preview.");
 				return { context, states };
 			};

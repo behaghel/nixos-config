@@ -171,8 +171,8 @@ export function withOperationLock<T>(
 	}
 }
 
-function sessionsDirectory(root: string): string {
-	return join(commonGitDirectory(root), "agent-session", "sessions");
+function sessionsDirectory(root: string, common = commonGitDirectory(root)): string {
+	return join(common, "agent-session", "sessions");
 }
 
 export function metadataPath(root: string, slug: string): string {
@@ -213,9 +213,15 @@ export function readMetadata(root: string, slug: string): SessionMetadata {
 	return readSessionMetadata(root, slug, primaryRoot(root));
 }
 
+interface RepositoryTopology {
+	primary: string;
+	commonDirectory: string;
+}
+
 // Scope path discovery to one read pass. Never cache records across actions.
-export function metadataReader(root: string, primary = primaryRoot(root)) {
-	const directory = sessionsDirectory(root);
+export function metadataReader(root: string, topology?: Partial<RepositoryTopology>) {
+	const primary = topology?.primary ?? primaryRoot(root);
+	const directory = sessionsDirectory(root, topology?.commonDirectory);
 	const path = (slug: string) => join(directory, `${slug}.json`);
 	return {
 		slugs: () => slugsIn(directory),
@@ -224,8 +230,8 @@ export function metadataReader(root: string, primary = primaryRoot(root)) {
 	};
 }
 
-export function readMetadataInventory(root: string): SessionMetadata[] {
-	const reader = metadataReader(root);
+export function readMetadataInventory(root: string, topology?: RepositoryTopology): SessionMetadata[] {
+	const reader = metadataReader(root, topology);
 	return reader.slugs().map(reader.read);
 }
 
