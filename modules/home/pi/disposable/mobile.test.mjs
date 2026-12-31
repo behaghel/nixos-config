@@ -42,7 +42,8 @@ test('phone continues a desktop assignment using real guest tools, never desktop
     return { origin: `http://127.0.0.1:${port}`, stop() { stopped = true; } };
   }, async url => { paired = (await pairing.pair(url)).ok; }, () => now);
   const source = { commit: 'a'.repeat(40), files: [{ path: 'expenses.csv', mode: '100644', data: Buffer.from('800,200').toString('base64') }] };
-  const rt = await open({ models, model: models.getModel('fiction', 'test'), image, source, mobile });
+  const quitReview = {};
+  const rt = await open({ models, model: models.getModel('fiction', 'test'), image, source, mobile, quitReview });
   t.after(async () => { phone.close(); await rt.dispose(); });
   const s = rt.session;
   const notices = [];
@@ -89,6 +90,11 @@ test('phone continues a desktop assignment using real guest tools, never desktop
   for (const m of ['pair', 'push', 'devices', 'vapid', 'revoke']) await assert.rejects(phone.rpc(m), /unavailable/i);
   for (const m of ['answer', 'tool', 'voice', 'commands']) await assert.rejects(call(m), /unavailable/i);
   await assert.rejects(call('send', { text: '/export-patch' }), /unavailable/i);
+  quitReview.busy = true;
+  await assert.rejects(call('answer', { value: 'Save patch and quit' }), /unavailable/i);
+  await assert.rejects(call('send', { text: 'Change the files during review' }), /unavailable/i);
+  await assert.rejects(call('abort'), /unavailable/i);
+  quitReview.busy = false;
   assert.equal(turns, 1);
   await call('send', { text: 'Subtract refunds' });
   await phone.waitFor(e => JSON.stringify(e).includes('Net: 600'), 10000);

@@ -78,7 +78,7 @@ export async function mobilePilot(fork, expose, pair, now = Date.now) {
   // Fleet replaces its stale entry by machine id. Authentication and the
   // conversation route, unlike this display identity, rotate on every share.
   const machine = { id: randomBytes(12).toString('hex'), name: 'Expense trial' };
-  return function mobile(pi) {
+  return function mobile(pi, reviewing) {
     let active, status = 'Phone private · /phone share';
     function display(grant) {
       if (active !== grant) return;
@@ -147,7 +147,7 @@ export async function mobilePilot(fork, expose, pair, now = Date.now) {
             if (!current(grant)) throw Error('Phone unavailable');
             if (method === 'hub') return { ...await super.deviceCall(device, method, p), features: [], relay: false };
             if (method === 'focus') return super.deviceCall(device, method, p);
-            if (method !== 'agent' || p?.agent !== route || !['snapshot', 'send', 'abort'].includes(p.m) ||
+            if ((reviewing() && p?.m !== 'snapshot') || method !== 'agent' || p?.agent !== route || !['snapshot', 'send', 'abort'].includes(p.m) ||
                 (p.m === 'send' && (typeof p.p?.text !== 'string' || p.p.images?.length || /^\s*\//.test(p.p.text))))
               throw Error('Unavailable in the phone trial');
             return super.deviceCall(device, method, p);
@@ -167,7 +167,7 @@ export async function mobilePilot(fork, expose, pair, now = Date.now) {
           const context = { hasUI: false, ui: { notify() {} }, sessionManager: ctx.sessionManager,
             isIdle: () => ctx.isIdle(), hasPendingMessages: () => ctx.hasPendingMessages(), abort: () => ctx.abort() };
           const api = { sendUserMessage(text, options) {
-            if (!current(grant)) throw Error('Phone off');
+            if (!current(grant) || reviewing()) throw Error('Phone unavailable');
             pi.sendUserMessage(text, { ...options, expandPromptTemplates: false });
           } };
           const bridge = grant.bridge = new ExpenseBridge(api, context, () => config, secret, route);

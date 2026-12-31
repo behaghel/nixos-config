@@ -61,10 +61,10 @@ function guestTools(vm, operations) {
   ];
 }
 
-export async function open({ image, models, model, source, contribution, mobile }) {
+export async function open({ image, models, model, source, quitReview, mobile }) {
   const profile = source ? 'Restricted' : 'Disposable';
   const revision = source ? ` · ${source.commit.slice(0, 12)}` : '';
-  const status = `${profile} · Linux · guest offline${revision} · discarded on exit`;
+  const status = `${profile} · Linux · guest offline${revision} · ${quitReview ? 'review on quit' : 'discarded on exit'}`;
   const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: false },
     vfs: null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: `Pi ${profile}` });
   try {
@@ -80,14 +80,17 @@ export async function open({ image, models, model, source, contribution, mobile 
     const agentDir = process.env.PI_CODING_AGENT_DIR;
     const settingsManager = SettingsManager.inMemory();
     const review = source ? await import('./patch.mjs') : undefined;
-    if (contribution) contribution.read = async () => review.candidate(source, await review.scanGuest(vm));
+    if (quitReview) {
+      quitReview.read = async () => review.candidate(source, await review.scanGuest(vm));
+      quitReview.save = patch => review.savePatch(source.commit, patch);
+    }
     function controls(pi) {
-      if (mobile) mobile(pi);
+      if (mobile) mobile(pi, () => !!quitReview?.busy);
       if (review) review.registerReview(pi, source, () => review.scanGuest(vm));
       pi.on('session_start', (_, ctx) => ctx.ui.setStatus('gondolin', status));
       pi.on('session_shutdown', async ({ reason }) => { if (reason !== 'reload') await vm.close(); });
       const refuse = (_, ctx) => {
-        ctx.ui.notify(source ? 'Restricted start only. Quit discards guest changes.' : 'Quit and relaunch for a fresh disposable workspace.', 'warning');
+        ctx.ui.notify(source ? 'Restricted start only. Use /quit to review guest changes.' : 'Quit and relaunch for a fresh disposable workspace.', 'warning');
         return { cancel: true };
       };
       pi.on('session_before_switch', refuse);

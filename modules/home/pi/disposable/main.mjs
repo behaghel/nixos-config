@@ -23,11 +23,12 @@ let runtime;
 try {
   const model = models.getModel('openai-codex', 'gpt-6.3-astra');
   if (!model || !models.hasConfiguredAuth(model.provider)) throw Error('Dedicated Codex login required');
-  runtime = await open({ image, models, model, source, contribution, mobile });
+  const quitReview = source ? { verifier: contribution } : undefined;
+  runtime = await open({ image, models, model, source, quitReview, mobile });
   const mode = new InteractiveMode(runtime);
-  if (contribution) {
+  if (quitReview) {
     const { installReview } = await import('./contribution.mjs');
-    installReview(mode, contribution);
+    installReview(mode, quitReview);
   }
   await mode.run();
 } finally {

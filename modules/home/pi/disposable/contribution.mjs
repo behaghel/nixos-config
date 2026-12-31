@@ -1,5 +1,5 @@
-// Only the fictional refund launcher opts in. Keep Pi's normal quit and all
-// signal-driven teardown paths intact outside this interactive rehearsal.
+// All Restricted pilots review changes before interactive exit. Only the
+// fictional refund launcher supplies a verifier for signed checkpoints.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -32,16 +32,31 @@ async function submit({ python, cwd, base }, patch, approve) {
   }
 }
 
-export async function reviewQuit(ui, read, send) {
+export async function reviewQuit(ui, read, send, save) {
   const keep = message => { ui.notify(message); return false; };
   let patch;
   try { patch = await read(); } catch { /* still allow explicit discard */ }
   if (patch === '') return true;
-  const choice = await ui.select(patch ? 'Guest changes are not saved.' : 'Cannot review these changes.',
-    patch ? ['Continue working', 'Review and submit changes', 'Discard changes']
+  const action = send ? 'Review and submit changes' : 'Review and export';
+  const choice = await ui.select(patch ? 'Quitting removes the guest workspace.' : 'Cannot review these changes.',
+    patch ? ['Continue working', action, 'Discard changes']
       : ['Continue working', 'Discard changes']);
   if (choice === 'Discard changes') return true;
-  if (!patch || choice !== 'Review and submit changes') return keep('Continuing work.');
+  if (!patch || choice !== action) return keep('Continuing work.');
+  if (!send) {
+    ui.notify(`Guest changes against the imported commit:\n${patch}`);
+    const confirmation = await ui.select('Save this patch in a private temporary file on the Mac? Nothing will be applied.',
+      ['Continue working', 'Save patch and quit']);
+    if (confirmation !== 'Save patch and quit') return keep('Continuing work.');
+    try {
+      if (await read() !== patch) return keep('Changes have moved. Review again before quitting.');
+      const path = save(patch);
+      ui.notify(`Saved patch: ${path}\nNothing applied. Remove the file after review.`);
+      return true;
+    } catch {
+      return keep('Could not verify or save the patch. Guest retained.');
+    }
+  }
   try {
     const commit = await send(patch, async review => {
       const decision = await ui.select(review, ['Reject and revise', 'Accept and sign'], { timeout: 90000 });
@@ -60,21 +75,20 @@ export async function reviewQuit(ui, read, send) {
 export function installReview(mode, config) {
   const shutdown = mode.shutdown.bind(mode);
   const ui = mode.createExtensionUIContext();
-  let reviewing = false;
+  const send = config.verifier && ((patch, approve) => submit(config.verifier, patch, approve));
   // In pinned Pi 1.12 the session_shutdown event is too late to cancel exit.
   mode.shutdown = async options => {
     if (options?.fromSignal) return shutdown(options);
-    if (reviewing || mode.isShuttingDown) return;
+    if (config.busy || mode.isShuttingDown) return;
     const { session } = mode;
     if (session.isStreaming || session.isBashRunning || session.isCompacting ||
         session.isRetrying || session.pendingMessageCount) {
       ui.notify('Stop active work before reviewing changes.', 'warning');
       return;
     }
-    reviewing = true;
+    config.busy = true;
     try {
-      if (await reviewQuit(ui, config.read, (patch, approve) => submit(config, patch, approve)))
-        await shutdown(options);
-    } finally { reviewing = false; }
+      if (await reviewQuit(ui, config.read, send, config.save)) await shutdown(options);
+    } finally { config.busy = false; }
   };
 }

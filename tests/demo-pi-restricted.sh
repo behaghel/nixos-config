@@ -73,7 +73,7 @@ fi
 if [[ ${1:-} == --contribution ]]; then
   printf 'Use /quit to review the change, revise it or sign a temporary checkpoint.\n\n'
 else
-  printf 'Review with /changes. Use /export-patch to save a private patch (not applied).\nCopy the saved path before /quit. The guest is discarded; saved patches remain.\n\n'
+  printf 'Use /quit to review and export a private patch, or /export-patch after /changes to keep working.\nNothing is applied. Saved patches survive exit.\n\n'
 fi
 agent-session audit start --sandbox restricted
 # Never execute checkout files on the host, even to verify the result.

@@ -118,9 +118,10 @@ with tempfile.TemporaryDirectory() as temp:
                ('/changes\r', '+module.exports'),
                ('/export-patch\r', 'Save patch'),
                ('\x1b[B\r', '.patch'),
-               ('/quit\r', 'Host checkout unchanged.')], script=demo)
-    exported = re.search(r'/tmp/pi-candidate-[a-zA-Z0-9]{6}/[0-9a-f]{40}\.patch', frames[-2])
-    assert exported, frames[-2][-500:]
+               ('/quit\r', 'Review and export'),
+               ('\x1b[B\x1b[B\r', 'Host checkout unchanged.')], script=demo)
+    exported = re.search(r'/tmp/pi-candidate-[a-zA-Z0-9]{6}/[0-9a-f]{40}\.patch', frames[-3])
+    assert exported, frames[-3][-500:]
     patch = Path(exported.group())
     try:
         assert '+module.exports = (price, refund) => price - refund;' in patch.read_text()
@@ -132,6 +133,26 @@ with tempfile.TemporaryDirectory() as temp:
     start = ('', 'Restricted · Linux')
     quit_clean = ('/quit\r', 'Host checkout unchanged.')
     change = ('!sed -i s/+/-/ src/total.cjs; echo FIX-$(./total)-END\r', 'FIX-600-END')
+    export_menu = ('/quit\r', 'Review and export')
+    inspect = ('\x1b[B\r', 'Save patch and quit')
+    finish = ('\x1b[B\r', 'Host checkout unchanged.')
+
+    def check_export(frames, expected):
+        assert expected in frames[-2]
+        assert 'Accept and sign' not in frames[-2]
+        saved = re.search(r'/tmp/pi-candidate-[a-zA-Z0-9]{6}/[0-9a-f]{40}\.patch', frames[-1])
+        assert saved, frames[-1][-500:]
+        path = Path(saved.group())
+        try:
+            assert expected in path.read_text()
+        finally:
+            path.unlink()
+            path.parent.rmdir()
+
+    frames = run(home, [start, change, export_menu, inspect, ('\r', 'Continuing work'),
+                        ('!echo KEPT-$(./total)-END\r', 'KEPT-600-END'),
+                        export_menu, inspect, finish], script=demo)
+    check_export(frames, '+module.exports')
     menu = ('/quit\r', 'Review and submit changes')
     review = ('\x1b[B\r', 'Accept and sign')
     frames = run(home, [start, change, menu, ('\r', 'Continuing work'),
@@ -176,4 +197,9 @@ esac
                    ('/phone share\r', 'Scan privately'), ('x', 'Phone awaiting scan'),
                    ('/phone off\r', 'Phone off. Guest retained.'), quit_clean],
             script=demo, args=('--mobile',), extra=opts)
-        print('Mobile: opt-in, native pairing panel with simulated Serve, disconnect and clean exit passed')
+        frames = run(home, [('', 'review on quit'), ('/phone share\r', 'Scan privately'),
+                            ('x', 'Phone awaiting scan'),
+                            ('!echo net > report.txt; echo READY-$(uname -s)\r', 'READY-Linux'),
+                            export_menu, inspect, finish], script=demo, args=('--mobile',), extra=opts)
+        check_export(frames, '+net')
+        print('Mobile: opt-in, simulated Serve, disconnect and desktop quit export passed')

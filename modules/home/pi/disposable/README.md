@@ -38,9 +38,9 @@ policy, then invokes `agent-session audit start --sandbox restricted` with the
 real Pi adapter. It uses the dedicated pilot login, not your everyday Pi
 profile. `!./total` should print `1000`. Ask Pi to subtract refunds and verify
 the result, or run `!sed -i s/+/-/ src/total.cjs; ./total` for a no-model
-check. Expect `600`, also after `/reload`. Before quitting, try the patch
-review below. `/quit` discards guest state. The script checks the managed
-checkout and removes the demo; an explicitly saved patch survives.
+check. Expect `600`, also after `/reload`. The footer should say `review on quit`.
+The script checks the managed checkout and removes the demo after Pi exits;
+an explicitly saved patch survives.
 
 `restricted.sh` accepts **start only**. `launch` and `resume` refuse rather
 than substitute a new VM. No workspace persistence yet. Do not bind the
@@ -58,6 +58,19 @@ still be trusted. **Do not use a repository containing sensitive data:** tools
 can read all imported files and send their contents to the model provider.
 
 ### Review and export a candidate
+
+Every Restricted pilot checks for changes on interactive `/quit`. With a clean
+workspace Pi exits normally. With changes, Enter keeps working. Choose **Review
+and export**, inspect the diff on the desktop, then **Save patch and quit**.
+The terminal prints the private patch path. Nothing is applied or signed.
+The contribution rehearsal below offers submission instead of export.
+
+Cancellation, a changed diff or a failed save keeps the VM alive. **Discard
+changes** exits without saving, even if the change cannot be represented as a
+patch. A previous manual export does not mark guest files clean. Forced exit,
+signals and terminal loss are not interactive review or recovery paths.
+
+To inspect or export while continuing to work:
 
 1. In idle native Pi, use `/changes` to display the complete unified diff
    against the imported commit. Review all additions, deletions and mode changes.
@@ -91,7 +104,7 @@ devenv -q shell -- bash tests/demo-pi-restricted.sh --contribution
 ```
 
 In Pi run `!sed -i s/+/-/ src/total.cjs; ./total` (expect `600`), then `/quit`.
-Only this demo opts into interactive quit review. No changes means normal exit.
+Only this demo configures a trusted verifier. No changes means normal exit.
 With edits, Enter keeps working. Select **Review and submit changes** to see
 the host-checked diff or **Discard changes** to exit without signing.
 
@@ -153,8 +166,9 @@ not remote control of desktop dialogs, slash commands, device settings, push or
 voice. No extra summarizer. Some unsupported controls may still be visible.
 
 Run `/phone off` on the Mac and confirm the phone can no longer send. The guest
-stays live. Check `!node --test` and `/changes`, then optionally `/export-patch`
-**before** `/quit`. No signing or automatic application. Remove any saved patch
+stays live. Check `!node --test` and `/changes`, then `/quit` to review and
+export. Quit decisions are desktop-only. While the menu is open the phone
+cannot send or interrupt. No signing or automatic application. Remove any saved patch
 when done. The browser may keep pairing state; clear site data after the trial.
 
 The QR expires after ten minutes. Pairing grants **seven days** in this running
