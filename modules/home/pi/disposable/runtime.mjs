@@ -61,8 +61,8 @@ function guestTools(vm, operations) {
   ];
 }
 
-export async function open({ image, models, model, source, quitReview, mobile }) {
-  const profile = source ? 'Restricted' : 'Disposable';
+export async function open({ image, models, model, source, quitReview, mobile, state }) {
+  const profile = state?.files ? 'Resumed Restricted' : source ? 'Restricted' : 'Disposable';
   const revision = source ? ` · ${source.commit.slice(0, 12)}` : '';
   const status = `${profile} · Linux · guest offline${revision} · ${quitReview ? 'review on quit' : 'discarded on exit'}`;
   const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: false },
@@ -72,7 +72,7 @@ export async function open({ image, models, model, source, quitReview, mobile })
     if (ready.exitCode || ready.stdout.trim() !== 'Linux aarch64') throw Error('Guest preflight failed');
     if (source) {
       const { importSnapshot } = await import('./snapshot.mjs');
-      await importSnapshot(vm, source);
+      await importSnapshot(vm, state?.files ? state : source);
     }
     const operations = guestShell(vm);
     const customTools = guestTools(vm, operations);
@@ -83,6 +83,10 @@ export async function open({ image, models, model, source, quitReview, mobile })
     if (quitReview) {
       quitReview.read = async () => review.candidate(source, await review.scanGuest(vm));
       quitReview.save = patch => review.savePatch(source.commit, patch);
+      if (state) {
+        quitReview.suspend = async () => state.save(await review.scanGuest(vm));
+        quitReview.forget = state.forget;
+      }
     }
     function controls(pi) {
       if (mobile) mobile(pi, () => !!quitReview?.busy);
@@ -119,7 +123,7 @@ export async function open({ image, models, model, source, quitReview, mobile })
       const execute = session.executeBash.bind(session);
       session.executeBash = (command, chunk, options) => execute(command, chunk, { ...options, operations });
       return { ...result, services, diagnostics: [] };
-    }, { cwd, agentDir, sessionManager: SessionManager.inMemory(cwd) });
+    }, { cwd, agentDir, sessionManager: state?.manager ?? SessionManager.inMemory(cwd) });
   } catch (error) {
     await vm.close();
     throw error;

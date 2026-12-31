@@ -41,7 +41,7 @@ export async function scanGuest(vm) {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
 }
 
-function filesByPath(files) {
+export function filesByPath(files) {
   if (!Array.isArray(files) || files.length > 4096) throw Error('Invalid candidate');
   const result = new Map();
   let size = 0;
