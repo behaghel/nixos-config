@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -29,7 +31,7 @@ function fixture(t) {
   return { cwd, git, record };
 }
 
-test('Project requires its own managed binding and a cleanly bounded source directory', async t => {
+test('Project requires its own binding and protects a worktree without relying on its layout', async t => {
   const { projectRoot, snapshot } = await import('./snapshot.mjs');
   const { cwd, record } = fixture(t);
   const src = join(cwd, 'src');
@@ -47,11 +49,22 @@ test('Project requires its own managed binding and a cleanly bounded source dire
     assert.throws(() => projectRoot(session, cwd), /Unsupported/);
     rmSync(path);
   }
+  const socket = createServer().listen(path);
+  await once(socket, 'listening');
+  try { assert.throws(() => projectRoot(session, cwd), /Unsupported/); }
+  finally { socket.close(); await once(socket, 'close'); }
   writeFileSync(join(src, '.env'), 'private');
-  assert.throws(() => projectRoot(session, cwd), /Unsupported/);
-  rmSync(join(src, '.env'));
   writeFileSync(path, 'ok');
-  assert.equal(projectRoot(session, cwd), src);
+  const view = projectRoot(session, cwd);
+  assert.equal(view.root, cwd);
+  assert.ok(view.hidden.includes('.git'));
+  assert.ok(view.hidden.includes('src/nested/alias'));
+  assert.ok(view.hidden.includes('src'));
+  assert.ok(!view.hidden.includes('tool name'));
+  writeFileSync(join(cwd, '.agent-session-exclude'), 'tool name\n');
+  assert.ok(projectRoot(session, cwd).hidden.includes('tool name'));
+  writeFileSync(join(cwd, '.agent-session-exclude'), '../outside\n');
+  assert.throws(() => projectRoot(session, cwd), /exclusion/);
 });
 
 test('only committed bytes and executable modes, independent of checkout files and archive filters', async t => {

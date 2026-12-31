@@ -1,4 +1,4 @@
-import { VM, RealFSProvider } from '@earendil-works/gondolin';
+import { VM, nativeMounts } from '@earendil-works/gondolin';
 import {
   createAgentSession, createAgentSessionRuntime, DefaultResourceLoader, SessionManager, SettingsManager,
   createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, createLsToolDefinition,
@@ -61,12 +61,33 @@ function guestTools(vm, operations) {
   ];
 }
 
-function projectMount(root) {
-  return { mounts: { '/workspace': new RealFSProvider(root) }, hooks: {
+async function projectMount({ root, hidden }) {
+  const { privateName } = await import('./snapshot.mjs');
+  const fold = path => path.normalize('NFC').toLowerCase();
+  const blocked = new Set(hidden.map(fold));
+  const parents = new Set(['']);
+  for (const path of blocked) {
+    const parts = path.split('/');
+    while (parts.length > 1) { parts.pop(); parents.add(parts.join('/')); }
+  }
+  const provider = nativeMounts.host(root, { hide: hidden.map(path => `/${path}`) });
+  const deny = () => { throw Object.assign(Error('Project operation denied'), { code: 'EACCES' }); };
+  return { mounts: { '/workspace': provider }, hooks: {
     before({ op, path, oldPath, newPath }) {
-      const paths = [path, oldPath, newPath].filter(p => p !== undefined);
-      if (op === 'symlink' || op === 'link' || paths.some(p => p.split('/').some(part => part.startsWith('.'))))
-        throw Object.assign(Error('Project operation denied'), { code: 'EACCES' });
+      if (op === 'symlink' || op === 'link') deny();
+      for (const raw of [path, oldPath, newPath]) {
+        if (!raw || (raw !== '/workspace' && !raw.startsWith('/workspace/'))) continue;
+        if (/\p{Default_Ignorable_Code_Point}/u.test(raw)) deny();
+        const name = fold(raw.slice('/workspace/'.length));
+        // Renaming a parent could expose hidden children under a new name;
+        // changing its permissions could grant other host users access.
+        if (['rename', 'chmod', 'rmdir'].includes(op) && parents.has(name)) deny();
+        let prefix = '';
+        for (const part of name.split('/')) {
+          prefix = prefix ? `${prefix}/${part}` : part;
+          if (privateName(part) || blocked.has(prefix)) deny();
+        }
+      }
     },
   } };
 }
@@ -75,9 +96,9 @@ export async function open({ image, models, model, source, quitReview, mobile, s
   if (project && (source || quitReview || mobile || state)) throw Error('Incompatible Project options');
   const profile = project ? 'Project' : state?.files ? 'Resumed Restricted' : source ? 'Restricted' : 'Disposable';
   const revision = source ? ` · ${source.commit.slice(0, 12)}` : '';
-  const status = `${profile} · Linux · guest offline${revision} · ${project ? 'LIVE host src/' : quitReview ? 'review on quit' : 'discarded on exit'}`;
+  const status = `${profile} · Linux · guest offline${revision} · ${project ? 'LIVE worktree' : quitReview ? 'review on quit' : 'discarded on exit'}`;
   const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: false },
-    vfs: project ? projectMount(project) : null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: `Pi ${profile}` });
+    vfs: project ? await projectMount(project) : null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: `Pi ${profile}` });
   try {
     const workspace = project ? 'test -d /workspace' : 'mkdir /workspace';
     const ready = await vm.exec(`set -e; test "$(ls /sys/class/net)" = lo; ${workspace}; uname -sm`);
@@ -125,7 +146,7 @@ export async function open({ image, models, model, source, quitReview, mobile, s
       cwd: process.cwd(), agentDir, settingsManager, extensionFactories: [{ name: `gondolin-${profile.toLowerCase()}`, factory: controls }],
       noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       appendSystemPrompt: [],
-      systemPrompt: project ? 'You are in an offline Project Linux VM. /workspace is the managed worktree src directory. Changes write through to the host immediately. No Git, links or dotfiles. Other guest files are temporary.' : `You are a coding agent in a ${profile.toLowerCase()} Linux VM. Work in ${cwd}.${source ? ` The files are a copy of commit ${source.commit}, without Git history.` : ''} No guest network or host mounts. Files are discarded on exit.`,
+      systemPrompt: project ? 'You are in an offline Project Linux VM. /workspace is the managed worktree root. Changes write through to the host immediately. No Git, links or dotfiles. Other guest files are temporary.' : `You are a coding agent in a ${profile.toLowerCase()} Linux VM. Work in ${cwd}.${source ? ` The files are a copy of commit ${source.commit}, without Git history.` : ''} No guest network or host mounts. Files are discarded on exit.`,
     });
     await resourceLoader.reload();
     const loaded = resourceLoader.getExtensions();

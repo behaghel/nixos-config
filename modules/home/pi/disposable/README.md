@@ -34,19 +34,20 @@ prerequisites above, run a fictional managed project:
 devenv -q shell -- bash tests/demo-pi-restricted.sh --project
 ```
 
-Expect `Project · Linux · guest offline · LIVE host src/`. The demo prints
-its temporary host source path before launch. Try these in Pi:
+Expect `Project · Linux · guest offline · LIVE worktree`. The demo prints
+its temporary host worktree path before launch. There is no `src/`. Try in Pi:
 
 ```text
 !pwd; ls /sys/class/net; ls -a
-!node -p "require('./total.cjs')(800,200)"
-!sed -i s/+/-/ total.cjs
-!node -p "require('./total.cjs')(800,200)"
+!test ! -e .git && test ! -e local.txt && echo protected
+!./total
+!sed -i s/+/-/ lib/total.cjs; ./total
 /quit
 ```
 
-Expect `/workspace`, `lo`, `total.cjs` and no `.git`; the result changes
-from `1000` to `600`. The host reports ` M src/total.cjs` (unstaged) and
+Expect `/workspace`, `lo`, `lib`, `total` and `protected`. The root script
+uses the library; its result changes from `1000` to `600`. The host reports
+` M lib/total.cjs` (unstaged) and
 `Primary unchanged. Removing demo.` The demo deletes its temporary project.
 It does not execute the edited file on the host. No model turn is required.
 
@@ -58,14 +59,29 @@ on failed commands or abnormal exit. There is no quit review or rollback.
 This pilot does not enable phone access or install a personal binding.
 
 The adapter verifies the session, branch and creation commit. Gondolin mounts
-only that worktree's existing `src/` as `/workspace` (not `/workspace/src`).
-Use an exclusive, trusted tree: no concurrent host writers, automatic watchers,
-secret files, mounted subtrees or host execution of unreviewed content. All
-files there, including ignored files, can reach model context. Preflight rejects
-links, special files, dotfiles, different devices and over 10,000 entries;
-VFS hooks deny link creation and dot paths. This is not a storage quota or
-protection against a host changing paths during execution. Use Restricted for
-unfamiliar sources or when you need approval before host changes.
+the managed worktree at `/workspace`. The commit supplies **names**, not file
+contents: visible files are live. New guest files write through too. No guest
+network, host preparation, Git credentials or publication tools are added.
+
+At startup the adapter hides paths absent from the creation tree, dot-prefixed
+entries (including `.git`, `.env` and `.github`), common credential filenames
+and key extensions. It rejects links, sockets, other special files and device
+changes in the scanned tree. Limits: 10,000 scanned entries, 1 MiB Git listing.
+VFS hooks also deny new links, protected names and moving or changing permissions
+on ancestors of hidden entries. These conservative rules may block build tools.
+
+To hide more, commit `.agent-session-exclude` at the repository root before
+starting. Use one literal relative file or directory path per line, e.g.
+`local.txt` or `config/private`. No globbing, overrides, trailing slashes or
+`..` components. Empty lines are ignored. Invalid rules or files over 16 KiB
+refuse startup. The policy itself is hidden and cannot grant access.
+
+Filename rules are **not secret detection**. Use an exclusive, trusted tree:
+no credentials, concurrent host writers, automatic watchers or mounted subtrees.
+Anything visible may reach the model. Review changes, including build scripts,
+before running anything on the host. This is not a storage quota, isolation of
+host Pi, or protection against a host changing paths during execution. Use
+Restricted for unfamiliar sources or approval before host changes.
 
 ## Managed Restricted start
 
