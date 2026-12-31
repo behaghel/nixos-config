@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { Worker } from "node:worker_threads";
 import { assertReviewSource, pullRequestSummary } from "./github.ts";
 import { sessionCommand } from "./arguments.ts";
 import {
@@ -458,14 +459,46 @@ export function showExactStatus(root: string, path: string, json: boolean, optio
 	}
 }
 
-export function showStatus(
+// Amortize worker startup over at least three sessions per worker. Only the
+// read-only, local Git phase overlaps; refresh and cleanup remain sequential.
+const inspectionWorkers = 4;
+async function inspectMany(records: SessionMetadata[], progress?: InspectionProgress) {
+	const statuses = new Map<string, SessionStatus>();
+	if (records.length < 3 * inspectionWorkers) {
+		for (const record of records) {
+			progress?.update(`Inspecting ${record.slug}`);
+			statuses.set(record.slug, inspectSession(record));
+		}
+		return statuses;
+	}
+	const workers: Worker[] = [];
+	try {
+		await Promise.all(Array.from({ length: inspectionWorkers }, (_, index) => new Promise<void>((resolve, reject) => {
+			const worker = new Worker(new URL("./inspection-worker.ts", import.meta.url), {
+				workerData: records.filter((_, position) => position % inspectionWorkers === index),
+			});
+			workers.push(worker);
+			worker.on("message", (status: SessionStatus) => {
+				statuses.set(status.slug, status);
+				progress?.update(`Inspected ${statuses.size}/${records.length} · ${status.slug}`);
+			});
+			worker.once("error", (error) => reject(new CliError(error instanceof Error ? error.message : String(error))));
+			worker.once("exit", (code) => code ? reject(new CliError(`Inspection worker exited with status ${code}`)) : resolve());
+		})));
+		return statuses;
+	} finally {
+		await Promise.all(workers.map((worker) => worker.terminate()));
+	}
+}
+
+export async function showStatus(
 	root: string,
 	slug: string | undefined,
 	json: boolean,
 	refresh: boolean,
 	options: PresentationOptions = {},
 	progress?: InspectionProgress,
-): void {
+): Promise<void> {
 	if (slug) validateSlug(slug);
 	const config = loadConfig(root);
 	const discovered = discoverManagedWorktrees(root, config);
@@ -476,8 +509,9 @@ export function showStatus(
 	}
 	const slugs = slug ? [slug] : [...new Set([...records.slugs(), ...discovered.keys()])].sort();
 	const refreshedDefaults = new Map<string, string>();
-	const statuses = slugs.map((sessionSlug) => {
-		progress?.update(`Inspecting ${sessionSlug}`);
+	const pending: SessionMetadata[] = [];
+	const immediate = slugs.map((sessionSlug) => {
+		if (refresh) progress?.update(`Inspecting ${sessionSlug}`);
 		if (!records.has(sessionSlug)) {
 			const worktree = discovered.get(sessionSlug);
 			return worktree
@@ -494,14 +528,20 @@ export function showStatus(
 					: `Invalid session: ${sessionSlug}`;
 			return brokenStatus(sessionSlug, problem);
 		}
-		let defaultBranch = metadata.defaultBranch;
-		if (refresh) {
-			const key = JSON.stringify(sessionRemotes(metadata));
-			const known = refreshedDefaults.get(key);
-			defaultBranch = known ?? refreshMetadataRemote(root, metadata);
-			refreshedDefaults.set(key, defaultBranch);
+		if (!refresh) {
+			pending.push(metadata);
+			return undefined;
 		}
+		const key = JSON.stringify(sessionRemotes(metadata));
+		const defaultBranch = refreshedDefaults.get(key) ?? refreshMetadataRemote(root, metadata);
+		refreshedDefaults.set(key, defaultBranch);
 		return inspectSession(metadata, defaultBranch);
+	});
+	const inspected = await inspectMany(pending, progress);
+	const statuses = immediate.map((status, i) => {
+		const row = status ?? inspected.get(slugs[i]);
+		if (!row) throw new CliError(`Incomplete inspection for ${slugs[i]}.`);
+		return row;
 	});
 	const operation = readOperationLock(root) ?? null;
 	progress?.flush();

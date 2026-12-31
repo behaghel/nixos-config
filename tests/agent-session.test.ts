@@ -8417,6 +8417,45 @@ describe("state-first inspection output", () => {
 		return { ...fixture, terminal };
 	}
 
+	it("overlaps independent inspections, preserves order and reports worker failures", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			writeConfig(fixture.checkout, "true");
+			const names = Array.from({ length: 12 }, (_, i) => `task-${String(i).padStart(2, "0")}`);
+			for (const name of names) prepareFinishSession(fixture, name);
+			writeFileSync(sessionMetadataPath(fixture.checkout, "task-05-broken"), "not JSON");
+			const bin = join(fixture.root, "bin"); mkdirSync(bin);
+			const executable = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+			// Hold the first status until another worktree is inspected. A serial
+			// implementation fails deterministically instead of racing a stopwatch.
+			writeFileSync(join(bin, "git"), `#!/bin/sh
+if [ "$1 $2" = "--no-optional-locks status" ]; then
+  if [ "\${PWD##*/}" = task-00 ]; then
+    if [ -n "$FAIL_PROBE" ]; then echo 'fixture status failed' >&2; exit 1; fi
+    n=0
+    while [ ! -f "$MARKER" ]; do
+      n=$((n+1)); [ "$n" -lt 250 ] || { echo 'no overlapping inspection' >&2; exit 1; }
+      sleep 0.02
+    done
+  else
+    touch "$MARKER"
+  fi
+fi
+exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
+			const env = { PATH: `${bin}:${process.env.PATH}`, MARKER: join(fixture.root, "overlap") };
+			const args = ["list", "--inspect", "--json"];
+			const result = runCli(fixture.checkout, args, env);
+			if (result.status !== 0) throw new Error(result.stderr);
+			const rows = JSON.parse(result.stdout).sessions;
+			expect(rows.map((session) => session.slug)).toEqual([...names, "task-05-broken"].sort());
+			expect(rows[6].state).toBe("broken");
+			const failed = runCli(fixture.checkout, args, { ...env, FAIL_PROBE: "1" });
+			expect(failed.status).toBe(1);
+			expect(failed.stderr.trim()).toBe("fixture status failed");
+			expect(failed.stdout).toBe("");
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("discovers topology once per inspection rather than per session", () => {
 		const fixture = createRepositoryFixture();
 		try {

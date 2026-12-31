@@ -246,11 +246,15 @@ export function withInspection<T>(label: string, json: boolean, options: Present
 		flush() { if (transient) process.stderr.write("\r\x1b[2K"); transient = false; },
 	};
 	progress.update(label);
-	try { return operation(progress); }
-	catch (error) {
-		if (json) throw error;
-		throw visibleFailure(error, options);
-	} finally { progress.flush(); }
+	const fail = (error: unknown): never => {
+		throw json ? error : visibleFailure(error, options);
+	};
+	let result: T;
+	try { result = operation(progress); }
+	catch (error) { progress.flush(); return fail(error); }
+	if (result instanceof Promise) return result.catch(fail).finally(progress.flush) as T;
+	progress.flush();
+	return result;
 }
 
 /** Compact preparation only; callers retain the existing machine reporter. */
