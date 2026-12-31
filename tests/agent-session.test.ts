@@ -1587,18 +1587,19 @@ describe("receipt-bound recursive finish", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000); // Includes three worktree preparations and final approval.
 
-	for (const answer of ["\n", "n\n", "EOF"]) {
-		it(`cancels recursive cleanup without effects on final answer ${JSON.stringify(answer)}`, () => {
-			const fixture = setup();
-			try {
+	it("cancels recursive cleanup without effects on empty input, refusal and EOF", () => {
+		const fixture = setup();
+		try {
+			// Each cancellation must leave the same tree available for another review.
+			for (const answer of ["\n", "n\n", "EOF"]) {
 				const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish", "--all", "--delete-branches"], answer, "", fixture.environment);
 				expect(result.status).toBe(1);
 				expect(result.output).toContain("cancelled");
 				expect(existsSync(fixture.log)).toBe(false);
 				for (const session of [fixture.parent, fixture.child, fixture.grandchild]) expect(existsSync(session.worktreePath)).toBe(true);
-			} finally { rmSync(fixture.root, { recursive: true, force: true }); }
-		});
-	}
+			}
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
 
 	it("refuses non-terminal recursive cleanup without an explicit receipt", () => {
 		const fixture = setup();

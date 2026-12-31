@@ -15,18 +15,19 @@ const groups = [
     "guarded inactive batch finish", "batch inspection evidence and scaling",
     "reviewed legacy ownership mapping", "explicit unrecorded-worktree retirement",
     "session-scoped recursive preview", "metadata-only inventory",
-    "PR dependency diagnostics",
+    "PR dependency diagnostics", "creator conversation trees",
   ],
   [
     "receipt-bound recursive finish", "independent work from a PR",
     "agent-session diagnostics and completions", "cheap inventory and exact resource inspection",
+    "interrupted activity reconciliation",
   ],
   [
     "Node terminal confirmation", "receipt-bound artifact disposal",
     "historical PRs and release bases", "agent-session cd and run",
     "human finish workflow", "read-only doctor", "inactive-session batch preview",
     "explicit session branch ownership", "agent-session status, launch, and resume",
-    "recent-first inventory table", "recursive scope completion guidance",
+    "recent-first inventory table", "recursive scope completion guidance", "plain finish child selection",
   ],
 ];
 const escapeRegex = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -56,7 +57,11 @@ export async function runShards({ jobs = 4, spawnProcess = spawn, output = proce
           "test", "./tests/agent-session.test.ts", "./tests/agent-session-templates.test.ts",
           "--timeout", "90000", "--test-name-pattern", shardPatterns[index],
         ], {
-          env: { ...env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), TMPDIR: temporary },
+          env: {
+            ...env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), TMPDIR: temporary,
+            // Reuse compiled CLI modules across fresh Node processes, never across shards or builds.
+            NODE_COMPILE_CACHE: join(temporary, "node-compile-cache"),
+          },
           stdio: ["ignore", "pipe", "pipe"],
         });
         for (const stream of [child.stdout, child.stderr]) {
