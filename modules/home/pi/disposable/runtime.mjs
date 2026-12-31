@@ -80,16 +80,23 @@ export async function open({ image, models, model, source, quitReview, mobile, s
     const agentDir = process.env.PI_CODING_AGENT_DIR;
     const settingsManager = SettingsManager.inMemory();
     const review = source ? await import('./patch.mjs') : undefined;
+    let phone;
     if (quitReview) {
       quitReview.read = async () => review.candidate(source, await review.scanGuest(vm));
       quitReview.save = patch => review.savePatch(source.commit, patch);
       if (state) {
-        quitReview.suspend = async () => state.save(await review.scanGuest(vm));
+        quitReview.canKeepPhone = () => phone?.paired();
+        quitReview.suspend = async withPhone => {
+          const files = await review.scanGuest(vm);
+          // No event-loop gap between capturing replay state and closing the hub.
+          state.save(files, withPhone ? phone.capture() : undefined);
+          phone?.stop();
+        };
         quitReview.forget = state.forget;
       }
     }
     function controls(pi) {
-      if (mobile) mobile(pi, () => !!quitReview?.busy);
+      if (mobile) phone = mobile(pi, () => !!quitReview?.busy, state);
       if (review) review.registerReview(pi, source, () => review.scanGuest(vm));
       pi.on('session_start', (_, ctx) => ctx.ui.setStatus('gondolin', status));
       pi.on('session_shutdown', async ({ reason }) => { if (reason !== 'reload') await vm.close(); });

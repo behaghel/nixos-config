@@ -59,6 +59,36 @@ test('one private checkpoint restores the exact Pi conversation leaf and workspa
   assert.throws(resume, /checkpoint/i);
 });
 
+test('phone handoff is private, separate, single-use and bound to this exact suspension', t => {
+  const { start, resume, path } = fixture(t);
+  const grant = { device: 'fictional-device-marker' };
+  const first = start();
+  first.save(files, grant);
+  first.close();
+  const original = readFileSync(path);
+  assert.ok(!original.includes(grant.device));
+  const sidecar = `${path}.phone`;
+  assert.equal(statSync(sidecar).mode & 0o777, 0o600);
+  const stale = readFileSync(sidecar);
+  const second = resume();
+  assert.deepEqual(second.takePhone(), grant);
+  assert.equal(second.takePhone(), undefined);
+  second.close();
+  const afterCrash = resume();
+  assert.equal(afterCrash.takePhone(), undefined);
+  afterCrash.save(files);
+  afterCrash.close();
+  writeFileSync(sidecar, stale, { mode: 0o600 });
+  const changed = resume();
+  assert.equal(changed.takePhone(), undefined);
+  changed.save(files, grant);
+  changed.close();
+  writeFileSync(path, original);
+  const rollback = resume();
+  assert.equal(rollback.takePhone(), undefined);
+  rollback.close();
+});
+
 test('persistent launcher refuses launch and extra arguments', () => {
   const script = fileURLToPath(new URL('./persistent.sh', import.meta.url));
   for (const args of [['launch', session, '/example'], ['resume', session, '/example', 'extra']]) {

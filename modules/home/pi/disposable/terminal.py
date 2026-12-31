@@ -186,7 +186,8 @@ with tempfile.TemporaryDirectory() as temp:
     check_export(frames, '+module.exports')
     print('Restricted: fresh process restored Pi history, guest files and original diff passed')
     if sys.argv[1:] == ['--mobile']:
-        run(home, [('', 'Confirm phone-only')], 64, demo, ('--mobile',))
+        for flag in ('--mobile', '--mobile-resume'):
+            run(home, [('', 'Confirm phone-only')], 64, demo, (flag,))
         fake = home / 'tailscale'
         fake.write_text('''#!/bin/bash
 case "$*" in
@@ -214,4 +215,12 @@ esac
                             ('!echo net > report.txt; echo READY-$(uname -s)\r', 'READY-Linux'),
                             export_menu, inspect, finish], script=demo, args=('--mobile',), extra=opts)
         check_export(frames, '+net')
-        print('Mobile: opt-in, simulated Serve, disconnect and desktop quit export passed')
+        frames = run(home, [start, ('/phone share\r', 'Scan privately'), ('x', 'Phone awaiting scan'),
+                            ('!echo net > report.txt; echo READY-$(uname -s)\r', 'READY-Linux'),
+                            suspended, resume, ('\r', 'Resumed Restricted'),
+                            ('/phone status\r', 'Phone private'), suspended,
+                            ('\x1b[B\x1b[B\r', 'Save patch and quit'), finish],
+                     script=demo, args=('--mobile-resume',), extra=opts)
+        assert 'Suspend with phone' not in frames[4]
+        check_export(frames, '+net')
+        print('Mobile: opt-in, simulated Serve, private resume and desktop quit export passed')
