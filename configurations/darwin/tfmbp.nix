@@ -17,6 +17,7 @@ in
   system.primaryUser = "hub";
 
   myusers = [ "hub" ];
+  nix.settings.trusted-users = [ "hub" ];
 
   # No Touch ID override for sudo; fall back to default PAM stack.
 }

@@ -26,6 +26,7 @@ DESCRIPTIONS = {
     'tmux-recovery': 'tmux session recovery',
     'workon-herdr': 'workon terminal selection and Herdr integration',
     'yknotify-context': 'YubiKey notification context and diagnostics',
+    'user-trust': 'Managed accounts and Nix trust are independent',
     'zsh-direnv-completion': 'Zsh completion with direnv',
 }
 
@@ -60,6 +61,7 @@ SOURCES = {
                       'tests/test-tmux-snapshot.py'),
     'workon-herdr': ('modules/home/tmux/*', 'modules/home/herdr/*'),
     'yknotify-context': ('modules/home/darwin/yknotify/*', 'tests/test-yknotify-*.py'),
+    'user-trust': ('modules/common/myusers.nix',),
     'zsh-direnv-completion': ('modules/home/direnv/completions.zsh',
                               'tests/zsh-direnv-completion.sh'),
 }
