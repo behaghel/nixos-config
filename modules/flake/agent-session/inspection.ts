@@ -104,8 +104,7 @@ export function sessionBranchSets(metadata: SessionMetadata, cwd = metadata.work
 	return branchSets(metadata, cwd);
 }
 
-function branchSets(metadata: SessionMetadata, cwd: string, observedBranch?: string) {
-	const local = localBranches(cwd);
+function branchSets(metadata: SessionMetadata, cwd: string, observedBranch?: string, local = localBranches(cwd)) {
 	const owned = new Set<string>();
 	const unresolved = new Set<string>();
 	if (metadata.branches) {
@@ -159,13 +158,23 @@ function trackingStatus(worktree: string, branch: string) {
 	return { clean, publication, ahead, behind };
 }
 
-function checkoutIdentity(worktree: string) {
-	const result = run("git", ["rev-parse", "--show-toplevel", "--symbolic-full-name", "HEAD"], worktree);
+interface BranchSnapshot {
+	commonDirectory: string;
+	local: Set<string>;
+}
+
+function checkoutIdentity(worktree: string, snapshot?: BranchSnapshot) {
+	const result = run("git", ["rev-parse", "--show-toplevel",
+		...(snapshot ? ["--path-format=absolute", "--git-common-dir"] : []), "--symbolic-full-name", "HEAD"], worktree);
 	// Ref names cannot contain newlines, but worktree paths can.
 	const separator = result.stdout.lastIndexOf("\n");
 	const ref = result.stdout.slice(separator + 1);
 	if (result.status === 0 && separator > 0 && ref.startsWith("refs/heads/")) {
-		return { root: result.stdout.slice(0, separator), branch: ref.slice("refs/heads/".length) };
+		const paths = result.stdout.slice(0, separator);
+		const branch = ref.slice("refs/heads/".length);
+		if (!snapshot) return { root: paths, branch };
+		// Never apply the primary's refs to a replacement repository.
+		if (paths === `${worktree}\n${snapshot.commonDirectory}`) return { root: worktree, branch, local: snapshot.local };
 	}
 	// Detached, unborn or ambiguous HEAD: retain the original conflict diagnostics.
 	const root = run("git", ["rev-parse", "--show-toplevel"], worktree);
@@ -177,6 +186,7 @@ export function inspectSession(
 	metadata: SessionMetadata,
 	defaultBranch = metadata.defaultBranch,
 	allowUnownedAttachedBranch = false,
+	snapshot?: BranchSnapshot,
 ): SessionStatus {
 	if (!existsSync(metadata.worktreePath)) {
 		return {
@@ -194,8 +204,8 @@ export function inspectSession(
 			problem: `Managed worktree is missing. Recover with: ${sessionCommand(metadata.slug, "finish")} --force`,
 		};
 	}
-	const { root, branch } = checkoutIdentity(metadata.worktreePath);
-	const { owned: ownedBranches, allowed: allowedBranches } = branchSets(metadata, metadata.worktreePath, branch);
+	const { root, branch, local } = checkoutIdentity(metadata.worktreePath, snapshot);
+	const { owned: ownedBranches, allowed: allowedBranches } = branchSets(metadata, metadata.worktreePath, branch, local);
 	if (
 		!root || realpathSync(root) !== metadata.worktreePath || !branch ||
 		(!allowedBranches.includes(branch) && !allowUnownedAttachedBranch)
@@ -462,12 +472,13 @@ export function showExactStatus(root: string, path: string, json: boolean, optio
 // Amortize worker startup over at least three sessions per worker. Only the
 // read-only, local Git phase overlaps; refresh and cleanup remain sequential.
 const inspectionWorkers = 4;
-async function inspectMany(records: SessionMetadata[], progress?: InspectionProgress) {
+async function inspectMany(root: string, commonDirectory: string, records: SessionMetadata[], progress?: InspectionProgress) {
 	const statuses = new Map<string, SessionStatus>();
+	const snapshot = records.length > 1 ? { commonDirectory, local: localBranches(root) } : undefined;
 	if (records.length < 3 * inspectionWorkers) {
 		for (const record of records) {
 			progress?.update(`Inspecting ${record.slug}`);
-			statuses.set(record.slug, inspectSession(record));
+			statuses.set(record.slug, inspectSession(record, record.defaultBranch, false, snapshot));
 		}
 		return statuses;
 	}
@@ -475,7 +486,7 @@ async function inspectMany(records: SessionMetadata[], progress?: InspectionProg
 	try {
 		await Promise.all(Array.from({ length: inspectionWorkers }, (_, index) => new Promise<void>((resolve, reject) => {
 			const worker = new Worker(new URL(`./inspection-worker${extname(import.meta.filename)}`, import.meta.url), {
-				workerData: records.filter((_, position) => position % inspectionWorkers === index),
+				workerData: { records: records.filter((_, position) => position % inspectionWorkers === index), snapshot },
 			});
 			workers.push(worker);
 			worker.on("message", (status: SessionStatus) => {
@@ -503,7 +514,8 @@ export async function showStatus(
 	const config = loadConfig(root);
 	const discovered = discoverManagedWorktrees(root, config);
 	// The CLI already resolved root to the primary checkout for this inspection.
-	const records = metadataReader(root, { primary: root });
+	const commonDirectory = commonGitDirectory(root);
+	const records = metadataReader(root, { primary: root, commonDirectory });
 	if (slug && !records.has(slug) && !discovered.has(slug)) {
 		throw new CliError(`No managed session: ${slug}`);
 	}
@@ -537,7 +549,7 @@ export async function showStatus(
 		refreshedDefaults.set(key, defaultBranch);
 		return inspectSession(metadata, defaultBranch);
 	});
-	const inspected = await inspectMany(pending, progress);
+	const inspected = await inspectMany(root, commonDirectory, pending, progress);
 	const statuses = immediate.map((status, i) => {
 		const row = status ?? inspected.get(slugs[i]);
 		if (!row) throw new CliError(`Incomplete inspection for ${slugs[i]}.`);

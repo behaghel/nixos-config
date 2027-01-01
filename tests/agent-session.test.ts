@@ -8536,13 +8536,15 @@ if [ "$1 $2" = "--no-optional-locks status" ]; then
   fi
 fi
 exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
-			const env = { PATH: `${bin}:${process.env.PATH}`, MARKER: join(fixture.root, "overlap") };
+			const env = { PATH: `${bin}:${process.env.PATH}`, MARKER: join(fixture.root, "overlap"), GIT_TRACE: join(fixture.root, "worker-trace") };
 			const args = ["list", "--inspect", "--json"];
 			const result = runCli(fixture.checkout, args, env);
 			if (result.status !== 0) throw new Error(result.stderr);
 			const rows = JSON.parse(result.stdout).sessions;
 			expect(rows.map((session) => session.slug)).toEqual([...names, "task-05-broken"].sort());
 			expect(rows[6].state).toBe("broken");
+			const calls = readFileSync(env.GIT_TRACE, "utf8").split("\n");
+			expect(calls.filter((line) => line.includes("built-in: git for-each-ref") && line.endsWith(" refs/heads"))).toHaveLength(1);
 			const failed = runCli(fixture.checkout, args, { ...env, FAIL_PROBE: "1" });
 			expect(failed.status).toBe(1);
 			expect(failed.stderr.trim()).toBe("fixture status failed");
@@ -8601,6 +8603,13 @@ exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
 			expect(before.map((session) => session.state)).toEqual(sessions.map(() => "ready"));
 			const calls = readFileSync(trace, "utf8").split("\n");
 			const count = (args: string) => calls.filter((line) => line.endsWith(`built-in: git ${args}`)).length;
+			const enumerations = (lines: string[]) => lines.filter((line) => line.includes("built-in: git for-each-ref") && line.endsWith(" refs/heads")).length;
+			expect(enumerations(calls)).toBe(1);
+			// A different repository at a recorded path must consult its own refs.
+			git(fixture.checkout, "worktree", "remove", sessions[3].worktreePath);
+			git(fixture.checkout, "clone", fixture.remote, sessions[3].worktreePath);
+			expect(inspect().find((row) => row.slug === "four").state).toBe("conflict");
+			expect(enumerations(readFileSync(trace, "utf8").split("\n"))).toBe(2);
 			git(sessions[0].worktreePath, "switch", "--detach");
 			git(sessions[1].worktreePath, "switch", "-c", "other/topic");
 			git(sessions[2].worktreePath, "tag", "agent/three");
@@ -8614,7 +8623,7 @@ exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
 			// Git disambiguates the short name in the ownership inventory.
 			expect(identity("three")).toEqual(["conflict", "agent/three"]);
 			expect({ common: count("rev-parse --git-common-dir"), topology: count("worktree list --porcelain"),
-				identity: count("rev-parse --show-toplevel --symbolic-full-name HEAD"),
+				identity: count("rev-parse --show-toplevel --path-format=absolute --git-common-dir --symbolic-full-name HEAD"),
 				branches: count("branch --show-current") }).toEqual({ common: 2, topology: 2, identity: sessions.length, branches: 0 });
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
