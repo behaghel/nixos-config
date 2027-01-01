@@ -1345,9 +1345,13 @@ describe("finish fixtures", () => {
 		try {
 			writeConfig(fixture.checkout, createFakeAgent(fixture.root, join(fixture.root, "agent-log")));
 			const parent = prepareFinishSession(fixture, "parent");
-			const child = runCli(parent.worktreePath, ["child", "create", "--json"]);
+			const trace = join(fixture.root, "creation-trace");
+			const child = runCli(parent.worktreePath, ["child", "create", "--json"], { GIT_TRACE: trace });
 			if (child.status !== 0) throw new Error(child.stderr);
 			expect(JSON.parse(child.stdout).session.parentSessionId).toBe(parent.sessionId);
+			const discovery = readFileSync(trace, "utf8").split("built-in: git fetch")[0].split("\n");
+			// CLI entry, fresh caller under lock, independent target verification.
+			expect(discovery.filter((line) => line.endsWith("built-in: git rev-parse --show-toplevel"))).toHaveLength(3);
 			const inspected = runCli(fixture.checkout, ["parent", "list", "--inspect", "--json"]);
 			if (inspected.status !== 0) throw new Error(inspected.stderr);
 			expect(JSON.parse(inspected.stdout).sessions[0].ownedBranches).toEqual([parent.branch]);
@@ -5465,12 +5469,25 @@ describe("inactive-session batch preview", () => {
 			const bin = join(fixture.root, "fake-devenv");
 			mkdirSync(bin);
 			const observed = join(fixture.root, "activity-during-run");
-			writeFileSync(join(bin, "devenv"), `#!/bin/sh\nnode -e 'const fs = require("node:fs"); const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); fs.writeFileSync(process.argv[2], String(m.activeOperations.length));' ${tomlString(path)} ${tomlString(observed)}\nexit 7\n`);
+			writeFileSync(join(bin, "devenv"), `#!/bin/sh
+node -e '
+  const fs = require("node:fs");
+  const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  fs.writeFileSync(process.argv[2], String(m.activeOperations.length));
+  m.activeOperations.push({ ...m.activeOperations[0], id: "concurrent-work" });
+  fs.writeFileSync(process.argv[1], JSON.stringify(m));
+' ${tomlString(path)} ${tomlString(observed)}
+exit 7\n`);
 			chmodSync(join(bin, "devenv"), 0o755);
-			const failed = runCli(fixture.checkout, ["working", "run", "any-command"], { PATH: `${bin}:${process.env.PATH}` });
+			const trace = join(fixture.root, "activity-trace");
+			const failed = runCli(fixture.checkout, ["working", "run", "any-command"], { PATH: `${bin}:${process.env.PATH}`, GIT_TRACE: trace });
 			expect(failed.status).toBe(7);
 			expect(readFileSync(observed, "utf8")).toBe("1");
-			expect(JSON.parse(readFileSync(path, "utf8")).activeOperations.length).toBe(0);
+			const settled = JSON.parse(readFileSync(path, "utf8"));
+			expect(settled.activeOperations.map((entry: { id: string }) => entry.id)).toEqual(["concurrent-work"]);
+			// Primary and target during navigation, then one per independent lock.
+			const calls = readFileSync(trace, "utf8").split("\n");
+			expect(calls.filter((line) => line.endsWith("built-in: git rev-parse --git-common-dir"))).toHaveLength(4);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 });
@@ -9083,7 +9100,9 @@ describe("read-only doctor", () => {
 			}
 			config.local_links = ["../unsafe"];
 			writeFileSync(configPath, JSON.stringify(config));
-			expect(runCli(fixture.checkout, ["doctor", "--json"]).status).toBe(1);
+			const invalid = runCli(fixture.checkout, ["doctor", "--json"], { AGENT_SESSION_CONFIG: configPath });
+			expect(invalid.status).toBe(1);
+			expect(JSON.parse(invalid.stdout).checks).toContainEqual(expect.objectContaining({ id: "configuration", status: "error" }));
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
