@@ -25,6 +25,7 @@ import {
 	parseOwnershipArguments,
 	parseStartArguments,
 	parseSessionPresentation,
+	parseResumeArguments,
 	parseFinishArguments,
 	parseListArguments,
 	parseBatchArguments,
@@ -127,7 +128,7 @@ export async function main(args: string[]): Promise<number> {
 			return start(root, options.slug, options.launchConfiguredAgent, options.pr, options.trustPr, options);
 		}
 		if (command === "resume") {
-			const options = parseSessionPresentation("resume", rest);
+			const options = parseResumeArguments(rest);
 			return resume(primaryRoot(repositoryRoot()), resolveSessionTarget(options.slug), options);
 		}
 		if (command === "batch") {

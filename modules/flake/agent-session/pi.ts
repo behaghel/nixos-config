@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { commonGitDirectory } from "./git.ts";
-import type { AgentSessionConfig, SessionMetadata } from "./types.ts";
+import type { AgentSessionConfig, LaunchOptions, SessionMetadata } from "./types.ts";
 
 // Pi's persisted trust decision is inherited from the nearest canonical parent.
 // A prompt during Pi startup would be too late to authorize launch arguments.
@@ -32,20 +32,21 @@ function remoteExtension(): string | undefined {
 	} catch { /* Missing or incomplete personal installation. */ }
 }
 
-export function interactiveLaunch(config: AgentSessionConfig, session: SessionMetadata, args: string[]) {
+export function interactiveLaunch(config: AgentSessionConfig, session: SessionMetadata, args: string[], options: LaunchOptions) {
 	const plain = { command: [...config.agent_command, ...args], environment: process.env };
 	if (config.harness !== "pi" || config.agent_command.length !== 1 || config.agent_command[0] !== "pi") return plain;
 	const personal = process.env.AGENT_SESSION_PI_PEERS;
-	const group = config.peer?.defaultGroup;
-	const enabled = config.peer?.enable ?? (personal === "1");
-	if (!enabled || personal === "0") return plain;
-	// Keep the existing personal launcher for projects that haven't opted in.
-	if (config.peer?.enable == null && !group) return { ...plain, command: ["pi-peers", ...args] };
-
+	const choice = options.peerGroup ?? session.peerGroup;
+	const group = choice ?? config.peer?.defaultGroup;
+	const enabled = choice !== undefined || (config.peer?.enable ?? (personal === "1"));
 	const environment = { ...process.env };
 	delete environment.PI_CONTRIBUTION_FD;
 	delete environment.REMOTE_PI_HOME;
 	delete environment.REMOTE_PI_DIRECT_CONFIG;
+	if (options.noPeer || !enabled || (personal === "0" && !options.peerGroup)) return { ...plain, environment };
+	// Keep the existing personal launcher for projects that haven't opted in.
+	if (config.peer?.enable == null && !group) return { ...plain, command: ["pi-peers", ...args] };
+
 	const skip = (reason: string) => {
 		process.stderr.write(`Peer collaboration unavailable: ${reason}. Starting plain Pi.\n`);
 		return { command: plain.command, environment };

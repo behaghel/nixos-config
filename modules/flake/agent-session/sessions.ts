@@ -41,6 +41,10 @@ function stringArray(value: unknown, field: string): string[] {
 	return value as string[];
 }
 
+export function validPeerGroup(value: unknown): value is string {
+	return typeof value === "string" && /^[a-zA-Z0-9_-]{1,48}$/.test(value);
+}
+
 export function loadConfig(_root: string): AgentSessionConfig {
 	const path = process.env.AGENT_SESSION_CONFIG;
 	if (!path) {
@@ -67,7 +71,7 @@ export function loadConfig(_root: string): AgentSessionConfig {
 		if (!raw.peer || typeof raw.peer !== "object" || Array.isArray(raw.peer)) throw new CliError("Invalid peer settings.");
 		const { enable = null, defaultGroup = null } = raw.peer as Record<string, unknown>;
 		if ((enable !== null && typeof enable !== "boolean") ||
-			(defaultGroup !== null && (typeof defaultGroup !== "string" || !/^[a-zA-Z0-9_-]{1,48}$/.test(defaultGroup)))) {
+			(defaultGroup !== null && !validPeerGroup(defaultGroup))) {
 			throw new CliError("Invalid peer enable or defaultGroup setting.");
 		}
 		peer = { enable, defaultGroup };
@@ -284,6 +288,7 @@ function readSessionMetadata(root: string, slug: string, primary: string, path =
 		) : metadata.execution !== undefined) ||
 		(metadata.version >= 3 && (!validSessionId(metadata.sessionId) || !Array.isArray(metadata.branches) || typeof metadata.initialBranchOwned !== "boolean")) ||
 		(metadata.version < 3 && metadata.branches !== undefined) ||
+		(metadata.peerGroup !== undefined && (metadata.execution || !validPeerGroup(metadata.peerGroup))) ||
 		(metadata.creatorConversation !== undefined &&
 			(metadata.version !== 3 || !metadata.creatorConversation ||
 				!validSessionId(metadata.creatorConversation.parentSessionId) ||
@@ -376,7 +381,7 @@ export function creationParentSessionId(root: string): string | null {
 // Hold the global lock only while updating evidence, never while work runs.
 // A crashed or interrupted owner leaves a lease: polling must not erase it or
 // invent a completion time. Preview refuses such uncertain activity evidence.
-export function beginSessionActivity(root: string, slug: string, launch?: SessionMetadata) {
+export function beginSessionActivity(root: string, slug: string, launch?: SessionMetadata, peerGroup?: string) {
 	const operation = { id: randomUUID(), pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() };
 	const binding = withOperationLock(root, "activity-start", () => {
 		const metadata = readMetadata(root, slug);
@@ -385,8 +390,10 @@ export function beginSessionActivity(root: string, slug: string, launch?: Sessio
 		if (launch && (launch.sessionId !== metadata.sessionId || launch.worktreePath !== metadata.worktreePath ||
 			launch.createdAt !== metadata.createdAt || JSON.stringify(launch.execution) !== JSON.stringify(metadata.execution)))
 			throw new CliError("Managed execution binding changed before launch.");
+		if (launch && metadata.peerGroup !== launch.peerGroup) throw new CliError("Peer group changed before launch; retry to use the current choice.");
 		writeMetadata(root, {
 			...metadata,
+			...(peerGroup ? { peerGroup } : {}),
 			lastWorkAt: operation.startedAt,
 			activeOperations: [...(metadata.activeOperations ?? []), operation],
 		});
@@ -409,8 +416,8 @@ export function beginSessionActivity(root: string, slug: string, launch?: Sessio
 	});
 }
 
-export function withSessionActivity<T>(root: string, metadata: SessionMetadata, work: () => T): T {
-	const settle = beginSessionActivity(root, metadata.slug, metadata);
+export function withSessionActivity<T>(root: string, metadata: SessionMetadata, work: () => T, peerGroup?: string): T {
+	const settle = beginSessionActivity(root, metadata.slug, metadata, peerGroup);
 	try { return work(); }
 	finally { settle(); }
 }

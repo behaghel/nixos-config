@@ -1579,6 +1579,22 @@ to verify actual participants. `AGENT_SESSION_PI_PEERS=0` opts out for the
 invocation. Direct launches do not currently start the optional contribution
 connector.
 
+Choose a group explicitly even without repository peer settings:
+
+```sh
+as demo start --peer-group agent-tooling
+as demo resume --no-peer
+as demo resume                         # rejoins agent-tooling
+as demo resume --peer-group api-review # remembers the new group
+```
+
+`--peer-group NAME` records a choice on the managed session being launched,
+not on the repository. When resume opens a recorded creator conversation,
+the choice belongs to the creator's session. `--no-peer` affects only this
+launch and is also valid on `start`. These flags are mutually exclusive and
+aren't available for sandbox or `--no-agent` launches. A saved choice isn't
+proof of connection: trust and the personal profile are checked on each launch.
+
 For projects without repository peer settings, set `AGENT_SESSION_PI_PEERS=1` in your personal environment after [installing pi-peers](../../home/pi/peer/README.md#local-collaboration-with-remote-pi). `start` and `resume` with exactly `agentCommand = [ "pi" ];` launch `pi-peers` instead. `resume` still selects the recorded creator in its parent worktree or continues the latest own conversation. Selection of peers is per invocation, not saved: even a previously isolated conversation can join. Use `AGENT_SESSION_PI_PEERS=0 as <slug> resume` for isolation or if the installed launcher predates resume support. It does not change `launch`, `run`, `--no-agent` or commands with arguments. If the launcher is unavailable, the launch fails; use `as <slug> launch` to open the prepared worktree with the configured agent. To opt out before creation, run `AGENT_SESSION_PI_PEERS=0 as <slug> start`.
 
 `create` and `start` show one updating preparation line on capable terminals.

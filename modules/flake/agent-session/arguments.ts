@@ -1,8 +1,8 @@
 import { CliError } from "./runtime.ts";
 import { personalBranches, personalColor } from "./preferences.ts";
-import { validateSlug } from "./sessions.ts";
+import { validPeerGroup, validateSlug } from "./sessions.ts";
 import { parsePullRequestSelection } from "./github.ts";
-import type { ManagedProfile, BatchFinishOptions, PullRequestSelection, OwnershipOptions, PresentationOptions } from "./types.ts";
+import type { LaunchOptions, ManagedProfile, BatchFinishOptions, PullRequestSelection, OwnershipOptions, PresentationOptions } from "./types.ts";
 
 export const commandNames = [
 	"cd",
@@ -238,7 +238,30 @@ export function parseCreateArguments(input: string[]): PresentationOptions & {
 	return { slug, dryRun, json, freshBranch, pr, trustPr, color, verbose };
 }
 
-export function parseStartArguments(input: string[]): PresentationOptions & {
+function launchArguments(input: string[]) {
+	const rest: string[] = [];
+	let peerGroup: string | undefined;
+	let noPeer = false;
+	for (let index = 0; index < input.length; index++) {
+		const flag = input[index];
+		if (flag !== "--peer-group" && flag !== "--no-peer") { rest.push(flag); continue; }
+		if (peerGroup || noPeer) throw argumentError("Specify --peer-group NAME or --no-peer only once.");
+		if (flag === "--no-peer") noPeer = true;
+		else {
+			const name = input[++index];
+			if (!validPeerGroup(name) || name.startsWith("--")) throw argumentError("Expected --peer-group NAME (1–48 letters, digits, _ or -, not an option).");
+			peerGroup = name;
+		}
+	}
+	return { ...presentationArguments(rest), peerGroup, noPeer };
+}
+
+export function parseResumeArguments(input: string[]): LaunchOptions & { slug: string } {
+	const { args, ...options } = launchArguments(input);
+	return { slug: parseRequiredSlug("resume", args), ...options };
+}
+
+export function parseStartArguments(input: string[]): LaunchOptions & {
 	slug: string;
 	launchConfiguredAgent: boolean;
 	sandbox?: ManagedProfile;
@@ -246,7 +269,7 @@ export function parseStartArguments(input: string[]): PresentationOptions & {
 	trustPr: boolean;
 } {
 	let slug: string | undefined;
-	const { args, color, verbose } = presentationArguments(input);
+	const { args, color, verbose, peerGroup, noPeer } = launchArguments(input);
 	let launchConfiguredAgent = true;
 	let sandbox: ManagedProfile | undefined;
 	let pr: PullRequestSelection | undefined;
@@ -269,7 +292,7 @@ export function parseStartArguments(input: string[]): PresentationOptions & {
 		}
 		else if (!argument.startsWith("-") && !slug) slug = argument;
 		else if (argument.startsWith("-")) {
-			throw unknownOption("start", argument, ["--sandbox", "--no-agent", "--pr", "--trust-pr", "-c", "--create-branch"]);
+			throw unknownOption("start", argument, ["--peer-group", "--no-peer", "--sandbox", "--no-agent", "--pr", "--trust-pr", "-c", "--create-branch"]);
 		} else {
 			throw argumentError(`Unexpected argument '${argument}' for 'start'.`);
 		}
@@ -279,7 +302,8 @@ export function parseStartArguments(input: string[]): PresentationOptions & {
 	if (createBranch && !pr) throw argumentError("--create-branch (-c) requires --pr.");
 	if (createBranch && pr) pr = { ...pr, mode: "independent" };
 	if (sandbox && (pr || !launchConfiguredAgent)) throw argumentError(`--sandbox ${sandbox} requires a fresh session without --pr or --no-agent.`);
-	return { slug, launchConfiguredAgent, sandbox, pr, trustPr, color, verbose };
+	if ((peerGroup || noPeer) && (sandbox || !launchConfiguredAgent)) throw argumentError("Peer options require an ordinary interactive launch.");
+	return { slug, launchConfiguredAgent, sandbox, pr, trustPr, color, verbose, peerGroup, noPeer };
 }
 
 export function parseFinishArguments(input: string[]): PresentationOptions & {
@@ -504,8 +528,8 @@ function usage(): string {
 		"  agent-session <task-slug> ownership (--root | --parent <slug>) (--dry-run | --expected <receipt> --yes) [--json] [--color=auto|always|never] [--verbose] (explicitly reviewed legacy mapping)",
 		"  agent-session <task-slug> create [--dry-run] [--json] [--fresh-branch] [--color=auto|always|never] [--verbose] [--pr <number-or-url> [--trust-pr] [-c|--create-branch]]",
 		"  agent-session <task-slug> launch [--color=auto|always|never] [--verbose]",
-		"  agent-session <task-slug> start [--no-agent] [--color=auto|always|never] [--verbose] [--pr <number-or-url> [--trust-pr] [-c|--create-branch]]",
-		"  agent-session <task-slug> resume [--color=auto|always|never] [--verbose] (recorded creator conversation in parent, otherwise latest own conversation)",
+		"  agent-session <task-slug> start [--no-agent | --peer-group NAME | --no-peer] [--color=auto|always|never] [--verbose] [--pr <number-or-url> [--trust-pr] [-c|--create-branch]]",
+		"  agent-session <task-slug> resume [--peer-group NAME | --no-peer] [--color=auto|always|never] [--verbose] (recorded creator conversation in parent, otherwise latest own conversation)",
 		"  agent-session <task-slug> list --inspect [--json] [--refresh] [--color=auto|always|never] [--verbose]",
 		"  agent-session <task-slug> activity touch (record current engagement, without changing operation records)",
 		"  agent-session <task-slug> activity reconcile [--dry-run [--json]] [--color=auto|always|never] [--verbose] (review and acknowledge interrupted operations, never mark completion)",
