@@ -1,4 +1,4 @@
-{ inputs, ... }:
+{ inputs, config, ... }:
 {
   perSystem = { pkgs, lib, ... }: {
     checks = lib.genAttrs [
@@ -13,6 +13,7 @@
       "opencode-model-config-modes"
       "pi-module"
       "pi-relative-paths"
+      "public-profiles"
       "shell-module"
       "tmux-recovery"
       "user-trust"
@@ -20,6 +21,9 @@
       "yknotify-context"
       "zsh-direnv-completion"
     ]
-      (name: lib.callPackageWith { inherit pkgs lib inputs; } (../../tests + "/${name}.nix") { });
+      (name: lib.callPackageWith {
+        inherit pkgs lib inputs;
+        receiptPolicy = config.homeActivation.receipt;
+      } (../../tests + "/${name}.nix") { });
   };
 }

@@ -48,11 +48,11 @@ class ActivationTest(unittest.TestCase):
             f'Merge pull request #{number} from acme/topic', f'topic-{number}')
         self.rev = git('rev-parse', 'HEAD')
 
-    def run_fake(self, code='pass', host='F2400216'):
+    def run_fake(self, code='pass', host='test-mac'):
         return activate(
             self.rev, self.base, host, [sys.executable, '-c', code],
             repository='behaghel/nixos-config', branch='master',
-            production_host='F2400216',
+            production_host='test-mac',
         )
 
     def test_other_project_requires_its_own_origin_branch_and_host(self):

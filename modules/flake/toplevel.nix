@@ -6,14 +6,6 @@
     inputs.nixos-unified.flakeModules.default
     inputs.nixos-unified.flakeModules.autoWire
   ];
-  homeActivation.receipt = {
-    repository = "behaghel/nixos-config";
-    branch = "master";
-    host = "F2400216";
-    user = "hubertbehaghel";
-    # Last confirmed activation before receipts were introduced (PR #161).
-    baseline = "685c4d5cedd439871bef3b6cf7621d59603dc274";
-  };
 
   perSystem = { self', pkgs, ... }: {
     # For 'nix fmt'. Filter explicitly so accidental `nix fmt foo.py`
