@@ -4,6 +4,11 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": { "test": "node --test test.mjs snapshot.test.mjs patch.test.mjs checkpoint.test.mjs && python3 -B ../../../../tests/test-synthetic-contribution.py && python3 terminal.py" },
+  "overrides": {
+    "@earendil-works/pi-coding-agent@1.12.0": {
+      "minimatch": "11.0.25"
+    }
+  },
   "dependencies": {
     "@earendil-works/gondolin": "0.15.0",
     "@earendil-works/pi-coding-agent": "1.12.0",
