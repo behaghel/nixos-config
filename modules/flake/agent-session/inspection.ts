@@ -271,60 +271,6 @@ export function refreshMetadataRemote(
 	return remoteDefaultBranch(root, metadata.remote);
 }
 
-function inventoryActivityTime(metadata: SessionMetadata): number {
-	return Math.max(...[metadata.createdAt, metadata.lastWorkAt ?? ""]
-		.map((timestamp) => Date.parse(timestamp)).filter(Number.isFinite));
-}
-
-// One local engagement projection for list ordering/labels and inactivity age.
-export function sessionActivityTree(metadata: SessionMetadata[]) {
-	type Node = { metadata: SessionMetadata; activity: number; complete: boolean; limitingSlug: string; prefix: string; children: Node[] };
-	const nodes: Node[] = metadata.map((record) => ({ metadata: record, activity: inventoryActivityTime(record),
-		complete: Number.isFinite(Date.parse(record.createdAt)) && (record.lastWorkAt === undefined || Number.isFinite(Date.parse(record.lastWorkAt))),
-		limitingSlug: record.slug, prefix: "", children: [] }));
-	const byId = new Map<string, Node>();
-	for (const node of nodes) {
-		const id = node.metadata.sessionId;
-		if (!id) continue;
-		if (byId.has(id)) throw new CliError("Ambiguous session identities in creator tree; no inventory emitted.");
-		byId.set(id, node);
-	}
-	const roots: Node[] = [];
-	for (const node of nodes) {
-		const creator = node.metadata.creatorConversation;
-		const parent = creator ? byId.get(creator.parentSessionId) : undefined;
-		if (parent) parent.children.push(node);
-		else roots.push(node);
-	}
-	const visiting = new Set<Node>(), visited = new Set<Node>();
-	function rollup(node: Node): number {
-		if (visiting.has(node)) throw new CliError("Cycle in creator tree; no inventory emitted.");
-		if (visited.has(node)) return node.activity;
-		visiting.add(node);
-		for (const child of node.children) {
-			const activity = rollup(child);
-			node.complete = node.complete && child.complete;
-			if (activity > node.activity) { node.activity = activity; node.limitingSlug = child.limitingSlug; }
-		}
-		visiting.delete(node); visited.add(node);
-		return node.activity;
-	}
-	// Visit every node so a cyclic component cannot disappear as a rootless tree.
-	for (const node of nodes) rollup(node);
-	const compare = (a: Node, b: Node) => b.activity - a.activity ||
-		(a.metadata.slug < b.metadata.slug ? -1 : a.metadata.slug > b.metadata.slug ? 1 : 0);
-	const ordered: Node[] = [];
-	function append(node: Node, prefix = "", connector = "") {
-		node.prefix = prefix + connector;
-		ordered.push(node);
-		const childPrefix = prefix + (connector ? connector === "└── " ? "    " : "│   " : "");
-		const children = node.children.sort(compare);
-		children.forEach((child, index) => append(child, childPrefix, index === children.length - 1 ? "└── " : "├── "));
-	}
-	for (const root of roots.sort(compare)) append(root);
-	return ordered;
-}
-
 // Resolve aliases even when the final component is missing, without treating
 // dangling symlinks or inaccessible ancestors as evidence of absence.
 function canonicalResourcePath(path: string): string {

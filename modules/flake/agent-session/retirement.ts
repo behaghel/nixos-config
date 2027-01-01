@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sessionCommand } from "./arguments.ts";
+import { activityBlocker, completeActivity, type ActivityEvidence } from "./inactivity.ts";
 import { inspectIgnoredData, ignoredDataProblem, type IgnoredDataInspection } from "./artifacts.ts";
 import { commonGitDirectory, git, gitRaw } from "./git.ts";
 import { inspectExactResource, type ExactInspectionContext } from "./inspection.ts";
@@ -15,17 +16,6 @@ export interface Target {
 	metadataHash: string;
 	branches: Record<string, string>;
 	fingerprint: string;
-}
-
-export interface ActivityEvidence {
-	lastWorkAt: string | null;
-	limitingEvidence: string | null;
-	sources: string[];
-	observations: { source: string; timestamp: string }[];
-	filesChecked: number;
-	complete: boolean;
-	inactive: boolean | null;
-	problems: string[];
 }
 
 export interface ProcessSnapshot {
@@ -83,17 +73,6 @@ function processDirectories(): { pid: number; path: string }[] {
 	if (pid !== undefined && !hasCwd) throw new CliError("Incomplete process cwd evidence.");
 	if (!directories.length) throw new CliError("Process cwd evidence was empty or unrecognized.");
 	return directories;
-}
-
-export function completeActivity(evidence: ActivityEvidence, now: number, inactiveMs: number): ActivityEvidence {
-	for (const observation of evidence.observations) {
-		if (!evidence.lastWorkAt || Date.parse(observation.timestamp) > Date.parse(evidence.lastWorkAt)) {
-			evidence.lastWorkAt = observation.timestamp; evidence.limitingEvidence = observation.source;
-		}
-	}
-	evidence.complete = evidence.problems.length === 0 && evidence.lastWorkAt !== null;
-	evidence.inactive = evidence.complete ? Date.parse(evidence.lastWorkAt!) <= now - inactiveMs : null;
-	return evidence;
 }
 
 // Explicit non-age cleanup retains its existing conservative inspection evidence.
@@ -256,8 +235,9 @@ export function inspectCandidate(root: string, invocationRoot: string, slug: str
 			if (changes.length) block("dirty");
 		} catch (error) { candidate.inspectionComplete = false; block("unresolved-evidence", `Working-tree status unavailable: ${String(error)}`); }
 		candidate.activity = inactivityEvidence ? inactivityEvidence(metadata, now) : latestObservedWork(metadata, status.ownedBranches, now, 0);
-		if (!candidate.activity.complete) { candidate.inspectionComplete = false; block("unknown-activity", candidate.activity.problems.join("; ")); }
-		else if (inactivityEvidence && !candidate.activity.inactive) block("recent-activity");
+		const activityReason = activityBlocker(candidate.activity, Boolean(inactivityEvidence));
+		if (activityReason === "unknown-activity") candidate.inspectionComplete = false;
+		if (activityReason) block(activityReason, candidate.activity.problems.join("; "));
 		candidate.ignoredData = inspectIgnoredData(root, metadata.worktreePath, config.local_links, config.disposable_paths,
 			(path, entries) => report?.(`inspect-metadata-chunk:${slug}`, "completed", `${path}: ${entries} metadata entries scanned so far`), config.generated_links);
 		if (!candidate.ignoredData.complete) candidate.inspectionComplete = false;
