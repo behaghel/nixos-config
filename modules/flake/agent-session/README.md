@@ -2032,13 +2032,14 @@ devenv -q --profile agent-session-tests build outputs.agent-session-tests
 devenv -q --profile agent-session-tests shell -- bash tests/zsh-direnv-completion.sh
 ```
 
-`check agent-session` requires independently cached Git adapter, ownership,
+`check agent-session` requires independently cached argument, Git adapter, ownership,
 packaged CLI integration and repository adoption tests (including templates).
 Git and CLI tests share fixture code, not writable repositories. Ownership tests
 check ancestry and branch claims without invoking Git or building the CLI.
-Run either capability directly with the corresponding test file:
+Run an individual capability directly with its test file:
 
 ```sh
+devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-arguments.test.ts
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-git.test.ts
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-ownership.test.ts
 ```

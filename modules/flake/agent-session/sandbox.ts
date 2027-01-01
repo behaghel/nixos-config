@@ -3,11 +3,8 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { CliError, run } from "./runtime.ts";
+import { validProfileName } from "./names.ts";
 import type { AgentSessionConfig, ExecutionSelection, ManagedMode, ManagedExecution, SessionMetadata } from "./types.ts";
-
-export function validProfileName(name: unknown): name is string {
-	return typeof name === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(name);
-}
 
 function validMode(mode: unknown): mode is ManagedMode {
 	return mode === "restricted" || mode === "project";

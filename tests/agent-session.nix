@@ -68,6 +68,14 @@ let
       bun test ./${test} --timeout 90000
       touch "$out"
     '';
+  argumentTests = capability {
+    name = "arguments";
+    sources = [
+      ../modules/flake/agent-session/arguments.ts
+      ../modules/flake/agent-session/names.ts
+      ../modules/flake/agent-session/preferences.ts
+    ];
+  };
   gitTests = capability {
     name = "git";
     sources = [ ../modules/flake/agent-session/git.ts ./agent-session-repository.ts ];
@@ -79,10 +87,11 @@ let
   };
   combine = integration: pkgs.runCommand "agent-session-tests" {
     inherit (integration) AGENT_SESSION_TEST_CLI;
-    passthru = { inherit integration adoption gitTests ownershipTests; };
+    passthru = { inherit integration adoption argumentTests gitTests ownershipTests; };
   } ''
     test -f ${integration}
     test -f ${adoption}
+    test -f ${argumentTests}
     test -f ${gitTests}
     test -f ${ownershipTests}
     touch "$out"

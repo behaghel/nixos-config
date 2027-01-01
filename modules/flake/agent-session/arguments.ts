@@ -1,8 +1,6 @@
 import { CliError } from "./runtime.ts";
 import { personalBranches, personalColor } from "./preferences.ts";
-import { validPeerGroup, validateSlug } from "./sessions.ts";
-import { parsePullRequestSelection } from "./github.ts";
-import { validProfileName } from "./sandbox.ts";
+import { validPeerGroup, validateSlug, validProfileName } from "./names.ts";
 import type { LaunchOptions, ExecutionSelection, BatchFinishOptions, PullRequestSelection, OwnershipOptions, PresentationOptions } from "./types.ts";
 
 export const commandNames = [
@@ -195,6 +193,15 @@ export function parseSessionPresentation(command: string, input: string[]): Pres
 	return { slug: parseRequiredSlug(command, args), color, verbose };
 }
 
+function parsePullRequestSelection(value: string): PullRequestSelection {
+	const url = value.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/([1-9][0-9]*)\/?$/i);
+	const number = Number(url?.[2] ?? value);
+	if ((!url && !/^[1-9][0-9]*$/.test(value)) || !Number.isSafeInteger(number)) {
+		throw argumentError("--pr requires a positive PR number or a github.com PR URL.");
+	}
+	return { number, ...(url ? { repository: url[1]!.toLowerCase() } : {}) };
+}
+
 export function parseCreateArguments(input: string[]): PresentationOptions & {
 	slug: string;
 	dryRun: boolean;
@@ -221,8 +228,7 @@ export function parseCreateArguments(input: string[]): PresentationOptions & {
 		else if (argument === "--pr") {
 			const value = args[++index] ?? "";
 			if (pr !== undefined) throw argumentError("--pr requires exactly one selection.");
-			try { pr = parsePullRequestSelection(value); }
-			catch { throw argumentError("--pr requires a positive PR number or a github.com PR URL."); }
+			pr = parsePullRequestSelection(value);
 		}
 		else if (!argument.startsWith("-") && !slug) slug = argument;
 		else if (argument.startsWith("-")) {
@@ -292,8 +298,7 @@ export function parseStartArguments(input: string[]): LaunchOptions & ExecutionS
 		else if (argument === "-c" || argument === "--create-branch") createBranch = true;
 		else if (argument === "--pr") {
 			if (pr !== undefined) throw argumentError("--pr requires exactly one selection.");
-			try { pr = parsePullRequestSelection(args[++index] ?? ""); }
-			catch { throw argumentError("--pr requires a positive PR number or a github.com PR URL."); }
+			pr = parsePullRequestSelection(args[++index] ?? "");
 		}
 		else if (!argument.startsWith("-") && !slug) slug = argument;
 		else if (argument.startsWith("-")) {
