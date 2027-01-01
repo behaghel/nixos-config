@@ -45,12 +45,19 @@ async function fixture(t) {
   return { open, options: { image, models, model: models.getModel('fiction', 'test') }, cost };
 }
 
-test('Project writes through only src, without links, host configuration, or guest network', async t => {
+test('Project writes across the worktree without exposing protected paths or guest network', async t => {
   const { open, options } = await fixture(t);
-  const project = join(home, 'src');
+  const { projectView } = await import('./snapshot.mjs');
+  const project = join(home, 'worktree');
   mkdirSync(project);
+  mkdirSync(join(project, 'lib'));
   writeFileSync(join(project, 'total'), 'before\n');
-  const rt = await open({ ...options, project });
+  writeFileSync(join(project, 'lib/module.js'), 'library');
+  writeFileSync(join(project, 'lib/auth.ts'), 'code');
+  const hidden = ['.git', 'lib/.env', 'lib/secrets.json', 'lib/client.pem', 'lib/private.txt', 'local.txt'];
+  for (const name of hidden) writeFileSync(join(project, name), 'HOSTONLY');
+  const view = projectView(project, ['total', 'lib', 'lib/module.js', 'lib/auth.ts', ...hidden.slice(1, -1)], ['lib/private.txt', 'forbidden']);
+  const rt = await open({ ...options, project: view });
   t.after(() => rt.dispose());
   const s = rt.session;
   await s.bindExtensions({ mode: 'rpc', uiContext: { setStatus() {}, notify() {} } });
@@ -62,13 +69,23 @@ test('Project writes through only src, without links, host configuration, or gue
   await tool('edit').execute('revise', { path: 'example.js', edits: [{ oldText: 'first', newText: 'second' }] });
   assert.equal(readFileSync(join(project, 'example.js'), 'utf8'), 'second');
   assert.equal(await run(`test ! -e ../marker && test ! -e '${marker}' && test ! -e .git && echo isolated`), 'isolated');
+  assert.equal(await run('ls -A | sort; ls -A lib | sort'), 'example.js\nlib\ntotal\nauth.ts\nmodule.js');
+  assert.equal(await run('mkdir tests && cp lib/module.js tests/example.js && cat tests/example.js'), 'library');
+  assert.equal(readFileSync(join(project, 'tests/example.js'), 'utf8'), 'library');
+  for (const name of [...hidden, '.GIT', 'lib/PRIVATE.txt', 'LOCAL.txt', '/data/workspace/.git', '/data/workspace/lib/private.txt']) {
+    assert.ok((await s.executeBash(`cat ${name}`)).exitCode > 0, name);
+    assert.ok((await s.executeBash(`echo changed > ${name}`)).exitCode > 0, name);
+  }
+  for (const cmd of ['mv /data/workspace/lib /data/workspace/moved', 'mv lib moved', 'mv total lib/private.txt', 'rm .git', 'touch new.key', 'mkdir forbidden', 'chmod 777 lib', 'chmod 777 /workspace'])
+    assert.ok((await s.executeBash(cmd)).exitCode > 0, cmd);
+  for (const name of hidden) assert.equal(readFileSync(join(project, name), 'utf8'), 'HOSTONLY');
   assert.equal(await run('echo after > tmp && mv tmp total && cat total'), 'after');
   assert.equal(readFileSync(join(project, 'total'), 'utf8'), 'after\n');
   writeFileSync(join(project, 'other'), 'from-host');
   assert.equal(await run('cat other'), 'from-host');
   for (const cmd of ['ln -s ../marker alias', 'ln total linked', 'mkdir .git', 'touch .env', 'mv total .GIT'])
     assert.ok((await s.executeBash(cmd)).exitCode > 0, cmd);
-  for (const name of ['alias', 'linked', '.git', '.env', '.GIT']) assert.ok(!existsSync(join(project, name)));
+  for (const name of ['alias', 'linked', '.env', 'new.key']) assert.ok(!existsSync(join(project, name)));
   await s.executeBash('chmod 4755 total');
   assert.equal(lstatSync(join(project, 'total')).mode & 0o7000, 0);
   await s.reload();

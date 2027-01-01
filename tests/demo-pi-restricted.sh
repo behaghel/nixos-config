@@ -65,11 +65,18 @@ date,currency,amount,category,description
 CSV
   git add .gitignore expenses.csv
 else
-  mkdir src
-  printf 'module.exports = (price, refund) => price + refund;\n' > src/total.cjs
-  printf '#!/bin/sh\nnode -e "console.log(require(\x27./src/total.cjs\x27)(800, 200))"\n' > total
+  folder=src
+  if [[ $profile == project ]]; then
+    folder=lib
+    printf 'local.txt\n' > .agent-session-exclude
+    printf 'Fictional host-only settings\n' > local.txt
+    git add .agent-session-exclude local.txt
+  fi
+  mkdir "$folder"
+  printf 'module.exports = (price, refund) => price + refund;\n' > "$folder/total.cjs"
+  printf '#!/bin/sh\nnode -e "console.log(require(\x27./%s/total.cjs\x27)(800, 200))"\n' "$folder" > total
   chmod 755 total
-  git add .gitignore src total
+  git add .gitignore "$folder" total
 fi
 git -c user.name=Demo -c user.email=demo@example.invalid commit -qm initial
 git clone -q --bare . ../origin.git
@@ -78,8 +85,8 @@ git fetch -q origin
 git branch -u origin/master
 base=$(git rev-parse HEAD)
 if [[ $profile == project ]]; then
-  printf '\nProject: /workspace writes directly to %s/src. This temporary demo removes the worktree after /quit.\n' "$PWD/.worktrees/audit"
-  printf 'Fix total.cjs in the guest. The host will show Git status without executing your edits.\n'
+  printf '\nProject: /workspace writes directly to %s. This temporary demo removes the worktree after /quit.\n' "$PWD/.worktrees/audit"
+  printf 'Try !./total then fix lib/total.cjs in the guest. The host will show Git status without executing your edits.\n'
 elif [[ $mobile == yes ]]; then
   printf '\nFictional expenses only. Private until /phone share. Use /phone off to revoke.\n\n'
 else
@@ -115,6 +122,7 @@ test "$(git rev-parse HEAD)" = "$base"
 test "$(git -C .worktrees/audit rev-parse HEAD)" = "$base"
 if [[ $profile == project ]]; then
   git -C .worktrees/audit diff --cached --exit-code --quiet HEAD --
+  git -C .worktrees/audit diff --exit-code --quiet HEAD -- local.txt .agent-session-exclude
   git -C .worktrees/audit status --porcelain --untracked-files=all
   git diff --exit-code --quiet HEAD --
   printf 'Primary unchanged. Removing demo.\n'

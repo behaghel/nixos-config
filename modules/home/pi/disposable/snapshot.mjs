@@ -34,12 +34,31 @@ function binding(sessionId, cwd, profile) {
   return { git, commit, record };
 }
 
-// A fresh, trusted project with no concurrent host writers. Only src itself
-// is mounted; never rely on hiding the worktree's .git through path filtering.
+// Only a fresh trusted checkout. Starting from the creation tree keeps
+// ignored/untracked host files out, without hiding new files the guest writes.
 export function projectRoot(sessionId, cwd) {
-  binding(sessionId, cwd, 'project');
-  const root = join(cwd, 'src');
-  const device = lstatSync(cwd).dev;
+  const { git, commit } = binding(sessionId, cwd, 'project');
+  const tracked = utf8.decode(git(['ls-tree', '-r', '-t', '-z', '--name-only', commit])).split('\0');
+  if (tracked.pop() !== '') throw Error('Invalid Project listing');
+  const policy = join(cwd, '.agent-session-exclude');
+  const stat = lstatSync(policy, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.nlink !== 1 || stat.size > 16384)) throw Error('Invalid Project exclusion file');
+  const exclusions = stat ? utf8.decode(readFileSync(policy)).split(/\r?\n/).filter(Boolean) : [];
+  return projectView(cwd, tracked, exclusions);
+}
+
+export function privateName(name) {
+  return name.startsWith('.') || /^(?:credentials?|secrets?|auth)(?:\.(?:json|ya?ml|toml|ini|xml|txt))?$/i.test(name) ||
+    /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|\.(?:pem|p12|pfx|key|keystore|jks|kdbx)$/i.test(name);
+}
+
+export function projectView(root, tracked, exclusions) {
+  if (exclusions.some(path => path.split('/').some(part => !part || part === '.' || part === '..' || /[\x00-\x1f\\*?]/.test(part))))
+    throw Error('Invalid Project exclusion path');
+  const allowed = new Set(tracked.map(path => path.normalize('NFC')));
+  const hidden = new Set(exclusions);
+  const excluded = new Set(exclusions.map(path => path.normalize('NFC').toLowerCase()));
+  const device = lstatSync(root).dev;
   const directories = [root];
   let count = 0;
   while (directories.length) {
@@ -48,14 +67,20 @@ export function projectRoot(sessionId, cwd) {
     if (!info.isDirectory() || info.dev !== device) throw Error('Unsupported Project directory');
     for (const name of readdirSync(dir, { encoding: 'buffer' })) {
       const part = utf8.decode(name);
-      if (++count > 10000 || part.startsWith('.')) throw Error('Unsupported Project entry');
+      if (++count > 10000 || /[\x00-\x1f\\]/.test(part)) throw Error('Unsupported Project entry');
       const path = join(dir, part);
+      const relative = path.slice(root.length + 1);
       const stat = lstatSync(path);
-      if (stat.isDirectory()) directories.push(path);
-      else if (!stat.isFile() || stat.nlink !== 1 || stat.dev !== device) throw Error('Unsupported Project file');
+      if (stat.dev !== device || !(stat.isDirectory() || (stat.isFile() && stat.nlink === 1)))
+        throw Error('Unsupported Project file');
+      if (privateName(part) || excluded.has(relative.normalize('NFC').toLowerCase())) hidden.add(relative);
+      else {
+        if (!allowed.has(relative.normalize('NFC'))) hidden.add(relative);
+        if (stat.isDirectory()) directories.push(path);
+      }
     }
   }
-  return root;
+  return { root, hidden: [...hidden] };
 }
 
 export function snapshot(sessionId, cwd) {
