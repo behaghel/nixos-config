@@ -12,18 +12,19 @@ const groups = [
   [
     "verified local-link retirement", "agent-session finish",
     "PR review session creation", "explicit current-session targeting",
-    "guarded inactive batch finish", "batch inspection evidence and scaling",
-    "reviewed legacy ownership mapping", "explicit unrecorded-worktree retirement",
+    "batch inspection evidence and scaling", "explicit unrecorded-worktree retirement",
     "session-scoped recursive preview", "metadata-only inventory",
     "PR dependency diagnostics", "creator conversation trees",
   ],
   [
     "receipt-bound recursive finish", "independent work from a PR",
     "agent-session diagnostics and completions", "cheap inventory and exact resource inspection",
-    "interrupted activity reconciliation",
+    "interrupted activity reconciliation", "guarded inactive batch finish",
+    "reviewed legacy ownership mapping",
   ],
   [
     "Node terminal confirmation", "receipt-bound artifact disposal",
+    "single-session finish activity safeguards",
     "historical PRs and release bases", "agent-session cd and run",
     "human finish workflow", "read-only doctor", "inactive-session batch preview",
     "explicit session branch ownership", "agent-session status, launch, and resume",
