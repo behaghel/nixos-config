@@ -9577,6 +9577,53 @@ _agent_session
 });
 
 describe("agent-session status, launch, and resume", () => {
+	it("joins a trusted repository peer group directly with Pi", () => {
+		const home = mkdtempSync("/tmp/as-pi-");
+		const pkg = join(home, ".pi/remote-pi-local/agent/npm/node_modules/remote-pi");
+		const agent = join(home, ".pi/agent");
+		const launch = (group: string | null, slug: string, trusted = true) => {
+			const fixture = createRepositoryFixture();
+			try {
+				const bin = installFixtureCLI(fixture);
+				writeFileSync(join(bin, "pi"), `#!/usr/bin/env node
+console.log(JSON.stringify({home:process.env.REMOTE_PI_HOME, config:JSON.parse(process.env.REMOTE_PI_DIRECT_CONFIG || 'null'), args:process.argv.slice(2)}));`, { mode: 0o755 });
+				writeFileSync(join(bin, "pi-peers"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+				writeConfig(fixture.checkout, "pi");
+				const path = runtimeConfigPath(fixture.checkout);
+				writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), harness: "pi", peer: { enable: true, defaultGroup: group } }));
+				const root = realpathSync(fixture.checkout);
+				writeFileSync(join(agent, "trust.json"), JSON.stringify({ [root]: true, [join(root, ".worktrees", slug)]: trusted }));
+				const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, PI_CODING_AGENT_DIR: agent, REMOTE_PI_HOME: "", REMOTE_PI_DIRECT_CONFIG: "" };
+				const invoke = (action: string) => {
+					const result = runCli(root, [slug, action], env);
+					if (result.status !== 0) throw new Error(result.stderr);
+					return JSON.parse(result.stdout.trim());
+				};
+				const first = invoke("start");
+				if (trusted) {
+					expect(first.config?.agent_name).toBe(slug);
+					expect(first.config.auto_start_relay).toBe(false);
+					expect(first.args.join(" ")).toBe(`-e ${pkg}/dist/index.js --tools +list_peers,+agent_send,+agent_request /remote-pi`);
+					expect(invoke("resume").args.slice(-2).join(" ")).toBe("--continue /remote-pi");
+					expect(invoke("launch").config).toBe(null);
+				}
+				return first;
+			} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+		};
+		try {
+			mkdirSync(agent, { recursive: true });
+			mkdirSync(join(pkg, "dist"), { recursive: true });
+			writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "remote-pi", version: "0.7.0" }));
+			writeFileSync(join(pkg, "dist/index.js"), "");
+			const first = launch("agent-tooling", "one");
+			expect(first.home.startsWith(join(home, ".pi/r/"))).toBe(true);
+			expect(launch("agent-tooling", "two").home).toBe(first.home);
+			expect(launch("unrelated", "three").home === first.home).toBe(false);
+			expect(launch(null, "four").home === first.home).toBe(false);
+			expect(launch("agent-tooling", "five", false).config).toBe(null);
+		} finally { rmSync(home, { recursive: true, force: true }); }
+	}, 30000);
+
 	it("applies the personal Pi peer preference only to plain Pi start and resume", () => {
 		const fixture = createRepositoryFixture();
 		try {

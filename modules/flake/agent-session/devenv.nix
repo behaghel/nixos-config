@@ -10,6 +10,7 @@ let
     version = 1;
     worktree_root = cfg.worktreeRoot;
     agent_command = cfg.agentCommand;
+    inherit (cfg) harness peer;
     prepare_command = cfg.prepareCommand;
     local_links = cfg.localLinks;
     disposable_paths = cfg.disposablePaths;
@@ -92,6 +93,24 @@ in
       type = lib.types.str;
       default = ".worktrees";
       description = "Git-ignored project-local subtree used for managed worktrees.";
+    };
+
+    harness = lib.mkOption {
+      type = lib.types.enum [ "pi" ];
+      default = "pi";
+      description = "Harness for managed session capabilities. Custom agent commands are launched unchanged.";
+    };
+
+    peer.enable = lib.mkOption {
+      type = lib.types.nullOr lib.types.bool;
+      default = null;
+      description = "Join local peers on start and resume. Null inherits the personal preference.";
+    };
+
+    peer.defaultGroup = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "[a-zA-Z0-9_-]{1,48}");
+      default = null;
+      description = "Named local group shared across trusted repositories. Null scopes discovery to this clone.";
     };
 
     agentCommand = lib.mkOption {
