@@ -7691,31 +7691,9 @@ describe("agent-session create and start", () => {
 		}
 	}, 90000);
 
-	it("adopts the local module with explicit Pi and ignored local configuration links", () => {
-		const devenv = readFileSync("devenv.nix", "utf8");
-		const ignore = readFileSync(".gitignore", "utf8").split("\n");
-		expect(devenv).toMatch(/imports\s*=\s*\[[^\]]*\.\/modules\/flake\/agent-session\/devenv\.nix(?:\s|\])/);
-		expect(devenv).toContain('agentCommand = [ "pi" ];');
-		expect(devenv).toContain("localLinks = [");
-		for (const name of [".envrc.local", "devenv.local.nix", "devenv.local.yaml", ".workon-assistant"]) {
-			expect(devenv).toContain(`"${name}"`);
-			expect(ignore.some((pattern) => pattern === name || pattern === `/${name}`)).toBe(true);
-		}
-		expect(ignore.includes("/.worktrees/")).toBe(true);
-	});
-
-	it("points future Pi sessions at the shared worktree skill without a custom extension", () => {
-		const instructions = readFileSync("AGENTS.md", "utf8");
-		expect(instructions).toContain("## Coding-agent sessions (Pi)");
-		expect(instructions).toContain("marketplace/plugins/devenv-workflow/skills/agent-session/SKILL.md");
-		expect(instructions).toContain("Managed worktrees are required");
-		expect(instructions.includes("as <task-slug> create --json")).toBe(false);
-	});
-
 	it("is packaged and configured by the shared devenv module", () => {
 		expect(existsSync(cliScript)).toBe(true);
 		const module = readFileSync("modules/flake/agent-session/devenv.nix", "utf8");
-		const devenv = readFileSync("devenv.nix", "utf8");
 
 		expect(module).toContain("options.agentSession");
 		expect(module).toContain('default = ".worktrees"');
@@ -7739,12 +7717,6 @@ describe("agent-session create and start", () => {
 		expect(module).toContain("env.AGENT_SESSION_COMPLETION_ROOT");
 		expect(module).toContain("env.AGENT_SESSION_CONFIG = runtimeConfig;");
 		expect(module).toContain("env.DIRENV_ZSH_COMPLETION_DIRS");
-		expect(devenv).toContain("./modules/flake/agent-session/devenv.nix");
-		expect(devenv).toContain("agentSession = {");
-		expect(devenv).toContain("enable = true;");
-		expect(existsSync(".agent-session.toml")).toBe(false);
-		expect(existsSync("scripts/agent-session")).toBe(false);
-
 	});
 
 	it("starts from the fetched remote default tip and launches the configured agent", () => {

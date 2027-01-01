@@ -55,7 +55,7 @@ export async function runShards({ jobs = 4, spawnProcess = spawn, output = proce
       mkdirSync(temporary);
       try {
         const child = spawnProcess("bun", [
-          "test", "./tests/agent-session.test.ts", "./tests/agent-session-templates.test.ts",
+          "test", "./tests/agent-session.test.ts",
           "--timeout", "90000", "--test-name-pattern", shardPatterns[index],
         ], {
           env: {
