@@ -45,12 +45,29 @@ let
     bun test ./tests/agent-session-templates.test.ts --timeout 90000
     touch "$out"
   '';
+  # Exercise the Git adapter without pulling the CLI bundle or host config into its cache key.
+  gitTests = pkgs.runCommand "agent-session-git-tests" {
+    nativeBuildInputs = [ pkgs.bun pkgs.git ];
+  } ''
+    export HOME=$(mktemp -d)
+    export XDG_CONFIG_HOME="$HOME/.config"
+    export GIT_CONFIG_NOSYSTEM=1
+    mkdir -p modules/flake/agent-session tests
+    cp ${../modules/flake/agent-session/git.ts} modules/flake/agent-session/git.ts
+    cp ${../modules/flake/agent-session/runtime.ts} modules/flake/agent-session/runtime.ts
+    cp ${../modules/flake/agent-session/types.ts} modules/flake/agent-session/types.ts
+    cp ${./agent-session-repository.ts} tests/agent-session-repository.ts
+    cp ${./agent-session-git.test.ts} tests/agent-session-git.test.ts
+    bun test ./tests/agent-session-git.test.ts --timeout 90000
+    touch "$out"
+  '';
   combine = integration: pkgs.runCommand "agent-session-tests" {
     inherit (integration) AGENT_SESSION_TEST_CLI;
-    passthru = { inherit integration adoption; };
+    passthru = { inherit integration adoption gitTests; };
   } ''
     test -f ${integration}
     test -f ${adoption}
+    test -f ${gitTests}
     touch "$out"
   '';
 in
@@ -89,6 +106,7 @@ combine (pkgs.runCommand "agent-session-integration-tests"
     mkdir -p modules/flake/agent-session tests
     cp ${moduleSource}/* modules/flake/agent-session/
     cp ${./agent-session.test.ts} tests/agent-session.test.ts
+    cp ${./agent-session-repository.ts} tests/agent-session-repository.ts
     cp ${./agent-session-finish-output.ts} tests/agent-session-finish-output.ts
     cp ${./agent-session-runner.mjs} tests/agent-session-runner.mjs
     cp ${./agent-session-runner.test.mjs} tests/agent-session-runner.test.mjs

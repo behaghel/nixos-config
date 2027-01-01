@@ -39,6 +39,7 @@ SOURCES = {
     'agent-session': ('modules/flake/agent-session/*', 'tests/agent-session.test.ts',
                       'tests/agent-session-runner*', 'tests/agent-session-templates.test.ts',
                       'tests/agent-session-finish-output.ts',
+                      'tests/agent-session-git.test.ts', 'tests/agent-session-repository.ts',
                       'marketplace/plugins/devenv-workflow/pi/session-activity.ts',
                       'templates/*', 'devenv.nix', 'AGENTS.md', '.gitignore'),
     'aws-session-once': ('modules/home/darwin/aws-session-once/*',

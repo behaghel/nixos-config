@@ -17,11 +17,11 @@ declare const process: {
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { advanceRemoteDefault, createRepositoryFixture, git } from "./agent-session-repository.ts";
 import { parseFinishArguments } from "../modules/flake/agent-session/arguments.ts";
 import { branchCreationMessage } from "../modules/flake/agent-session/sessions.ts";
 import {
 	chmodSync,
-	cpSync,
 	existsSync,
 	mkdirSync,
 	lstatSync,
@@ -40,70 +40,6 @@ import { dirname, join, resolve } from "node:path";
 
 const sourceCli = resolve("modules/flake/agent-session/cli.ts");
 const cliScript = process.env.AGENT_SESSION_TEST_CLI ?? sourceCli;
-
-function git(cwd: string, ...args: string[]): string {
-	const result = spawnSync("git", args, {
-		cwd,
-		encoding: "utf8",
-		env: process.env,
-	});
-	if (result.status !== 0) {
-		throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
-	}
-	return result.stdout.trim();
-}
-
-function fixturePaths(prefix: string) {
-	const root = mkdtempSync(join(tmpdir(), prefix));
-	const remote = join(root, "remote.git");
-	const seed = join(root, "seed");
-	const checkout = join(root, "checkout");
-	const worktrees = join(checkout, ".worktrees");
-
-	return { root, remote, seed, checkout, worktrees };
-}
-
-function initializeRepository() {
-	const fixture = fixturePaths("agent-session-template-");
-	const { root, remote, seed, checkout } = fixture;
-	git(root, "init", "--bare", remote);
-	git(root, "init", seed);
-	git(seed, "config", "user.name", "Agent Session Test");
-	git(seed, "config", "user.email", "agent-session@example.invalid");
-	writeFileSync(join(seed, "README.md"), "# Fixture\n");
-	writeFileSync(join(seed, ".gitignore"), ".worktrees/\n");
-	git(seed, "add", "README.md", ".gitignore");
-	git(seed, "-c", "commit.gpgsign=false", "commit", "-m", "Initial fixture");
-	git(seed, "branch", "-M", "master");
-	git(seed, "remote", "add", "origin", remote);
-	git(seed, "push", "-u", "origin", "master");
-	git(remote, "symbolic-ref", "HEAD", "refs/heads/master");
-	git(root, "clone", remote, checkout);
-	git(checkout, "config", "user.name", "Agent Session Test");
-	git(checkout, "config", "user.email", "agent-session@example.invalid");
-
-	return fixture;
-}
-
-// One untouched template per worker. Copy files (never hard-link writable Git
-// state) and redirect both remotes before handing a checkout to a test.
-let repositoryTemplate: ReturnType<typeof fixturePaths> | undefined;
-afterAll(() => {
-	if (repositoryTemplate) rmSync(repositoryTemplate.root, { recursive: true, force: true });
-});
-
-function createRepositoryFixture(prefix = "agent-session-") {
-	repositoryTemplate ??= initializeRepository();
-	const fixture = fixturePaths(prefix);
-	try {
-		cpSync(repositoryTemplate.root, fixture.root, { recursive: true });
-		for (const cwd of [fixture.seed, fixture.checkout]) git(cwd, "remote", "set-url", "origin", fixture.remote);
-		return fixture;
-	} catch (error) {
-		rmSync(fixture.root, { recursive: true, force: true });
-		throw error;
-	}
-}
 
 function tomlString(value: string): string {
 	return JSON.stringify(value);
@@ -1324,22 +1260,6 @@ function prepareFinishSession(fixture: ReturnType<typeof createRepositoryFixture
 }
 
 describe("finish fixtures", () => {
-	it("isolates seed pushes, checkout state and remotes between fixtures", () => {
-		const first = createRepositoryFixture();
-		const second = createRepositoryFixture();
-		try {
-			const original = git(second.checkout, "rev-parse", "HEAD");
-			const advanced = advanceRemoteDefault(first);
-			expect(git(first.remote, "rev-parse", "master")).toBe(advanced);
-			expect(git(second.remote, "rev-parse", "master")).toBe(original);
-			git(first.checkout, "pull", "--ff-only");
-			expect(git(first.checkout, "rev-parse", "HEAD")).toBe(advanced);
-			expect(git(second.checkout, "status", "--porcelain")).toBe("");
-		} finally {
-			for (const fixture of [first, second]) rmSync(fixture.root, { recursive: true, force: true });
-		}
-	});
-
 	it("accepts a CLI-created descendant of a prepared session and verifies ownership", () => {
 		const fixture = createRepositoryFixture();
 		try {
@@ -5855,24 +5775,6 @@ function commitSessionWork(worktree: string, content = "finished\n"): void {
 
 function sessionMetadataPath(checkout: string, slug: string): string {
 	return join(checkout, ".git", "agent-session", "sessions", `${slug}.json`);
-}
-
-function advanceRemoteDefault(
-	fixture: ReturnType<typeof createRepositoryFixture>,
-): string {
-	git(fixture.seed, "pull", "--rebase", "origin", "master");
-	writeFileSync(join(fixture.seed, "LATEST.md"), `${Date.now()}\n`);
-	git(fixture.seed, "add", "LATEST.md");
-	git(
-		fixture.seed,
-		"-c",
-		"commit.gpgsign=false",
-		"commit",
-		"-m",
-		"Advance remote default",
-	);
-	git(fixture.seed, "push", "origin", "master");
-	return git(fixture.seed, "rev-parse", "HEAD");
 }
 
 function mergeSessionAndDeleteRemoteBranch(
