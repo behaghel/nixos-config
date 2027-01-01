@@ -214,6 +214,29 @@ sudo /Library/determinate/uninstaller
 
 After installing Lix, restart your shell and verify with `nix --version`.
 
+## Importing modules from another flake
+
+Pin this repository as a flake input named `platform`. Import named outputs rather than paths inside its source tree. For example, a consumer using `nixpkgs.lib.nixosSystem` can include the following without importing nixos-unified:
+
+```nix
+modules = [
+  platform.nixosModules.localNetwork
+  platform.nixosModules.fonts
+];
+```
+
+| Output | Consumer contract |
+| --- | --- |
+| `nixosModules.localNetwork`, `darwinModules.localNetwork` | Configure `hub.localNetwork`; no hosts are selected by default. |
+| `nixosModules.fonts`, `darwinModules.fonts` | Add the shared font selection. |
+| `nixosModules.managedUsers`, `darwinModules.managedUsers` | Import Home Manager's system module too. `myusers` defaults to empty. For selected users, pass the **consumer** source root as `specialArgs.flake.inputs.self` with `configurations/home/<name>.nix`. This does not grant Nix trust. |
+| `darwinModules.utm-builder` | Optional local builder, disabled by default. |
+| `homeModules.me` | Home Manager identity options; sets `home.username` from `me.username`. |
+| `flakeModules.nixpkgs` | flake-parts package configuration. Supply `nixpkgs` and `emacs` inputs. Includes overlays, Darwin SDK settings and `allowUnfree = true`. |
+| `flakeModules.homeActivation` | flake-parts default Home Manager app. Supply `packages.<system>.activate` accepting `username@` and forwarded arguments. Receipts are opt-in. |
+
+See [the standalone consumer check](tests/module-api.nix) for examples. The existing aggregate modules and automatically discovered outputs are still available; some still expect the enclosing flake's inputs. The deployment flake owns host selection and activation policy.
+
 ## Adding NixOS Host Configurations
 
 Keep reusable modules in `modules/nixos/` and live host definitions in a separate deployment flake. With nixos-unified autowiring, place each host in `configurations/nixos/HOSTNAME/default.nix` in that deployment checkout. Before deploying, evaluate `nix eval --raw .#nixosConfigurations.HOSTNAME.config.system.build.toplevel.drvPath` there, replacing `HOSTNAME` with the host name.

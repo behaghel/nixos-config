@@ -9,6 +9,7 @@
       "hammerspoon"
       "marketplace"
       "mele-exit-node"
+      "module-api"
       "opencode-context7"
       "opencode-model-config-modes"
       "pi-module"
