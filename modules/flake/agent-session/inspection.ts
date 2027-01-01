@@ -7,6 +7,7 @@ import {
 	commonGitDirectory,
 	git,
 	gitRaw,
+	worktreeRegistrations,
 	localBranches,
 	reflogEntries,
 	remoteDefaultBranch,
@@ -380,13 +381,9 @@ export function snapshotExactResources(root: string): ExactInspectionContext {
 		commonDirectory: commonGitDirectory(root), registrations: null, recordsBySlug: new Map(), bindingsByPath: new Map(),
 	};
 	try {
-		// Git lists the primary first. Use the same registration snapshot for
-		// metadata validation, including paths that need quoting without -z.
-		const paths = gitRaw(root, ["worktree", "list", "--porcelain", "-z"])
-			.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice("worktree ".length));
-		if (!paths[0]) throw new CliError("Git did not report a primary worktree.");
-		context.registrations = new Set(paths.map((path) => resolve(path)));
-		const topology = { primary: realpathSync(paths[0]), commonDirectory: context.commonDirectory };
+		const { primary, registrations } = worktreeRegistrations(root);
+		context.registrations = registrations;
+		const topology = { primary, commonDirectory: context.commonDirectory };
 		for (const record of readMetadataInventory(root, topology)) {
 			context.recordsBySlug.set(record.slug, record);
 			const path = canonicalResourcePath(record.worktreePath);

@@ -59,6 +59,14 @@ export function repositoryRoot(cwd = process.cwd()): string {
 	return realpathSync(result.stdout);
 }
 
+// Git lists the primary first. NUL framing preserves paths that need quoting.
+export function worktreeRegistrations(root: string) {
+	const paths = gitRaw(root, ["worktree", "list", "--porcelain", "-z"])
+		.split("\0").filter((field) => field.startsWith("worktree ")).map((field) => field.slice("worktree ".length));
+	if (!paths[0]) throw new CliError("Git did not report a primary worktree.");
+	return { primary: realpathSync(paths[0]), registrations: new Set(paths.map((path) => resolve(path))) };
+}
+
 export function primaryRoot(root: string): string {
 	const worktrees = git(root, ["worktree", "list", "--porcelain"]);
 	const first = worktrees

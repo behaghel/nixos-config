@@ -20,6 +20,7 @@ import {
 	primaryRoot,
 	repositoryRoot,
 	worktreeIsRegistered,
+	worktreeRegistrations,
 } from "./git.ts";
 import { validDisposablePath, validGeneratedLink } from "./artifacts.ts";
 import { CliError, run } from "./runtime.ts";
@@ -564,7 +565,10 @@ export function unrecordedWorktree(root: string, slug: string): UnrecordedWorktr
 // The directory name supplies only a candidate: persisted metadata, configured
 // location and Git registration must all agree before it becomes a target.
 export function resolveSessionTarget(target: string, cwd = process.cwd()): string {
-	if (target !== ".") return target;
+	return target === "." ? currentSession(cwd).slug : target;
+}
+
+function currentSession(cwd: string) {
 	const current = repositoryRoot(cwd);
 	const root = primaryRoot(current);
 	if (current === root) {
@@ -576,21 +580,33 @@ export function resolveSessionTarget(target: string, cwd = process.cwd()): strin
 	} catch {
 		throw new CliError("Current worktree is not a managed session; use an explicit slug.");
 	}
-	if (!existsSync(metadataPath(root, slug))) {
-		throw new CliError("Current worktree has no recorded managed session; use an explicit slug to inspect or repair it.");
-	}
-	if (sessionDirectory(root, slug) !== current) {
+	const directory = verifiedDirectory(root, slug, true);
+	if (directory !== current) {
 		throw new CliError("Current worktree does not match a recorded managed session; use an explicit slug.");
 	}
-	return slug;
+	return { slug, directory };
+}
+
+export function navigationDirectory(target: string): string {
+	return target === "." ? currentSession(process.cwd()).directory : sessionDirectory(primaryRoot(repositoryRoot()), target);
 }
 
 // Navigation and ad-hoc commands inspect only local Git evidence. Unlike launch,
 // they neither fetch nor require the primary checkout or session to be clean.
 export function sessionDirectory(root: string, slug: string): string {
 	validateSlug(slug);
+	return verifiedDirectory(root, slug, false);
+}
+
+function verifiedDirectory(root: string, slug: string, current: boolean): string {
+	const { primary, registrations } = worktreeRegistrations(root);
+	const commonDirectory = commonGitDirectory(root);
+	const records = metadataReader(root, { primary, commonDirectory });
+	if (current && !records.has(slug)) {
+		throw new CliError("Current worktree has no recorded managed session; use an explicit slug to inspect or repair it.");
+	}
 	const config = loadConfig(root);
-	const metadata = readMetadata(root, slug);
+	const metadata = records.read(slug);
 	assertConfiguredWorktreePath(root, config, metadata);
 	if (!existsSync(metadata.worktreePath)) {
 		throw new CliError(`Managed worktree is missing for session ${slug}.`);
@@ -598,9 +614,9 @@ export function sessionDirectory(root: string, slug: string): string {
 	const path = realpathSync(metadata.worktreePath);
 	if (
 		path !== metadata.worktreePath ||
-		!worktreeIsRegistered(root, path) ||
+		!registrations.has(path) ||
 		repositoryRoot(path) !== path ||
-		commonGitDirectory(path) !== commonGitDirectory(root)
+		commonGitDirectory(path) !== commonDirectory
 	) {
 		throw new CliError(`Managed worktree is invalid for session ${slug}.`);
 	}
