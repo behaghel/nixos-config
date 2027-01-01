@@ -34,7 +34,7 @@ DESCRIPTIONS = {
 # Direct source and fixture dependencies. Shared inputs can select several
 # checks. Unknown paths require an explicit choice, not a guessed success.
 SOURCES = {
-    'activation-receipt': ('modules/flake/activate-home.nix',
+    'activation-receipt': ('modules/flake/activate-home.nix', 'modules/flake/toplevel.nix',
                            'scripts/activation-receipt.py', 'tests/test-activation-receipt.py'),
     'agent-session': ('modules/flake/agent-session/*', 'tests/agent-session.test.ts',
                       'tests/agent-session-runner*', 'tests/agent-session-templates.test.ts',
