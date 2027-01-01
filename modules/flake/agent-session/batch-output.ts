@@ -28,18 +28,25 @@ const pendingReasons = ["Not processed", "Revalidating approved scope", "Native 
 const reason = (value: string) => reasons[value] ?? displayText(value.replace(/-/g, " "));
 export const cleanupReason = reason;
 
-export function writeCleanupDiagnostics(outcomes: CleanupOutcome[], options: PresentationOptions): void {
+export function formatCleanupDiagnostics(outcomes: readonly CleanupOutcome[], options: PresentationOptions, terminal = process.stderr.isTTY): string {
 	const evidence = new Map<string, CleanupOutcome[]>();
 	for (const outcome of outcomes) {
 		if (!outcome.problem || outcome.problem === outcome.reason) continue;
 		const affected = evidence.get(outcome.problem);
 		if (affected) affected.push(outcome); else evidence.set(outcome.problem, [outcome]);
 	}
+	let text = "";
 	for (const [problem, affected] of evidence) {
 		const label = affected.length === 1 ? displayText(affected[0].slug) : `${affected.length} resources`;
 		const state = [...new Set(affected.map(outcomeState))].join(" / ");
-		process.stderr.write(`${styleText(`${label}: ${state}`, 31, options.color, process.stderr.isTTY)}\n${cleanupDiagnostic(problem)}\n`);
+		text += `${styleText(`${label}: ${state}`, 31, options.color, terminal)}\n${cleanupDiagnostic(problem)}\n`;
 	}
+	return text;
+}
+
+export function writeCleanupDiagnostics(outcomes: CleanupOutcome[], options: PresentationOptions): void {
+	const text = formatCleanupDiagnostics(outcomes, options);
+	if (text) process.stderr.write(text);
 }
 
 /** Displays already-approved targets; never selects, approves or removes them. */
