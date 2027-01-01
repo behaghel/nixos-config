@@ -33,6 +33,15 @@ devenv.local.nix
 opencode.jsonc
 skills-lock.json
 *.qcow2
+# Local credentials and application secure storage
+.env
+.env.*
+!.env.example
+!.env.sample
 /keys/*_ed25519
+/keys/*.pem
+/keys/*.key
+/keys/*.p12
+**/.weechat/sec.conf
 /artifacts/
 /.cache/
