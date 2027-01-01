@@ -86,7 +86,8 @@ git branch -u origin/master
 base=$(git rev-parse HEAD)
 if [[ $profile == project ]]; then
   printf '\nProject: /workspace writes directly to %s. This temporary demo removes the worktree after /quit.\n' "$PWD/.worktrees/audit"
-  printf 'Try !./total then fix lib/total.cjs in the guest. The host will show Git status without executing your edits.\n'
+  printf 'Public HTTP/S enabled: guest commands can send files to the Internet. Fictional data only.\n'
+  printf 'Try !npm ping or !./total then fix lib/total.cjs in the guest. The host will show Git status without executing your edits.\n'
 elif [[ $mobile == yes ]]; then
   printf '\nFictional expenses only. Private until /phone share. Use /phone off to revoke.\n\n'
 else

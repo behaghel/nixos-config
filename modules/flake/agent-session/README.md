@@ -173,7 +173,9 @@ the sandbox. Adapters must reject unsupported actions, not fall back to a host
 agent. Keep Git administration, credentials, signing and publication outside.
 
 The [Pi Project pilot](../../home/pi/disposable/README.md#managed-project-start)
-exposes the managed worktree at `start`, offline, with protected paths hidden.
+exposes the managed worktree at `start` with protected paths hidden and public
+outbound HTTP/S enabled. Guest commands can upload visible files. Only use
+this pilot with trusted fictional projects; Restricted stays offline.
 Projects can exclude additional paths via `.agent-session-exclude`. Changes
 persist in the worktree, not in a patch awaiting approval. Review before running anything on the host.
 

@@ -1,4 +1,4 @@
-# Native Pi offline VM pilots
+# Native Pi VM pilots
 
 Personal, fictional tasks only. No installation into ordinary Pi or `agent-session`.
 The Mac runs Pi's own `InteractiveMode`, including authentication, streaming,
@@ -27,14 +27,15 @@ is available only in the managed Restricted pilot below.
 
 ## Managed Project start
 
-**Live writes, not reviewed export.** From the trusted checkout with the
+**Live writes and public web access.** Guest commands can upload visible
+files without another approval. Use fictional data only. From the trusted checkout with the
 prerequisites above, run a fictional managed project:
 
 ```sh
 devenv -q shell -- bash tests/demo-pi-restricted.sh --project
 ```
 
-Expect `Project · Linux · guest offline · LIVE worktree`. The demo prints
+Expect `Project · Linux · public HTTP/S · LIVE worktree`. The demo prints
 its temporary host worktree path before launch. There is no `src/`. Try in Pi:
 
 ```text
@@ -45,7 +46,7 @@ its temporary host worktree path before launch. There is no `src/`. Try in Pi:
 /quit
 ```
 
-Expect `/workspace`, `lo`, `lib`, `total` and `protected`. The root script
+Expect `/workspace`, `eth0`, `lo`, `lib`, `total` and `protected`. The root script
 uses the library; its result changes from `1000` to `600`. The host reports
 ` M lib/total.cjs` (unstaged) and
 `Primary unchanged. Removing demo.` The demo deletes its temporary project.
@@ -60,8 +61,35 @@ This pilot does not enable phone access or install a personal binding.
 
 The adapter verifies the session, branch and creation commit. Gondolin mounts
 the managed worktree at `/workspace`. The commit supplies **names**, not file
-contents: visible files are live. New guest files write through too. No guest
-network, host preparation, Git credentials or publication tools are added.
+contents: visible files are live. New guest files write through too. No host
+preparation, Git credentials or publication tools are added.
+
+### Project networking
+
+Project alone enables Gondolin-mediated outbound HTTP (80) and HTTPS (443).
+This changes the default for any existing pilot Project wrapper. For an
+optional check before `/quit`, run these in Pi:
+
+```text
+!npm ping --fetch-retries=0 --fetch-timeout=8000
+!curl -sS -o /dev/null -w '%{http_code}' https://example.com/
+!curl -sS -o /dev/null -w '%{http_code}' http://192.0.2.1/
+```
+
+Expect `PONG`, `200`, then `403` for the reserved documentation address.
+The first two require Internet access. No model request is needed.
+
+Gondolin provides synthetic guest DNS, intercepts TLS using its guest trust
+material and checks resolved destinations. The adapter blocks internal and
+special-use ranges, local interface networks, known metadata addresses and
+local names. No WebSockets, SSH, generic TCP forwarding or inbound routes are
+configured. TLS pinning, private registries and nonstandard ports may fail.
+This is not a company firewall: public endpoints, including relays, public
+front doors to private services and public IPs routed via VPNs, can still be
+reachable. HTTP methods and payloads are not restricted to downloads. Never
+supply credentials or rely on this to prevent disclosure.
+
+### Project filesystem
 
 At startup the adapter hides paths absent from the creation tree, dot-prefixed
 entries (including `.git`, `.env` and `.github`), common credential filenames
@@ -371,7 +399,7 @@ No binding is installed by this pilot.
   guest boots and passes preflight before Pi starts. Manual shell routing does
   not rely on the extension remaining loaded. Pending host edit previews are
   disabled; completed guest diffs still use Pi's renderer.
-- Guest: one CPU, 512 MiB, no guest network. Only Project mounts host files. Shell timeout defaults
+- Guest: one CPU, 512 MiB. Only Project mounts host files and enables public HTTP/S. Shell timeout defaults
   to 60 seconds (maximum 120); output is capped at 32,000 bytes or 1,800 lines.
   File search and rendering still process guest data on the host. This is not
   protection against resource exhaustion, malicious terminal output, host bugs
