@@ -25,6 +25,7 @@ import {
 import { validDisposablePath, validGeneratedLink } from "./artifacts.ts";
 import { CliError, run } from "./runtime.ts";
 import { validExecution } from "./sandbox.ts";
+import { validPeerGroup, validateSlug } from "./names.ts";
 import { validPullRequest } from "./github.ts";
 import type {
 	AgentSessionConfig,
@@ -43,9 +44,7 @@ function stringArray(value: unknown, field: string): string[] {
 	return value as string[];
 }
 
-export function validPeerGroup(value: unknown): value is string {
-	return typeof value === "string" && /^[a-zA-Z0-9_-]{1,48}$/.test(value);
-}
+export { validateSlug };
 
 export function loadConfig(_root: string): AgentSessionConfig {
 	const path = process.env.AGENT_SESSION_CONFIG;
@@ -96,20 +95,6 @@ export function loadConfig(_root: string): AgentSessionConfig {
 		prepare_command: stringArray(raw.prepare_command, "prepare_command"),
 		local_links: stringArray(raw.local_links, "local_links"),
 	};
-}
-
-export function validateSlug(slug: string): void {
-	if (
-		!slug ||
-		!/^[a-z0-9][a-z0-9.-]*$/.test(slug) ||
-		slug.includes("..") ||
-		slug.includes("--")
-	) {
-		throw new CliError(
-			"Use lowercase letters, numbers, dots, or dashes in the task slug.",
-			64,
-		);
-	}
 }
 
 function operationLockDirectory(commonDirectory: string): string {

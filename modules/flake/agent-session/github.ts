@@ -11,15 +11,6 @@ function githubRepository(url: string): string {
 	return match[1].toLowerCase();
 }
 
-export function parsePullRequestSelection(value: string): PullRequestSelection {
-	const url = value.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/([1-9][0-9]*)\/?$/i);
-	const number = Number(url?.[2] ?? value);
-	if ((!url && !/^[1-9][0-9]*$/.test(value)) || !Number.isSafeInteger(number)) {
-		throw new CliError("--pr requires a positive PR number or a github.com PR URL.", 64);
-	}
-	return { number, ...(url ? { repository: url[1]!.toLowerCase() } : {}) };
-}
-
 export function assertPullRequestTarget(root: string, remote: string, selection: PullRequestSelection): string {
 	// Configured identity, not get-url's insteadOf-expanded transport.
 	const repository = githubRepository(git(root, ["config", "--get", `remote.${remote}.url`]));

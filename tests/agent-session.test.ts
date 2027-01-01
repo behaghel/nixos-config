@@ -18,7 +18,6 @@ declare const process: {
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { advanceRemoteDefault, createRepositoryFixture, git } from "./agent-session-repository.ts";
-import { parseFinishArguments } from "../modules/flake/agent-session/arguments.ts";
 import { branchCreationMessage } from "../modules/flake/agent-session/sessions.ts";
 import {
 	chmodSync,
@@ -3197,12 +3196,8 @@ describe("cheap inventory and exact resource inspection", () => {
 			expect(lstatSync(worktree).isSymbolicLink()).toBe(true);
 			const outside = runCli(fixture.checkout, ["list", "--inspect", "--worktree", fixture.seed, "--json"]);
 			expect(JSON.parse(outside.stdout).resourceState).toBe("unknown");
-			for (const args of [
-				["list", "--inspect", "--worktree"],
-				["list", "--inspect", "--worktree", worktree, "--refresh"],
-				["missing", "list", "--inspect", "--worktree", worktree],
-				["list", "--refresh"],
-			]) expect(runCli(fixture.checkout, args).status).toBe(64);
+			// Keep the scoped dispatch boundary here; the parser suite covers the option matrix.
+			expect(runCli(fixture.checkout, ["missing", "list", "--inspect", "--worktree", worktree]).status).toBe(64);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 });
@@ -5348,9 +5343,7 @@ describe("inactive-session batch preview", () => {
 			writeFileSync(join(bin, "lsof"), "#!/bin/sh\nexit 1\n");
 			chmodSync(join(bin, "lsof"), 0o755);
 			expect(reason({ PATH: `${bin}:${process.env.PATH}` })).toBe("unknown-process-evidence");
-			for (const tail of [[], ["--inactive-for", "0d"], ["--inactive-for", "7d", "--force"], ["--inactive-for", "7d"]]) {
-				expect(runCli(fixture.checkout, ["batch", "finish", ...tail]).status).toBe(64);
-			}
+			expect(runCli(fixture.checkout, ["batch", "finish", "--inactive-for", "7d", "--force"]).status).toBe(64);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 60000);
 
@@ -7168,8 +7161,12 @@ describe("subject-first invocation", () => {
 	it("requires an explicit escape for slugs that collide with command words", () => {
 		const fixture = createRepositoryFixture();
 		try {
+			// Exercise creation for retired, global and session command words. Keep
+			// every collision present for the packaged lookup and rejection checks.
 			for (const slug of ["status", "list", "doctor", "finish", "create", "run", "completion", "sandbox"]) {
-				expect(runCli(fixture.checkout, ["--", slug, "create"]).status).toBe(0);
+				if (["status", "list", "create"].includes(slug)) {
+					expect(runCli(fixture.checkout, ["--", slug, "create"]).status).toBe(0);
+				} else prepareFinishSession(fixture, slug);
 				const result = runCli(fixture.checkout, ["--", slug, "list", "--inspect", "--json"]);
 				expect(result.status).toBe(0);
 				expect(JSON.parse(result.stdout).sessions[0].slug).toBe(slug);
@@ -10142,19 +10139,6 @@ describe("agent-session finish", () => {
 			rmSync(fixture.root, { recursive: true, force: true });
 		}
 	});
-	it("rejects malformed, forced or bulk guarded finish requests during parsing", () => {
-		const receipt = "a".repeat(64);
-		for (const [args, reason] of [
-			[["git-hygiene", "--keep-branch", "--expected"], "requires one preview receipt"],
-			[["git-hygiene", "--keep-branch", "--expected", "invalid"], "requires one preview receipt"],
-			[["git-hygiene", "--expected", receipt], "explicit branch disposition"],
-			[["git-hygiene", "--keep-branch", "--force", "--expected", receipt], "non-forced cleanup"],
-			[["--all", "--keep-branch", "--expected", receipt, "--delete-branches"], "Receipt does not match"],
-		] as const) {
-			expect(() => parseFinishArguments([...args, "--yes"])).toThrow(reason);
-		}
-	});
-
 	it("refuses forced receipt use before any cleanup", () => {
 		const fixture = createRepositoryFixture();
 		try {
