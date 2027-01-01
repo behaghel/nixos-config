@@ -21,9 +21,7 @@ unavailable, stop and ask. Delivery and activation policy remain below.
 
 ## Build, Test, and Development Commands
 - `nix develop`: Enter dev shell (includes `just`, `nixd`).
-- `nix run .#activate`: First-time activation on a new machine.
-- `nix run`: Apply changes (autowired default in this repo).
-  - Notes: `nixos-unified` autowires `nix run` to the appropriate activation for the current user; selectors like `.#switch`, `.#boot`, `.#test`, `.#build`, and `.#rollback` remain available if you prefer them explicitly.
+- Workstation activation belongs in the deployment checkout. Evaluate the public examples with `devenv -q shell -- check public-profiles` instead.
 - For uncommitted changes, `devenv -q shell -- check changed` selects checks from staged and unstaged paths relative to `HEAD`. If paths are unmapped, select checks explicitly. Never stage unrelated files to satisfy the selector.
 - During development, run `devenv -q shell -- check list` from the root to find relevant checks, then e.g. `devenv -q shell -- check pi-module marketplace`. This builds only the named checks for the current system.
 - Before opening a PR, run `devenv -q shell -- check all` (`nix flake check`).
@@ -38,8 +36,7 @@ unavailable, stop and ask. Delivery and activation policy remain below.
 - Never run `sudo` commands yourself; ask the user to run them when needed.
 
 ## nixos-unified Autowiring
-- Default run target: `modules/flake/toplevel.nix` sets `apps.default` and `packages.default` so `nix run` executes the activation app for the current user (via `modules/flake/activate-home.nix`).
-- Practical upshot: after editing configs, just run `nix run` to apply changes; use explicit `nix run .#switch` only if you want the named action.
+- `modules/flake/activate-home.nix` defines the default Home Manager app. Deployment receipts are opt-in and disabled in this public checkout. Do not schedule deployment follow-ups here.
 
 ## Coding Style & Naming Conventions
 - Indentation: 2 spaces for `.nix` (see `.editorconfig`).

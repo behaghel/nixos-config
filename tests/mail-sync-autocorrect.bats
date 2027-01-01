@@ -128,7 +128,7 @@ EOF
   # to the mbsync process: both ends of this test are disposable Maildirs.
   local policy fixture far near original saved
   local rendered
-  rendered=$(set -o pipefail; nix --extra-experimental-features dynamic-derivations eval --raw '.#homeConfigurations.hubertbehaghel.config.xdg.configFile."isyncrc".text' |
+  rendered=$(set -o pipefail; nix --extra-experimental-features dynamic-derivations eval --impure --raw --file tests/mail-history.nix |
     awk '/^Channel work-history-all$/ {active=1; next} /^$/ {active=0} active {print}')
   if [[ "$OSTYPE" == linux* ]]; then
     [ -z "$rendered" ]

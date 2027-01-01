@@ -46,7 +46,7 @@ let
     touch "$out"
   '';
   # Keep capability tests independent of the CLI bundle and consumer config.
-  capability = { name, sources, tools ? [ ] }:
+  capability = { name, sources, tools ? [ ], node ? false }:
     let
       test = "tests/agent-session-${name}.test.ts";
       src = lib.fileset.toSource {
@@ -59,13 +59,13 @@ let
       };
     in
     pkgs.runCommand "agent-session-${name}-tests" {
-      nativeBuildInputs = [ pkgs.bun ] ++ tools;
+      nativeBuildInputs = [ (if node then pkgs.nodejs_24 else pkgs.bun) ] ++ tools;
     } ''
       export HOME=$(mktemp -d)
       export XDG_CONFIG_HOME="$HOME/.config"
       export GIT_CONFIG_NOSYSTEM=1
       cd ${src}
-      bun test ./${test} --timeout 90000
+      ${if node then "node --test --test-timeout=90000 ./${test}" else "bun test ./${test} --timeout 90000"}
       touch "$out"
     '';
   argumentTests = capability {
@@ -81,19 +81,33 @@ let
     sources = [ ../modules/flake/agent-session/git.ts ./agent-session-repository.ts ];
     tools = [ pkgs.git ];
   };
+  inactivityTests = capability {
+    name = "inactivity";
+    sources = [ ../modules/flake/agent-session/inactivity.ts ];
+  };
   ownershipTests = capability {
     name = "ownership";
     sources = [ ../modules/flake/agent-session/ownership-tree.ts ];
   };
+  presentationTests = capability {
+    name = "presentation";
+    node = true;
+    sources = [
+      ../modules/flake/agent-session/batch-output.ts
+      ../modules/flake/agent-session/cleanup-preview.ts
+    ];
+  };
   combine = integration: pkgs.runCommand "agent-session-tests" {
     inherit (integration) AGENT_SESSION_TEST_CLI;
-    passthru = { inherit integration adoption argumentTests gitTests ownershipTests; };
+    passthru = { inherit integration adoption argumentTests gitTests inactivityTests ownershipTests presentationTests; };
   } ''
     test -f ${integration}
     test -f ${adoption}
     test -f ${argumentTests}
     test -f ${gitTests}
+    test -f ${inactivityTests}
     test -f ${ownershipTests}
+    test -f ${presentationTests}
     touch "$out"
   '';
 in

@@ -1,5 +1,5 @@
 import { matchesGlob } from "node:path";
-import { sessionActivityTree } from "./inspection.ts";
+import { sessionActivityTree } from "./inactivity.ts";
 import { InteractiveTable, interactiveTableAvailable } from "./interactive-table.ts";
 import { formatActivityTime, formatStateTable, type InspectionProgress } from "./runtime.ts";
 import { readMetadataInventory } from "./sessions.ts";

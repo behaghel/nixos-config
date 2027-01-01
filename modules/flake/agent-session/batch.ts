@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { assertPrimaryCheckout, ensureClean } from "./git.ts";
-import { inspectExactResource, snapshotExactResources, sessionActivityTree, type ExactInspectionContext } from "./inspection.ts";
+import { inspectExactResource, snapshotExactResources, type ExactInspectionContext } from "./inspection.ts";
+import { listedActivity, sessionActivityTree } from "./inactivity.ts";
 import { discoverManagedWorktrees, loadConfig, metadataSlugs, validateSlug, withOperationLock } from "./sessions.ts";
 import { CliError, progressReporter, withInspection, writeCommandResult, type InspectionProgress } from "./runtime.ts";
 import { BatchOutput } from "./batch-output.ts";
 import { BatchPreview } from "./batch-preview.ts";
 import {
-	captureProcesses, completeActivity, completeRemoval, inspectCandidate, journalStore, removeRetirementWorktree, residualRecord, rootKey,
-	type ActivityEvidence, type Candidate, type Outcome, type ProcessSnapshot, type Target,
+	captureProcesses, completeRemoval, inspectCandidate, journalStore, removeRetirementWorktree, residualRecord, rootKey,
+	type Candidate, type Outcome, type ProcessSnapshot, type Target,
 } from "./retirement.ts";
 import type { BatchFinishOptions, ProgressReporter, SessionMetadata } from "./types.ts";
 
@@ -43,30 +44,14 @@ function activityProjection(context: ExactInspectionContext): ActivityProjection
 	return projection;
 }
 
-function listedActivity(metadata: SessionMetadata, now: number, inactiveMs: number, context: ExactInspectionContext): ActivityEvidence {
-	const projection = activityProjection(context);
-	const node = projection.nodes.get(metadata.slug), own = node?.metadata ?? metadata;
-	const evidence: ActivityEvidence = {
-		lastWorkAt: null, limitingEvidence: null, filesChecked: 0, complete: true, inactive: null, problems: [], observations: [],
-		sources: ["creation", ...(own.lastWorkAt ? ["managed-work"] : []), "creator-subtree"],
-	};
-	const observe = (source: string, timestamp: number) => {
-		if (!Number.isFinite(timestamp)) { evidence.problems.push(`Invalid timestamp: ${source}`); return; }
-		evidence.observations.push({ source, timestamp: new Date(timestamp).toISOString() });
-	};
-	observe("creation", Date.parse(own.createdAt));
-	if (own.lastWorkAt) observe("managed-work", Date.parse(own.lastWorkAt));
-	if (projection.problem) evidence.problems.push(projection.problem);
-	else if (!node?.complete) evidence.problems.push(`Incomplete activity in creator subtree of ${metadata.slug}.`);
-	if (node && node.limitingSlug !== metadata.slug) observe(`descendant:${node.limitingSlug}`, node.activity);
-	return completeActivity(evidence, now, inactiveMs);
-}
-
 function batchSelection(slug: string, options: BatchFinishOptions, context: ExactInspectionContext) {
 	return {
 		context,
 		excluded: options.exclusions.includes(slug),
-		inactivityEvidence: (metadata: SessionMetadata, now: number) => listedActivity(metadata, now, options.inactiveMs, context),
+		inactivityEvidence: (metadata: SessionMetadata, now: number) => {
+			const { nodes, problem } = activityProjection(context);
+			return listedActivity(metadata, now, options.inactiveMs, nodes.get(metadata.slug), problem);
+		},
 	};
 }
 

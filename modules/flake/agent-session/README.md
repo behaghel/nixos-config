@@ -2020,7 +2020,8 @@ The CLI dispatches to these modules:
 | `sessions.ts` | Configuration, session records, locks, discovery, and path validation |
 | `git.ts` | Git execution, repository roots, refs, and worktree registration |
 | `github.ts` | GitHub PR resolution, source-head verification, and review push safeguards |
-| `inspection.ts` | Local session state, creator activity, branch ownership, and live status reporting |
+| `inspection.ts` | Local session state, branch ownership, and live status reporting |
+| `inactivity.ts` | Shared creator activity tree, inactivity cutoff and incomplete evidence rules |
 | `inventory.ts` | Read-only recorded inventory output and the interactive **Finish marked** review handoff |
 | `creator.ts` | Bounded Pi header validation and creator-context capture |
 | `ownership.ts` | Explicitly reviewed legacy identity and ancestry mapping |
@@ -2073,8 +2074,8 @@ persisted watches through start and resume. Model tool events and GitHub
 responses are synthetic. It neither creates live PRs nor tests a background
 wake. The fixture skips when `PI_PRS_TEST_DIR` is unset.
 
-`check agent-session` requires independently cached argument, Git adapter, ownership,
-packaged CLI integration and repository adoption tests (including templates).
+`check agent-session` requires independently cached argument, Git adapter, inactivity, ownership,
+presentation, packaged CLI integration and repository adoption tests (including templates).
 Git and CLI tests share fixture code, not writable repositories. Ownership tests
 check ancestry and branch claims without invoking Git or building the CLI.
 Run an individual capability directly with its test file:
@@ -2082,7 +2083,9 @@ Run an individual capability directly with its test file:
 ```sh
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-arguments.test.ts
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-git.test.ts
+devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-inactivity.test.ts
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-ownership.test.ts
+devenv -q --profile agent-session-tests shell -- node --test tests/agent-session-presentation.test.ts
 ```
 
 CLI integration runs Node against disposable remotes and covers creation,
