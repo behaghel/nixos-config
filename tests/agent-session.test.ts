@@ -9628,11 +9628,28 @@ _agent_session
 });
 
 describe("agent-session status, launch, and resume", () => {
-	it("joins a trusted repository peer group directly with Pi", () => {
-		const home = mkdtempSync("/tmp/as-pi-");
-		const pkg = join(home, ".pi/remote-pi-local/agent/npm/node_modules/remote-pi");
-		const agent = join(home, ".pi/agent");
-		const launch = (group: string | null, slug: string, trusted = true) => {
+	it("rejects conflicting and malformed peer choices before creating a worktree", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			for (const flags of [["--peer-group"], ["--peer-group", "bad/name"], ["--peer-group", "a", "--no-peer"],
+				["--peer-group", "a", "--peer-group", "b"], ["--no-peer", "--no-agent"], ["--sandbox", "restricted", "--peer-group", "a"],
+				["--profile", "named", "--peer-group", "a"], ["--profile", "named", "--no-peer"]]) {
+				expect(runCli(fixture.checkout, ["invalid", "start", ...flags]).status).toBe(64);
+			}
+			expect(existsSync(join(fixture.checkout, ".worktrees/invalid"))).toBe(false);
+			for (const action of ["start", "resume"]) {
+				const flags = runCli(fixture.checkout, ["__complete", `options:${action}`]).stdout;
+				expect(flags).toContain("--peer-group");
+				expect(flags).toContain("--no-peer");
+			}
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	});
+
+	describe("Pi peer launches", () => {
+		let home: string, pkg: string, agent: string;
+		type Launch = { home?: string; config: { agent_name: string; auto_start_relay: boolean } | null; args: string[] };
+		type Invoke = (action: string, ...flags: string[]) => Launch;
+		const launch = (group: string | null, slug: string, exercise: (invoke: Invoke) => Launch = invoke => invoke("start"), trusted = true) => {
 			const fixture = createRepositoryFixture();
 			try {
 				const bin = installFixtureCLI(fixture);
@@ -9645,35 +9662,71 @@ console.log(JSON.stringify({home:process.env.REMOTE_PI_HOME, config:JSON.parse(p
 				const root = realpathSync(fixture.checkout);
 				writeFileSync(join(agent, "trust.json"), JSON.stringify({ [root]: true, [join(root, ".worktrees", slug)]: trusted }));
 				const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, PI_CODING_AGENT_DIR: agent, REMOTE_PI_HOME: "", REMOTE_PI_DIRECT_CONFIG: "" };
-				const invoke = (action: string) => {
-					const result = runCli(root, [slug, action], env);
+				const invoke: Invoke = (action, ...flags) => {
+					const result = runCli(root, [slug, action, ...flags], { ...env,
+						...(flags.includes("--no-peer") ? { REMOTE_PI_HOME: "/inherited", REMOTE_PI_DIRECT_CONFIG: '{"agent_name":"parent"}' } : {}) });
 					if (result.status !== 0) throw new Error(result.stderr);
 					return JSON.parse(result.stdout.trim());
 				};
-				const first = invoke("start");
-				if (trusted) {
-					expect(first.config?.agent_name).toBe(slug);
-					expect(first.config.auto_start_relay).toBe(false);
-					expect(first.args.join(" ")).toBe(`-e ${pkg}/dist/index.js --tools +list_peers,+agent_send,+agent_request /remote-pi`);
-					expect(invoke("resume").args.slice(-2).join(" ")).toBe("--continue /remote-pi");
-					expect(invoke("launch").config).toBe(null);
-				}
-				return first;
+				return exercise(invoke);
 			} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 		};
-		try {
+		beforeEach(() => {
+			home = mkdtempSync("/tmp/as-pi-");
+			pkg = join(home, ".pi/remote-pi-local/agent/npm/node_modules/remote-pi");
+			agent = join(home, ".pi/agent");
 			mkdirSync(agent, { recursive: true });
 			mkdirSync(join(pkg, "dist"), { recursive: true });
 			writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "remote-pi", version: "0.7.0" }));
 			writeFileSync(join(pkg, "dist/index.js"), "");
+		});
+		afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+		it("joins a trusted repository peer group directly with Pi", () => {
+			const first = launch("agent-tooling", "one", invoke => {
+				const started = invoke("start");
+				expect(started.config?.agent_name).toBe("one");
+				expect(started.config?.auto_start_relay).toBe(false);
+				expect(started.args.join(" ")).toBe(`-e ${pkg}/dist/index.js --tools +list_peers,+agent_send,+agent_request /remote-pi`);
+				expect(invoke("resume").args.slice(-2).join(" ")).toBe("--continue /remote-pi");
+				expect(invoke("launch").config).toBe(null);
+				return started;
+			});
+			expect(first.home?.startsWith(join(home, ".pi/r/"))).toBe(true);
+		}, 30000);
+
+		it("separates groups, clones and untrusted worktrees", () => {
 			const first = launch("agent-tooling", "one");
-			expect(first.home.startsWith(join(home, ".pi/r/"))).toBe(true);
 			expect(launch("agent-tooling", "two").home).toBe(first.home);
 			expect(launch("unrelated", "three").home === first.home).toBe(false);
 			expect(launch(null, "four").home === first.home).toBe(false);
-			expect(launch("agent-tooling", "five", false).config).toBe(null);
-		} finally { rmSync(home, { recursive: true, force: true }); }
-	}, 30000);
+			expect(launch("agent-tooling", "five", undefined, false).config).toBe(null);
+		}, 30000);
+
+		it("remembers explicit groups across temporary private resumes", () => {
+			const first = launch("agent-tooling", "one");
+			launch("elsewhere", "override", invoke => {
+				const chosen = invoke("start", "--peer-group", "agent-tooling");
+				expect(chosen.home).toBe(first.home);
+				const isolated = invoke("resume", "--no-peer");
+				expect(isolated.config).toBe(null);
+				expect(isolated.home).toBe(undefined);
+				expect(invoke("resume").home).toBe(chosen.home);
+				const changed = invoke("resume", "--peer-group", "another");
+				expect(changed.home === chosen.home).toBe(false);
+				expect(invoke("resume").home).toBe(changed.home);
+				return changed;
+			});
+		}, 30000);
+
+		it("does not persist private start", () => {
+			const first = launch("agent-tooling", "one");
+			expect(launch("agent-tooling", "private", invoke => {
+				expect(invoke("start", "--no-peer").config).toBe(null);
+				return invoke("resume");
+			}).home).toBe(first.home);
+		}, 30000);
+	});
 
 	it("applies the personal Pi peer preference only to plain Pi start and resume", () => {
 		const fixture = createRepositoryFixture();

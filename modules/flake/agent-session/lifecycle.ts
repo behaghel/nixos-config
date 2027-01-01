@@ -60,7 +60,7 @@ import {
 	type InspectionProgress,
 	run,
 } from "./runtime.ts";
-import type { ExecutionSelection, AgentSessionConfig, SessionMetadata, BranchOwnership, ProgressReporter, PullRequestSelection, PullRequestMetadata, PresentationOptions } from "./types.ts";
+import type { LaunchOptions, ExecutionSelection, AgentSessionConfig, SessionMetadata, BranchOwnership, ProgressReporter, PullRequestSelection, PullRequestMetadata, PresentationOptions } from "./types.ts";
 
 function linkLocalFiles(root: string, worktree: string, paths: string[]): void {
 	for (const relativePath of paths) {
@@ -114,12 +114,13 @@ function launchAgent(
 	metadata: SessionMetadata,
 	action: "start" | "launch" | "resume",
 	additionalArguments: string[] = [],
-	options: PresentationOptions = {},
+	options: LaunchOptions = {},
 	warnings: string[] = [],
 	branch = metadata.branch,
 ): number {
 	process.stderr.write(`${styleText(displayText(cleanupDiagnostic(`Launching · ${metadata.slug} · ${branch} · ${metadata.worktreePath}`)), 36, options.color, process.stderr.isTTY)}\n`);
 	for (const warning of warnings) process.stderr.write(`${cleanupDiagnostic(warning)}\n`);
+	if (metadata.execution && (options.peerGroup || options.noPeer)) throw new CliError("Peer options are unavailable for sandboxed sessions.");
 	const agentStatus = withSessionActivity(root, metadata, () => {
 		if (metadata.execution) {
 			const { mode, profile } = metadata.execution;
@@ -128,9 +129,9 @@ function launchAgent(
 			return launchManaged(config, metadata, action);
 		}
 		if (action === "launch") return executeConfigured([...config.agent_command, ...additionalArguments], metadata.worktreePath);
-		const { command, environment } = interactiveLaunch(config, metadata, additionalArguments);
+		const { command, environment } = interactiveLaunch(config, metadata, additionalArguments, options);
 		return executeConfigured(command, metadata.worktreePath, environment);
-	});
+	}, options.peerGroup);
 	if (agentStatus !== 0) {
 		process.stderr.write(
 			`Agent exited with status ${agentStatus}; the session remains available to resume.\n`,
@@ -186,7 +187,7 @@ export function launch(
 	return launchAgent(root, prepared.config, prepared.metadata, "launch", additionalArguments, options, prepared.warnings);
 }
 
-export function resume(root: string, slug: string, options: PresentationOptions = {}): number {
+export function resume(root: string, slug: string, options: LaunchOptions = {}): number {
 	const prepared = withPreparation("resume", slug, false, options, (report) => runPhase(report, "inspect-resume", () => withOperationLock(root, "resume", () => {
 		const creator = readMetadata(root, slug).creatorConversation;
 		if (!creator) return { ...prepareLaunch(root, slug, true), args: ["--continue"] };
@@ -761,7 +762,7 @@ export function start(
 	launchConfiguredAgent: boolean,
 	selection?: PullRequestSelection,
 	trustPr = false,
-	options: PresentationOptions & ExecutionSelection = {},
+	options: LaunchOptions & ExecutionSelection = {},
 ): number {
 	const prepared = withPreparation("start", slug, false, options, (report) => withOperationLock(root, "start", () =>
 		prepareSession(root, slug, report, false, selection, trustPr, options.verbose, false,

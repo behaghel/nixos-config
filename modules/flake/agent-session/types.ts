@@ -78,6 +78,7 @@ export type ManagedExecution = { harness: string; executable: string } & (
 export interface SessionMetadata {
 	version: 1 | 2 | 3 | 4 | 5;
 	execution?: ManagedExecution;
+	peerGroup?: string;
 	slug: string;
 	branch: string;
 	worktreePath: string;
@@ -110,6 +111,11 @@ export interface OwnershipOptions extends PresentationOptions {
 }
 
 export type ColorMode = "auto" | "always" | "never";
+
+export interface LaunchOptions extends PresentationOptions {
+	peerGroup?: string;
+	noPeer?: boolean;
+}
 
 export interface PresentationOptions {
 	color?: ColorMode;
