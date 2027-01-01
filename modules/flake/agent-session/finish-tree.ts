@@ -5,61 +5,13 @@ import { CleanupPreview, type CleanupProposal } from "./cleanup-preview.ts";
 import { FinishOutput } from "./finish-output.ts";
 import { previewFinish } from "./finish.ts";
 import { assertPrimaryCheckout, ensureClean, git } from "./git.ts";
-import { inspectExactResource, sessionBranchSets, sharedBranchClaims, snapshotExactResources } from "./inspection.ts";
+import { inspectExactResource, sessionBranchSets, snapshotExactResources } from "./inspection.ts";
+import { selectSessionTree, sharedBranchClaims } from "./ownership-tree.ts";
 import { captureProcesses, completeRemoval, inspectCandidate, journalStore, removeRetirementWorktree, residualRecord, rootKey, type Candidate, type Target, type Outcome } from "./retirement.ts";
 import { CliError, progressReporter, withInspection, writeCommandResult, type InspectionProgress } from "./runtime.ts";
 import { readMetadataInventory, validateSlug, withOperationLock } from "./sessions.ts";
 import { inspectTreeBranches, assertTreeBranchUnchanged, deleteTreeBranch, type TreeBranch } from "./tree-branches.ts";
-import type { PresentationOptions, ProgressReporter, SessionMetadata } from "./types.ts";
-
-function selectSessionTree(records: SessionMetadata[], slug: string) {
-	const target = records.find((record) => record.slug === slug);
-	if (!target) throw new CliError(`No managed session: ${slug}`);
-	const byId = new Map<string, SessionMetadata>();
-	const skipped: string[] = [];
-	const ancestryIssues: { slug: string; problem: string }[] = [];
-	for (const record of records) {
-		if (!record.sessionId) {
-			skipped.push(`${record.slug}: unknown ancestry; explicit reviewed ownership mapping required; preserved.`);
-			ancestryIssues.push({ slug: record.slug, problem: "Unknown ancestry; explicit reviewed ownership mapping required; preserved." });
-			continue;
-		}
-		if (byId.has(record.sessionId)) throw new CliError("Duplicate session identity; recursive ownership is unresolved. No resources changed.");
-		byId.set(record.sessionId, record);
-	}
-	// Check full ancestry, including orphans and cycles, without assigning an
-	// old parent's surviving descendants to a newly reused slug.
-	const unresolved = new Set<string>();
-	for (const record of byId.values()) {
-		const seen = new Set<string>();
-		let current = record;
-		while (current.sessionId) {
-			if (seen.has(current.sessionId)) throw new CliError("Cyclic session ownership; no resources changed.");
-			seen.add(current.sessionId);
-			if (current.parentSessionId === null) break;
-			const parent = byId.get(current.parentSessionId!);
-			if (!parent) {
-				unresolved.add(record.sessionId!);
-				skipped.push(`${record.slug}: unresolved parent ${current.parentSessionId}; preserved.`);
-				ancestryIssues.push({ slug: record.slug, problem: `Unresolved parent ${current.parentSessionId}; preserved.` });
-				break;
-			}
-			current = parent;
-		}
-	}
-	const selected: SessionMetadata[] = [];
-	const visit = (record: SessionMetadata) => {
-		if (!record.sessionId || unresolved.has(record.sessionId)) return;
-		for (const child of records) {
-			if (child.parentSessionId === record.sessionId) visit(child);
-		}
-		selected.push(record);
-	};
-	visit(target);
-	const selectedSlugs = new Set(selected.map((record) => record.slug));
-	const sharedBranches = sharedBranchClaims(records).filter((branch) => branch.claims.some((claim) => selectedSlugs.has(claim.slug)));
-	return { target, selected, records, skipped, sharedBranches, ancestryIssues };
-}
+import type { PresentationOptions, ProgressReporter } from "./types.ts";
 
 interface TreePreviewObserver {
 	start(slugs: string[], ancestryIssues: { slug: string; problem: string }[]): void;

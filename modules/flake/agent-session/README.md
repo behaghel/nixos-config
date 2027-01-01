@@ -2002,10 +2002,16 @@ devenv -q --profile agent-session-tests build outputs.agent-session-tests
 devenv -q --profile agent-session-tests shell -- bash tests/zsh-direnv-completion.sh
 ```
 
-`check agent-session` requires three independently cached builds: Git adapter
-tests, packaged CLI integration, and repository adoption (including templates).
-The first two share fixture code, not writable repositories. To test Git discovery
-alone without building the CLI, run `devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-git.test.ts`.
+`check agent-session` requires independently cached Git adapter, ownership,
+packaged CLI integration and repository adoption tests (including templates).
+Git and CLI tests share fixture code, not writable repositories. Ownership tests
+check ancestry and branch claims without invoking Git or building the CLI.
+Run either capability directly with the corresponding test file:
+
+```sh
+devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-git.test.ts
+devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-ownership.test.ts
+```
 
 CLI integration runs Node against disposable remotes and covers creation,
 resumption, recovery, cleanup guards and installed completions. It runs four
