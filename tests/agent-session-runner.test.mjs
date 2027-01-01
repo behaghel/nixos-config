@@ -40,12 +40,13 @@ function outputBuffer() {
   return { write(chunk) { text += chunk; }, get text() { return text; } };
 }
 
+function integrationSuites() {
+  const source = readFileSync(new URL("agent-session.test.ts", import.meta.url), "utf8");
+  return Array.from(source.matchAll(/^describe\("([^"]+)"/gm), (match) => match[1]);
+}
+
 test("patterns select each existing suite and future suites exactly once", () => {
-  const names = ["a newly added suite", "receipt-bound recursive finish extra"];
-  for (const file of ["agent-session.test.ts", "agent-session-templates.test.ts"]) {
-    const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    names.push(...Array.from(source.matchAll(/^describe\("([^"]+)"/gm), (match) => match[1]));
-  }
+  const names = ["a newly added suite", "receipt-bound recursive finish extra", ...integrationSuites()];
   assert(names.length > 30);
   for (const name of names) {
     for (const fullName of [name, `${name} nested suite an example test`]) {
@@ -57,11 +58,7 @@ test("patterns select each existing suite and future suites exactly once", () =>
 });
 
 test("Bun executes every current and newly added suite exactly once", async () => {
-  const names = ["a newly added suite"];
-  for (const file of ["agent-session.test.ts", "agent-session-templates.test.ts"]) {
-    const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    names.push(...Array.from(source.matchAll(/^describe\("([^"]+)"/gm), (match) => match[1]));
-  }
+  const names = ["a newly added suite", ...integrationSuites()];
   const directory = mkdtempSync(join(tmpdir(), "agent-session-runner-test-"));
   try {
     mkdirSync(join(directory, "tests"));
@@ -69,7 +66,6 @@ test("Bun executes every current and newly added suite exactly once", async () =
       test("example", () => console.log("executed-suite=" + ${JSON.stringify(name)}));
     });`).join("\n");
     writeFileSync(join(directory, "tests/agent-session.test.ts"), `import {describe, test} from "bun:test";\n${tests}\n`);
-    writeFileSync(join(directory, "tests/agent-session-templates.test.ts"), "");
     const output = outputBuffer();
     const spawnProcess = (command, args, options) => spawn(command, args, { ...options, cwd: directory });
     assert.equal(await runShards({ spawnProcess, output }), 0, output.text);
@@ -93,8 +89,7 @@ test("runs all shards with bounded concurrency and isolated writable state", asy
   for (const [index, { command, args, options }] of processes.launches.entries()) {
     assert.equal(options.env.NODE_COMPILE_CACHE, join(options.env.TMPDIR, "node-compile-cache"));
     assert.equal(command, "bun");
-    assert.deepEqual(args.slice(0, 4), ["test", "./tests/agent-session.test.ts", "./tests/agent-session-templates.test.ts", "--timeout"]);
-    assert.equal(args[4], "90000");
+    assert.deepEqual(args.slice(0, 4), ["test", "./tests/agent-session.test.ts", "--timeout", "90000"]);
     assert.equal(args.at(-1), shardPatterns[index]);
     assert.equal(options.env.AGENT_SESSION_CONFIG, env.AGENT_SESSION_CONFIG);
     assert.equal(options.env.PATH, env.PATH);
