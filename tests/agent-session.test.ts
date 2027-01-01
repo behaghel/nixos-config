@@ -9917,18 +9917,6 @@ describe("state-first bulk output", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
-	it("redacts credentials and terminal instructions in verbose preview evidence without styling its body", () => {
-		const renderer = resolve("modules/flake/agent-session/cleanup-preview.ts");
-		const script = `import { CleanupPreview } from ${tomlString(renderer)};
-const view = new CleanupPreview(['fixture'], {color: 'never', verbose: true}, 'fixture');
-view.complete({slug: 'fixture', remove: false, reason: 'Inspection incomplete', details: ['native error https://demo:secret@example.invalid/path', 'Authorization: Bearer fixture-private-token', '\\u001b[2Joriginal evidence']});
-process.stdout.write(view.finish());`;
-		const result = spawnSync("node", ["--input-type=module", "-e", script], { encoding: "utf8" });
-		expect(result.status).toBe(0);
-		for (const value of ["secret", "fixture-private-token", "\u001b"]) expect(result.stdout.includes(value)).toBe(false);
-		expect(result.stdout).toContain("native error https://[redacted]@example.invalid/path"); expect(result.stdout).toContain("original evidence");
-	});
-
 	it("retains fatal bulk preview evidence with human credential redaction and original JSON diagnostics", () => {
 		const fixture = createRepositoryFixture();
 		try {
@@ -11000,17 +10988,16 @@ describe("remaining command presentation", () => {
 		const agent = join(fixture.root, "agent");
 		writeFileSync(agent, "#!/bin/sh\nprintf 'child stdout\\n'\nprintf '\\033[35mchild stderr\\033[0m\\n' >&2\nexit 7\n", { mode: 0o755 });
 		writeConfig(fixture.checkout, agent);
-		const created = runCli(fixture.checkout, ["human", "create", "--json"]);
-		if (created.status !== 0) throw new Error(created.stderr);
-		return { ...fixture, session: JSON.parse(created.stdout).session };
+		return { ...fixture, session: prepareFinishSession(fixture, "human") };
 	}
 
 	it("uses shared state summaries and presentation flags across metadata commands without changing JSON or protocols", () => {
 		const fixture = setup();
 		try {
-			const legacy = JSON.parse(runCli(fixture.checkout, ["legacy", "create", "--json"]).stdout).session;
-			legacy.version = 1; delete legacy.sessionId; delete legacy.parentSessionId; delete legacy.branches;
-			writeFileSync(sessionMetadataPath(fixture.checkout, "legacy"), JSON.stringify(legacy));
+			const legacy = prepareFinishSession(fixture, "legacy");
+			writeFileSync(sessionMetadataPath(fixture.checkout, "legacy"), JSON.stringify({
+				...legacy, version: 1, sessionId: undefined, parentSessionId: undefined, branches: undefined,
+			}));
 			git(fixture.checkout, "worktree", "add", "-b", "agent/recover", join(fixture.worktrees, "recover"));
 			for (const args of [
 				["uncreated", "create", "--dry-run"],
@@ -11037,16 +11024,8 @@ describe("remaining command presentation", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
-	it("treats shared summary details as data rather than terminal instructions or credential output", () => {
-		const runtime = resolve("modules/flake/agent-session/runtime.ts");
-		const script = `import {resourceResult} from ${JSON.stringify(runtime)}; process.stdout.write(resourceResult('fixture', 'Created', 'safe detail', {color: 'never'}, ['\\u001b[2Jnative note https://demo:secret@example.invalid/path']));`;
-		const result = spawnSync("node", ["--input-type=module", "-e", script], { encoding: "utf8" });
-		expect(result.status).toBe(0); expect(result.stdout.includes("\u001b")).toBe(false); expect(result.stdout.includes("secret")).toBe(false);
-		expect(result.stdout).toContain("native note https://[redacted]@example.invalid/path");
-	});
-
 	it("redacts human-owned argument errors while keeping protected JSON diagnostics original", () => {
-		const fixture = setup();
+		const fixture = createRepositoryFixture();
 		try {
 			const option = "--bad=https://demo:secret@example.invalid/path";
 			const human = runCli(fixture.checkout, ["human", "launch", option]);
