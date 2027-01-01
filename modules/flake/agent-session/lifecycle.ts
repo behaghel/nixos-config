@@ -483,9 +483,10 @@ function createSession(
 	const config = loadConfig(root);
 	const execution = executionChoice ? managedExecution(config, executionChoice) : undefined;
 	ensureClean(root);
-	const parentSessionId = creationParentSessionId(root);
+	const caller = repositoryRoot();
+	const parentSessionId = creationParentSessionId(root, caller);
 	// Never redirect a sandboxed resume to the creating agent's host conversation.
-	const creatorConversation = execution ? undefined : captureCreatorConversation(parentSessionId, repositoryRoot());
+	const creatorConversation = execution ? undefined : captureCreatorConversation(parentSessionId, caller);
 	const preexistingBranches = [...localBranches(root)].sort();
 
 	const currentBranch = git(root, ["branch", "--show-current"]);
