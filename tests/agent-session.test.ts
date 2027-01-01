@@ -9123,9 +9123,14 @@ describe("explicit current-session targeting", () => {
 				const session = JSON.parse(status.stdout).sessions[0];
 				expect(session.slug).toBe("git-hygiene");
 				expect(session.currentBranch).toBe("feat/renamed-current");
-				const path = runCli(cwd, [".", "cd"]);
+				const trace = join(fixture.root, "navigation-trace");
+				writeFileSync(trace, "");
+				const path = runCli(cwd, [".", "cd"], { GIT_TRACE: trace });
 				expect(path.status).toBe(0);
 				expect(path.stdout).toBe(`${worktree}\n`);
+				// Discover the caller and independently verify the target against the primary.
+				const calls = readFileSync(trace, "utf8").split("\n").filter((line) => line.includes("built-in: git "));
+				expect(calls).toHaveLength(6);
 				expect(runCli(cwd, ["--", ".", "cd"]).stdout).toBe(`${worktree}\n`);
 				expect(runCli(cwd, ["__complete", "targets"]).stdout.split("\n").includes(".")).toBe(true);
 				const commands = runCli(cwd, ["__complete", "current-commands"]).stdout.split("\n");
