@@ -39,6 +39,18 @@ class CheckTests(unittest.TestCase):
             '.#checks.x86_64-linux.pi-relative-paths',
         ])
 
+    @patch('subprocess.call', return_value=0)
+    def test_changed_includes_git_capability_and_shared_fixture(self, run):
+        for path in (b'tests/agent-session-git.test.ts',
+                     b'tests/agent-session-repository.ts'):
+            with patch('subprocess.check_output', side_effect=[
+                b'', path + b'\0', 'aarch64-darwin',
+            ]):
+                self.assertEqual(check.main(['changed']), 0)
+                self.assertEqual(run.call_args.args[0][4:], [
+                    '.#checks.aarch64-darwin.agent-session',
+                ])
+
     @patch('subprocess.call')
     def test_changed_does_not_claim_missing_coverage(self, run):
         for responses in ([b'new file\0'], [b'', b'flake.lock\0tests/pi-module.nix\0']):

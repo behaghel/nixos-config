@@ -2002,11 +2002,15 @@ devenv -q --profile agent-session-tests build outputs.agent-session-tests
 devenv -q --profile agent-session-tests shell -- bash tests/zsh-direnv-completion.sh
 ```
 
-The regression tests run the CLI with Node against disposable local Git remotes.
-They cover creation, resumption, recovery, cleanup guards, installed completions,
-and default-on template wiring. The Nix check also runs outside a Git checkout.
-It runs four independent suite groups with at most four concurrent Bun processes,
+`check agent-session` requires three independently cached builds: Git adapter
+tests, packaged CLI integration, and repository adoption (including templates).
+The first two share fixture code, not writable repositories. To test Git discovery
+alone without building the CLI, run `devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-git.test.ts`.
+
+CLI integration runs Node against disposable remotes and covers creation,
+resumption, recovery, cleanup guards and installed completions. It runs four
+independent suite groups with at most four concurrent Bun processes,
 limited by `NIX_BUILD_CORES`. Tests within each group remain sequential. Each
 process has its own home and temporary directories; any failed group fails the
-check. New suites join the default group automatically, so adding tests does not
-require updating a shard list. Logs identify their group as `[agent-session N/4]`.
+check. New suites in `tests/agent-session.test.ts` join the default group
+automatically. Logs identify their group as `[agent-session N/4]`.
