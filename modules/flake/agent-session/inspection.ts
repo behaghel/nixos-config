@@ -159,6 +159,20 @@ function trackingStatus(worktree: string, branch: string) {
 	return { clean, publication, ahead, behind };
 }
 
+function checkoutIdentity(worktree: string) {
+	const result = run("git", ["rev-parse", "--show-toplevel", "--symbolic-full-name", "HEAD"], worktree);
+	// Ref names cannot contain newlines, but worktree paths can.
+	const separator = result.stdout.lastIndexOf("\n");
+	const ref = result.stdout.slice(separator + 1);
+	if (result.status === 0 && separator > 0 && ref.startsWith("refs/heads/")) {
+		return { root: result.stdout.slice(0, separator), branch: ref.slice("refs/heads/".length) };
+	}
+	// Detached, unborn or ambiguous HEAD: retain the original conflict diagnostics.
+	const root = run("git", ["rev-parse", "--show-toplevel"], worktree);
+	const branch = run("git", ["branch", "--show-current"], worktree);
+	return { root: root.status === 0 ? root.stdout : null, branch: branch.status === 0 ? branch.stdout : "" };
+}
+
 export function inspectSession(
 	metadata: SessionMetadata,
 	defaultBranch = metadata.defaultBranch,
@@ -180,24 +194,13 @@ export function inspectSession(
 			problem: `Managed worktree is missing. Recover with: ${sessionCommand(metadata.slug, "finish")} --force`,
 		};
 	}
-	const actualRoot = run(
-		"git",
-		["rev-parse", "--show-toplevel"],
-		metadata.worktreePath,
-	);
-	const actualBranch = run(
-		"git",
-		["branch", "--show-current"],
-		metadata.worktreePath,
-	);
-	const { owned: ownedBranches, allowed: allowedBranches } = branchSets(metadata, metadata.worktreePath, actualBranch.stdout);
+	const { root, branch } = checkoutIdentity(metadata.worktreePath);
+	const { owned: ownedBranches, allowed: allowedBranches } = branchSets(metadata, metadata.worktreePath, branch);
 	if (
-		actualRoot.status !== 0 ||
-		realpathSync(actualRoot.stdout) !== metadata.worktreePath ||
-		actualBranch.status !== 0 ||
-		(!allowedBranches.includes(actualBranch.stdout) && !(allowUnownedAttachedBranch && actualBranch.stdout))
+		!root || realpathSync(root) !== metadata.worktreePath || !branch ||
+		(!allowedBranches.includes(branch) && !allowUnownedAttachedBranch)
 	) {
-		const currentBranch = actualBranch.stdout || null;
+		const currentBranch = branch || null;
 		return {
 			...metadata,
 			defaultBranch,
@@ -219,7 +222,6 @@ export function inspectSession(
 		};
 	}
 
-	const branch = actualBranch.stdout;
 	const { clean, publication, ahead, behind } = trackingStatus(metadata.worktreePath, branch);
 	const fresh =
 		run(
