@@ -2,7 +2,8 @@ import { CliError } from "./runtime.ts";
 import { personalBranches, personalColor } from "./preferences.ts";
 import { validateSlug } from "./sessions.ts";
 import { parsePullRequestSelection } from "./github.ts";
-import type { ManagedProfile, BatchFinishOptions, PullRequestSelection, OwnershipOptions, PresentationOptions } from "./types.ts";
+import { validProfileName } from "./sandbox.ts";
+import type { ExecutionSelection, BatchFinishOptions, PullRequestSelection, OwnershipOptions, PresentationOptions } from "./types.ts";
 
 export const commandNames = [
 	"cd",
@@ -238,17 +239,17 @@ export function parseCreateArguments(input: string[]): PresentationOptions & {
 	return { slug, dryRun, json, freshBranch, pr, trustPr, color, verbose };
 }
 
-export function parseStartArguments(input: string[]): PresentationOptions & {
+export function parseStartArguments(input: string[]): PresentationOptions & ExecutionSelection & {
 	slug: string;
 	launchConfiguredAgent: boolean;
-	sandbox?: ManagedProfile;
 	pr?: PullRequestSelection;
 	trustPr: boolean;
 } {
 	let slug: string | undefined;
 	const { args, color, verbose } = presentationArguments(input);
 	let launchConfiguredAgent = true;
-	let sandbox: ManagedProfile | undefined;
+	let sandbox: ExecutionSelection["sandbox"];
+	let profile: string | undefined;
 	let pr: PullRequestSelection | undefined;
 	let trustPr = false;
 	let createBranch = false;
@@ -256,9 +257,13 @@ export function parseStartArguments(input: string[]): PresentationOptions & {
 		const argument = args[index] ?? "";
 		if (argument === "--no-agent") launchConfiguredAgent = false;
 		else if (argument === "--sandbox") {
-			const profile = args[++index];
-			if (sandbox || (profile !== "restricted" && profile !== "project")) throw argumentError("Expected --sandbox restricted or --sandbox project exactly once.");
-			sandbox = profile;
+			const mode = args[++index];
+			if (sandbox || (mode !== "restricted" && mode !== "project")) throw argumentError("Expected --sandbox restricted or --sandbox project exactly once.");
+			sandbox = mode;
+		} else if (argument === "--profile") {
+			const name = args[++index];
+			if (profile || !validProfileName(name)) throw argumentError("Expected --profile NAME exactly once (letters, digits, _ or -, starting with a letter or digit; maximum 64).");
+			profile = name;
 		}
 		else if (argument === "--trust-pr") trustPr = true;
 		else if (argument === "-c" || argument === "--create-branch") createBranch = true;
@@ -269,7 +274,7 @@ export function parseStartArguments(input: string[]): PresentationOptions & {
 		}
 		else if (!argument.startsWith("-") && !slug) slug = argument;
 		else if (argument.startsWith("-")) {
-			throw unknownOption("start", argument, ["--sandbox", "--no-agent", "--pr", "--trust-pr", "-c", "--create-branch"]);
+			throw unknownOption("start", argument, ["--sandbox", "--profile", "--no-agent", "--pr", "--trust-pr", "-c", "--create-branch"]);
 		} else {
 			throw argumentError(`Unexpected argument '${argument}' for 'start'.`);
 		}
@@ -278,8 +283,8 @@ export function parseStartArguments(input: string[]): PresentationOptions & {
 	if (trustPr && !pr) throw argumentError("--trust-pr requires --pr.");
 	if (createBranch && !pr) throw argumentError("--create-branch (-c) requires --pr.");
 	if (createBranch && pr) pr = { ...pr, mode: "independent" };
-	if (sandbox && (pr || !launchConfiguredAgent)) throw argumentError(`--sandbox ${sandbox} requires a fresh session without --pr or --no-agent.`);
-	return { slug, launchConfiguredAgent, sandbox, pr, trustPr, color, verbose };
+	if ((sandbox || profile) && (pr || !launchConfiguredAgent)) throw argumentError("Sandboxed start requires a fresh session without --pr or --no-agent.");
+	return { slug, launchConfiguredAgent, sandbox, profile, pr, trustPr, color, verbose };
 }
 
 export function parseFinishArguments(input: string[]): PresentationOptions & {
@@ -528,7 +533,8 @@ function usage(): string {
 		"  agent-session finish (--all | --gone) [--keep-branch|--delete-branches] [--force] [--color=auto|always|never] [--verbose] (review exact bulk assets, confirm once and reuse the plan)",
 		"  agent-session finish (--all | --gone) --dry-run [--keep-branch|--delete-branches] [--force] [--json] [--verbose] [--color=auto|always|never] (read-only bulk proposal table; no fetch)",
 		"  agent-session finish (--all | --gone) (--keep-branch | --delete-branches) --yes [--force] [--color=auto|always|never] [--verbose] (explicit --yes bulk state output; legacy exit behaviour)",
-		"  agent-session <task-slug> start --sandbox restricted|project (fresh only; host run disabled)",
+		"  agent-session <task-slug> start --sandbox restricted|project [--profile NAME] (fresh only; host run disabled)",
+		"  agent-session <task-slug> start --profile NAME (operator-defined mode; fresh only)",
 		"  agent-session sandbox disposable (standalone; no repository or saved session)",
 		"  agent-session completion <bash|zsh|fish>",
 		"",

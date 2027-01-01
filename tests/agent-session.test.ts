@@ -7175,6 +7175,7 @@ COMP_WORDS=(as task create --pr --); COMP_CWORD=4; _agent_session; printf 'value
 				for (const flag of ["--pr", "--trust-pr", "--create-branch"]) expect(result.stdout).toContain(`${action}:${flag}`);
 			}
 			expect(result.stdout).toContain("start:--sandbox");
+			expect(result.stdout).toContain("start:--profile");
 			expect(result.stdout).toContain("profile:restricted");
 			expect(result.stdout.includes("value:--")).toBe(false);
 			expect(existsSync(fixture.ghLog)).toBe(false);
@@ -7290,6 +7291,60 @@ describe("managed restricted execution", () => {
 		const call = (...args: string[]) => runCli(fixture.checkout, ["audit", ...args], env);
 		return { ...fixture, call, env, adapter, policy, leak, log, path: sessionMetadataPath(fixture.checkout, "audit") };
 	}
+
+	it("selects an explicit operator profile and refuses drift on continuation", () => {
+		const f = setup();
+		try {
+			const entry = { mode: "restricted", harness: "pi", executable: f.adapter };
+			const policy = (profiles: object) => writeFileSync(f.policy, JSON.stringify({
+				harness: "pi", restricted: { pi: join(f.root, "agent-session/pi") }, profiles,
+			}));
+			policy({ review: entry });
+			const started = f.call("start", "--profile", "review");
+			expect(started.status).toBe(0);
+			expect(started.stderr).toContain("review");
+			const record = JSON.parse(readFileSync(f.path, "utf8"));
+			expect(record.version).toBe(5);
+			const inspected = JSON.parse(f.call("list", "--inspect", "--json").stdout).sessions[0];
+			expect(inspected.execution).toMatchObject({ ...entry, profile: "review" });
+			expect(existsSync(join(record.worktreePath, ".private"))).toBe(false);
+			expect(f.call("run", "true").status).not.toBe(0);
+			expect(f.call("start", "--profile", "review").stderr).toContain("fresh");
+			policy({ review: entry, other: { ...entry, mode: "project" } });
+			expect(f.call("resume").status).toBe(0);
+			policy({});
+			expect(f.call("resume").status).not.toBe(0);
+			policy({ review: { ...entry, mode: "project" } });
+			expect(f.call("launch").status).not.toBe(0);
+			policy({ review: entry });
+			writeFileSync(f.adapter, `#!/bin/sh\ntouch ${tomlString(f.leak)}\n`);
+			expect(f.call("resume").status).not.toBe(0);
+			delete record.execution.profile;
+			writeFileSync(f.path, JSON.stringify(record));
+			expect(f.call("launch").status).not.toBe(0);
+			expect(readFileSync(f.log, "utf8")).toBe(["start", "resume"].map(action => `${action}\n${record.sessionId}\n${record.worktreePath}\n`).join(""));
+			expect(existsSync(f.leak)).toBe(false);
+		} finally { rmSync(f.root, { recursive: true, force: true }); }
+	}, 30000);
+
+	it("rejects unknown and incompatible profiles before allocation, never falling back to the mode launcher", () => {
+		const f = setup();
+		try {
+			const entry = { mode: "project", harness: "pi", executable: f.adapter };
+			writeFileSync(f.policy, JSON.stringify({ harness: "pi", restricted: { pi: f.adapter }, profiles: {
+				dev: entry, other: { ...entry, harness: "other" }, unsafe: { ...entry, executable: "relative" },
+			} }));
+			for (const args of [[], ["../escape"], ["dev", "--profile", "dev"], ["dev", "--no-agent"], ["dev", "--pr", "7", "--trust-pr"]])
+				expect(f.call("start", "--profile", ...args).status).toBe(64);
+			for (const args of [["missing"], ["other"], ["unsafe"], ["dev", "--sandbox", "restricted"]])
+				expect(f.call("start", "--profile", ...args).status).not.toBe(0);
+			expect(existsSync(f.worktrees)).toBe(false);
+			expect(existsSync(f.log)).toBe(false);
+			expect(f.call("start", "--sandbox", "project", "--profile", "dev").status).toBe(0);
+			expect(JSON.parse(readFileSync(f.path, "utf8")).execution.mode).toBe("project");
+			expect(existsSync(f.leak)).toBe(false);
+		} finally { rmSync(f.root, { recursive: true, force: true }); }
+	}, 30000);
 
 	it("requires explicit project authority and preserves it without host preparation or fallback", () => {
 		const f = setup();

@@ -24,8 +24,14 @@ function binding(sessionId, cwd, profile) {
     throw Error('Wrong managed workspace binding');
   const common = value('rev-parse', '--path-format=absolute', '--git-common-dir');
   const record = JSON.parse(readFileSync(join(common, 'agent-session/sessions', `${slug}.json`), 'utf8'));
-  if (record.version !== 4 || record.sessionId !== sessionId || record.slug !== slug || record.worktreePath !== cwd ||
-      record.branch !== `agent/${slug}` || record.execution?.profile !== profile || record.execution.harness !== 'pi')
+  const execution = record.execution;
+  const matches = record.version === 4
+    ? execution?.profile === profile && execution.mode === undefined && execution.launcherSha256 === undefined
+    : record.version === 5 && execution?.mode === profile && typeof execution.profile === 'string' &&
+      /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(execution.profile) && typeof execution.launcherSha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(execution.launcherSha256) && typeof execution.executable === 'string' && execution.executable.startsWith('/');
+  if (!matches || record.sessionId !== sessionId || record.slug !== slug || record.worktreePath !== cwd ||
+      record.branch !== `agent/${slug}` || execution.harness !== 'pi')
     throw Error(`Wrong ${profile} session binding`);
   const commit = record.branches.find(branch => branch.name === record.branch)?.creationCommit;
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) || commit !== value('rev-parse', '--verify', 'HEAD^{commit}'))

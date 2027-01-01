@@ -64,15 +64,19 @@ export interface CreatorConversation {
 	sessionFile: string;
 }
 
-export type ManagedProfile = "restricted" | "project";
-export interface ManagedExecution {
-	profile: ManagedProfile;
-	harness: string;
-	executable: string;
+export type ManagedMode = "restricted" | "project";
+export interface ExecutionSelection {
+	sandbox?: ManagedMode;
+	profile?: string;
 }
+export type ManagedExecution = { harness: string; executable: string } & (
+	// Version 4 called the mode "profile". Never reinterpret it as a name.
+	| { mode?: undefined; profile: ManagedMode; launcherSha256?: undefined }
+	| { mode: ManagedMode; profile: string; launcherSha256: string }
+);
 
 export interface SessionMetadata {
-	version: 1 | 2 | 3 | 4;
+	version: 1 | 2 | 3 | 4 | 5;
 	execution?: ManagedExecution;
 	slug: string;
 	branch: string;
