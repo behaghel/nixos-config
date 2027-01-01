@@ -144,12 +144,13 @@ not model-driven Pi turns or proof against every escape/exfiltration route.
 ### Nix discovery in Pi
 
 The project-local `.pi/mcp.json` connects current Pi's native MCP support to a
-revision-pinned [MCP-NixOS](https://github.com/utensils/mcp-nixos) server. It runs
-through `nix shell`, needs no API credentials, and provides package/option
-lookups and read-only flake source inspection, not configuration activation.
-The first connection may take longer while Nix builds the server. Pi's project
+[MCP-NixOS](https://github.com/utensils/mcp-nixos) server pinned in `devenv.yaml`.
+Start Pi from the worktree root with `as . run pi` or inside the project shell.
+Devenv builds the server before Pi starts, so the build doesn't count against
+Pi's connection timeout. Pi launches `mcp-nixos` directly from `PATH`.
+The server needs no API credentials and provides package/option lookups and
+read-only flake source inspection, not configuration activation. Pi's project
 trust controls loading this configuration; it does not install a global server.
-Run Pi from the worktree root so it discovers the project configuration.
 
 Check connectivity with `as . run pi mcp list`; inside Pi, use `/mcp` to inspect
 or disable the server. Run `/reload` after changing the configuration, or start

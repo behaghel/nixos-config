@@ -21,13 +21,15 @@ def server_config():
 class ProjectConfigTests(unittest.TestCase):
     def test_project_server_is_pinned_and_needs_no_credentials(self):
         server = server_config()
-        self.assertEqual(server["command"], "nix")
-        self.assertEqual(server["args"][0], "shell")
-        self.assertRegex(
-            server["args"][1],
-            r"^github:utensils/mcp-nixos/[0-9a-f]{40}#mcp-nixos$",
-        )
-        self.assertEqual(server["args"][2:], ["--command", "mcp-nixos"])
+        self.assertEqual(server["command"], "mcp-nixos")
+        self.assertEqual(server.get("args", []), [])
+        self.assertNotIn("timeout", server)
+        nodes = json.loads((ROOT / "devenv.lock").read_text())["nodes"]
+        package = nodes[nodes["root"]["inputs"]["mcp-nixos"]]
+        pin = package["original"]
+        self.assertEqual((pin["owner"], pin["repo"]), ("utensils", "mcp-nixos"))
+        self.assertRegex(pin["rev"], r"^[0-9a-f]{40}$")
+        self.assertEqual(pin["rev"], package["locked"]["rev"])
         self.assertEqual(server["exposure"], "direct")
         self.assertNotIn("env", server)
         self.assertNotIn("headers", server)
@@ -41,7 +43,7 @@ class LiveServerTests(unittest.TestCase):
         config = server_config()
         cls.stderr = tempfile.TemporaryFile()
         cls.process = subprocess.Popen(
-            [config["command"], *config["args"]],
+            [config["command"], *config.get("args", [])],
             cwd=ROOT,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
