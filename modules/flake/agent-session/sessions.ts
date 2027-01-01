@@ -67,6 +67,15 @@ export function loadConfig(_root: string): AgentSessionConfig {
 		);
 	}
 	if (raw.harness !== undefined && raw.harness !== "pi") throw new CliError("Unsupported session harness.");
+	let pullRequests: AgentSessionConfig["pullRequests"];
+	if (raw.pullRequests !== undefined) {
+		if (!raw.pullRequests || typeof raw.pullRequests !== "object" || Array.isArray(raw.pullRequests)) throw new CliError("Invalid pullRequests settings.");
+		const { babysitting = null } = raw.pullRequests as Record<string, unknown>;
+		if (babysitting !== null && babysitting !== "on" && babysitting !== "offer" && babysitting !== "off") {
+			throw new CliError("Invalid pullRequests.babysitting: expected on, offer, off or null.");
+		}
+		pullRequests = { babysitting };
+	}
 	let peer: AgentSessionConfig["peer"];
 	if (raw.peer !== undefined) {
 		if (!raw.peer || typeof raw.peer !== "object" || Array.isArray(raw.peer)) throw new CliError("Invalid peer settings.");
@@ -91,6 +100,7 @@ export function loadConfig(_root: string): AgentSessionConfig {
 		worktree_root: raw.worktree_root,
 		harness: raw.harness ?? "pi",
 		peer,
+		pullRequests,
 		agent_command: stringArray(raw.agent_command, "agent_command"),
 		prepare_command: stringArray(raw.prepare_command, "prepare_command"),
 		local_links: stringArray(raw.local_links, "local_links"),

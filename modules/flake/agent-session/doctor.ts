@@ -4,7 +4,7 @@ import { commonGitDirectory, git, primaryRoot, repositoryRoot } from "./git.ts";
 import { loadConfig, metadataPath, metadataSlugs, readMetadata, assertConfiguredWorktreePath, readOperationLock, inspectActiveOperation, resolveSessionTarget, resolveWorktreeRoot, sessionDirectory, validateSlug } from "./sessions.ts";
 import { run, formatStateTable, formatLines, styleText, type InspectionProgress } from "./runtime.ts";
 import { sessionCommand, unrecordedRetirementHint } from "./arguments.ts";
-import { peerDiagnostic } from "./pi.ts";
+import { peerDiagnostic, prDiagnostic } from "./pi.ts";
 import type { AgentSessionConfig, SessionMetadata, PresentationOptions } from "./types.ts";
 
 interface Check {
@@ -167,6 +167,8 @@ export function doctor(target?: string, json = false, options: PresentationOptio
 					continue;
 				}
 				if (slug && options.verbose) {
+					const pr = prDiagnostic(settings, metadata);
+					if (pr) add("pr-babysitting", "info", pr, candidate);
 					try { add("peers", "info", peerDiagnostic(settings, metadata), candidate); }
 					catch { add("peers", "warning", "Cannot resolve peer preferences for this session.", candidate); }
 				}
@@ -204,7 +206,7 @@ export function doctor(target?: string, json = false, options: PresentationOptio
 		const labels: Record<string, string> = {
 			configuration: "Configuration", "shell-artifacts": "Shell integration", "completion-artifacts": "Completions",
 			"shell-parent": "Parent shell", repository: "Repository", lock: "Lifecycle lock", "worktree-root": "Worktree root",
-			binding: "Session binding", peers: "Peer preferences", activity: "Activity", "activity-history": "Activity history", "local-link": "Local link", sessions: "Sessions",
+			binding: "Session binding", peers: "Peer preferences", "pr-babysitting": "PR preferences", activity: "Activity", "activity-history": "Activity history", "local-link": "Local link", sessions: "Sessions",
 		};
 		const reasons: Record<string, string> = {
 			"metadata-missing": "Record missing; review repair", "metadata-missing-renamed": "Record missing; manual review needed",

@@ -4,6 +4,7 @@ export interface AgentSessionConfig {
 	agent_command: string[];
 	harness?: "pi";
 	peer?: { enable: boolean | null; defaultGroup: string | null };
+	pullRequests?: { babysitting: "on" | "offer" | "off" | null };
 	prepare_command: string[];
 	local_links: string[];
 	disposable_paths: string[];

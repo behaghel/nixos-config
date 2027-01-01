@@ -1660,6 +1660,33 @@ If that executable is missing the session warns and opens plain Pi. A process
 that has already launched is never retried. None of these settings changes
 `launch`, `run`, `--no-agent`, sandbox profiles or custom agent commands.
 
+### PR babysitting defaults
+
+To delegate verified PR creations in a trusted repository, set
+`agentSession.pullRequests.babysitting = "on";` in `devenv.nix`. Use `"offer"`
+to ask each time or `"off"` to skip automatic enrollment and suggestions.
+Omitting the setting (or `null`) leaves Pi preferences alone. Babysitting can
+trigger automatic model turns, edits, pushes and replies. It does not merge,
+deploy or cancel existing watches.
+
+Ordinary managed `start` and `resume` require saved Pi trust before passing
+this default. Only configured launches of plain Pi check `pi --offline --help`
+for the `--pr-auto` flag. This loads extension help, not a second conversation.
+If trust or support is missing, the launcher warns and omits the flag; Pi's
+own preferences still apply. In particular, an unsupported `"off"` is not a
+guarantee against enrollment. With both features enabled, managed launches
+load Remote Pi directly rather than passing new flags to `pi-peers`.
+
+`as demo doctor --verbose` shows the repository request without executing Pi.
+Use `/pr auto` inside Pi to see the effective choice and `/pr list` to verify
+actual enrollment. An explicit session choice wins over personal Never, then
+the repository default, personal Always and finally the built-in offer.
+`pi-prs` selects the checkout's GitHub.com repository at session startup from
+the branch upstream or a single unambiguous remote. A branch switch does not
+transfer the policy to another repository. If the checkout is ambiguous,
+`pi-prs` warns and ignores the default. Neither peer groups nor other
+repositories inherit that authority.
+
 ### Preparation progress
 
 `create` and `start` show one updating preparation line on capable terminals.

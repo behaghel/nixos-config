@@ -9549,19 +9549,24 @@ describe("agent-session status, launch, and resume", () => {
 		let home: string, pkg: string, agent: string;
 		type Launch = { diagnostics: string; home?: string; config: { agent_name: string; auto_start_relay: boolean } | null; args: string[] };
 		type Invoke = (action: string, ...flags: string[]) => Launch;
-		const launch = (group: string | null, slug: string, exercise: (invoke: Invoke) => Launch = invoke => invoke("start"), trusted = true, enable: boolean | null = true) => {
+		const launch = (group: string | null, slug: string, exercise: (invoke: Invoke) => Launch = invoke => invoke("start"), trusted = true, enable: boolean | null = true,
+			pr?: { mode: string; unsupported?: boolean; legacy?: boolean }) => {
 			const fixture = createRepositoryFixture();
 			try {
 				const bin = installFixtureCLI(fixture);
 				writeFileSync(join(bin, "pi"), `#!/usr/bin/env node
-console.log(JSON.stringify({home:process.env.REMOTE_PI_HOME, config:JSON.parse(process.env.REMOTE_PI_DIRECT_CONFIG || 'null'), args:process.argv.slice(2)}));`, { mode: 0o755 });
+if (process.argv.includes('--help')) {
+  require('node:fs').appendFileSync(process.env.HOME + '/probes', process.argv.slice(2).join(' ') + '\\n');
+  console.log(${pr?.unsupported ? "'  --pr-auto-other <value>'" : "'  --pr-auto <value>  Checkout default'"});
+} else console.log(JSON.stringify({home:process.env.REMOTE_PI_HOME, config:JSON.parse(process.env.REMOTE_PI_DIRECT_CONFIG || 'null'), args:process.argv.slice(2)}));`, { mode: 0o755 });
 				writeFileSync(join(bin, "pi-peers"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
 				writeConfig(fixture.checkout, "pi");
 				const path = runtimeConfigPath(fixture.checkout);
-				writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), harness: "pi", peer: { enable, defaultGroup: group } }));
+				writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), harness: "pi", peer: { enable, defaultGroup: group }, pullRequests: pr && { babysitting: pr.mode } }));
 				const root = realpathSync(fixture.checkout);
 				writeFileSync(join(agent, "trust.json"), JSON.stringify({ [root]: true, [join(root, ".worktrees", slug)]: trusted }));
-				const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, XDG_CONFIG_HOME: home, PI_CODING_AGENT_DIR: agent, REMOTE_PI_HOME: "", REMOTE_PI_DIRECT_CONFIG: "" };
+				const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, XDG_CONFIG_HOME: home, PI_CODING_AGENT_DIR: agent,
+					AGENT_SESSION_PI_PEERS: pr?.legacy ? "1" : "", REMOTE_PI_HOME: "", REMOTE_PI_DIRECT_CONFIG: "" };
 				const invoke: Invoke = (action, ...flags) => {
 					const result = runCli(root, [slug, action, ...flags], { ...env,
 						...(flags.includes("--no-peer") ? { REMOTE_PI_HOME: "/inherited", REMOTE_PI_DIRECT_CONFIG: '{"agent_name":"parent"}' } : {}) });
@@ -9588,6 +9593,39 @@ console.log(JSON.stringify({home:process.env.REMOTE_PI_HOME, config:JSON.parse(p
 			mkdirSync(join(home, "agent-session"), { recursive: true });
 			writeFileSync(join(home, "agent-session/config.json"), JSON.stringify({ peer }));
 		};
+
+		it("passes PR defaults only on trusted start and resume, independently of peer opt-out", () => {
+			launch("project", "policy", invoke => {
+				const first = invoke("start", "--verbose");
+				expect(first.args.slice(-3).join(" ")).toBe("--pr-auto on /remote-pi");
+				expect(first.diagnostics).toContain("PR babysitting: on (repository)");
+				expect(invoke("resume", "--no-peer").args.join(" ")).toBe("--continue --pr-auto on");
+				expect(invoke("launch").args.length).toBe(0);
+				const doctor = invoke("doctor", "--verbose", "--json");
+				expect(JSON.stringify(doctor)).toContain("PR babysitting: on (repository)");
+				expect(readFileSync(join(home, "probes"), "utf8")).toBe("--offline --help\n--offline --help\n");
+				return first;
+			}, true, true, { mode: "on" });
+		}, 30000);
+
+		it("keeps PR defaults with legacy peers and when the optional peer profile is absent", () => {
+			const first = launch(null, "legacy", undefined, true, null, { mode: "offer", legacy: true });
+			expect(first.args.slice(-3).join(" ")).toBe("--pr-auto offer /remote-pi");
+			rmSync(join(pkg, "dist/index.js"));
+			expect(launch(null, "fallback", undefined, true, true, { mode: "off" }).args.join(" ")).toBe("--pr-auto off");
+		}, 30000);
+
+		it("skips PR probing without trust or configuration and tolerates older Pi extensions", () => {
+			const privateLaunch = launch(null, "untrusted", undefined, false, false, { mode: "on" });
+			expect(privateLaunch.args.length).toBe(0);
+			expect(privateLaunch.diagnostics).toContain("PR babysitting unavailable");
+			launch(null, "inherit", undefined, true, false);
+			expect(existsSync(join(home, "probes"))).toBe(false);
+			const old = launch("tools", "old", undefined, true, true, { mode: "on", unsupported: true });
+			expect(old.args.includes("--pr-auto")).toBe(false);
+			expect(old.args.at(-1)).toBe("/remote-pi");
+			expect(old.diagnostics).toContain("PR babysitting unavailable");
+		}, 30000);
 
 		it("shows repository defaults, personal restrictions and explicit choices on the actual launch", () => {
 			preference("off");
