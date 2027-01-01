@@ -35,6 +35,14 @@ pkgs.runCommand "agent-session-tests"
   AGENT_SESSION_TEST_CLI = (builtins.head cfg.packages).cli;
   GENERATED_HOOK_TEST_TARGET = hookConfig;
   NO_HOOKS_CONFIG = evaluated.config.env.AGENT_SESSION_CONFIG;
+  PEER_CONFIG = (evaluated.extendModules {
+    modules = [{
+      agentSession = {
+        harness = "pi";
+        peer = { enable = true; defaultGroup = "agent-tooling"; };
+      };
+    }];
+  }).config.env.AGENT_SESSION_CONFIG;
   DISABLED_HOOKS_CONFIG = (withHooks.extendModules {
     modules = [{ git-hooks.enable = false; }];
   }).config.env.AGENT_SESSION_CONFIG;
@@ -64,6 +72,9 @@ pkgs.runCommand "agent-session-tests"
     cp ${../.gitignore} .gitignore
     node --input-type=module - <<'JS'
     import { readFileSync } from "node:fs";
+    const { harness, peer } = JSON.parse(readFileSync(process.env.PEER_CONFIG, "utf8"));
+    if (harness !== "pi" || peer.enable !== true || peer.defaultGroup !== "agent-tooling")
+      throw new Error("Peer defaults module wiring failed");
     for (const [variable, expected, hook] of [
       ["AGENT_SESSION_CONFIG", [".devenv"], true],
       ["ARTIFACT_POLICY_CONFIG", [".cache"], true],

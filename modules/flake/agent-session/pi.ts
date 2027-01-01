@@ -1,0 +1,67 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { commonGitDirectory } from "./git.ts";
+import type { AgentSessionConfig, SessionMetadata } from "./types.ts";
+
+// Pi's persisted trust decision is inherited from the nearest canonical parent.
+// A prompt during Pi startup would be too late to authorize launch arguments.
+function trustedWorktree(path: string): boolean {
+	const agent = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
+	try {
+		const store = JSON.parse(readFileSync(join(agent, "trust.json"), "utf8").replace(/^\uFEFF/, ""));
+		if (!store || typeof store !== "object" || Array.isArray(store) ||
+			Object.values(store).some(value => value !== null && typeof value !== "boolean")) return false;
+		let current = realpathSync(path);
+		while (true) {
+			if (typeof store[current] === "boolean") return store[current];
+			const parent = dirname(current);
+			if (parent === current) return false;
+			current = parent;
+		}
+	} catch { return false; }
+}
+
+function remoteExtension(): string | undefined {
+	const pkg = join(homedir(), ".pi/remote-pi-local/agent/npm/node_modules/remote-pi");
+	try {
+		const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+		const entry = join(pkg, "dist/index.js");
+		if (manifest.name === "remote-pi" && manifest.version === "0.7.0" && statSync(entry).isFile()) return entry;
+	} catch { /* Missing or incomplete personal installation. */ }
+}
+
+export function interactiveLaunch(config: AgentSessionConfig, session: SessionMetadata, args: string[]) {
+	const plain = { command: [...config.agent_command, ...args], environment: process.env };
+	if (config.harness !== "pi" || config.agent_command.length !== 1 || config.agent_command[0] !== "pi") return plain;
+	const personal = process.env.AGENT_SESSION_PI_PEERS;
+	const group = config.peer?.defaultGroup;
+	const enabled = config.peer?.enable ?? (personal === "1");
+	if (!enabled || personal === "0") return plain;
+	// Keep the existing personal launcher for projects that haven't opted in.
+	if (config.peer?.enable == null && !group) return { ...plain, command: ["pi-peers", ...args] };
+
+	const environment = { ...process.env };
+	delete environment.PI_CONTRIBUTION_FD;
+	delete environment.REMOTE_PI_HOME;
+	delete environment.REMOTE_PI_DIRECT_CONFIG;
+	const skip = (reason: string) => {
+		process.stderr.write(`Peer collaboration unavailable: ${reason}. Starting plain Pi.\n`);
+		return { command: plain.command, environment };
+	};
+	if (!trustedWorktree(session.worktreePath)) return skip("no saved Pi trust for this worktree");
+	const entry = remoteExtension();
+	if (!entry) return skip("remote-pi@0.7.0 missing from the personal remote-pi-local profile");
+	const scope = group ? `group:${group}` : `clone:${commonGitDirectory(session.worktreePath)}`;
+	const key = createHash("sha256").update(scope).digest("hex").slice(0, 24);
+	const home = join(homedir(), ".pi/r", key);
+	if (Buffer.byteLength(join(home, ".pi/remote/sessions/local/broker.sock")) >= 104) return skip("broker socket path too long");
+	try { mkdirSync(home, { recursive: true, mode: 0o700 }); }
+	catch { return skip("cannot prepare the local peer directory"); }
+	environment.REMOTE_PI_HOME = home;
+	environment.REMOTE_PI_DIRECT_CONFIG = JSON.stringify({ agent_name: session.slug, auto_start_relay: false });
+	// Restore peer tools even when the resumed transcript previously disabled them.
+	const command = ["pi", "-e", entry, "--tools", "+list_peers,+agent_send,+agent_request", ...args, "/remote-pi"];
+	return { command, environment };
+}

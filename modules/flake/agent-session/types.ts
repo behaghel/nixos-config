@@ -2,6 +2,8 @@ export interface AgentSessionConfig {
 	version: number;
 	worktree_root: string;
 	agent_command: string[];
+	harness?: "pi";
+	peer?: { enable: boolean | null; defaultGroup: string | null };
 	prepare_command: string[];
 	local_links: string[];
 	disposable_paths: string[];

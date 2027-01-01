@@ -61,6 +61,17 @@ export function loadConfig(_root: string): AgentSessionConfig {
 			"Invalid devenv module configuration: expected version 1 and worktree_root.",
 		);
 	}
+	if (raw.harness !== undefined && raw.harness !== "pi") throw new CliError("Unsupported session harness.");
+	let peer: AgentSessionConfig["peer"];
+	if (raw.peer !== undefined) {
+		if (!raw.peer || typeof raw.peer !== "object" || Array.isArray(raw.peer)) throw new CliError("Invalid peer settings.");
+		const { enable = null, defaultGroup = null } = raw.peer as Record<string, unknown>;
+		if ((enable !== null && typeof enable !== "boolean") ||
+			(defaultGroup !== null && (typeof defaultGroup !== "string" || !/^[a-zA-Z0-9_-]{1,48}$/.test(defaultGroup)))) {
+			throw new CliError("Invalid peer enable or defaultGroup setting.");
+		}
+		peer = { enable, defaultGroup };
+	}
 	const disposablePaths = raw.disposable_paths === undefined ? [] : stringArray(raw.disposable_paths, "disposable_paths");
 	if (disposablePaths.some((path) => !validDisposablePath(path))) throw new CliError("Invalid disposable_paths: use exact non-traversing relative paths, without globs or .git components.");
 	const generatedLinks = raw.generated_links === undefined ? {} : raw.generated_links;
@@ -73,6 +84,8 @@ export function loadConfig(_root: string): AgentSessionConfig {
 		generated_links: Object.fromEntries(Object.entries(generatedLinks).sort(([a], [b]) => a.localeCompare(b))) as Record<string, string>,
 		disposable_paths: [...new Set(disposablePaths)].sort(),
 		worktree_root: raw.worktree_root,
+		harness: raw.harness ?? "pi",
+		peer,
 		agent_command: stringArray(raw.agent_command, "agent_command"),
 		prepare_command: stringArray(raw.prepare_command, "prepare_command"),
 		local_links: stringArray(raw.local_links, "local_links"),

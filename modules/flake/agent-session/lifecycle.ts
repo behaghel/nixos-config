@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { launchManaged, managedExecution } from "./sandbox.ts";
 import { captureProcesses } from "./retirement.ts";
+import { interactiveLaunch } from "./pi.ts";
 import { randomUUID } from "node:crypto";
 import { captureCreatorConversation, creatorConversationMatches } from "./creator.ts";
 import { resolvePullRequest, fetchPullRequestHead, assertPullRequestTarget, prepareReviewSource, borrowedReviewSource, pullRequestSummary } from "./github.ts";
@@ -124,8 +125,9 @@ function launchAgent(
 			process.stderr.write(`${metadata.execution.profile === "project" ? "Project" : "Restricted"} · host run disabled\n`);
 			return launchManaged(config, metadata, action);
 		}
-		const agent = action === "launch" ? config : preferredAgent(config);
-		return executeConfigured([...agent.agent_command, ...additionalArguments], metadata.worktreePath);
+		if (action === "launch") return executeConfigured([...config.agent_command, ...additionalArguments], metadata.worktreePath);
+		const { command, environment } = interactiveLaunch(config, metadata, additionalArguments);
+		return executeConfigured(command, metadata.worktreePath, environment);
 	});
 	if (agentStatus !== 0) {
 		process.stderr.write(
@@ -180,15 +182,6 @@ export function launch(
 	const prepared = withPreparation(operation, slug, false, options, (report) => runPhase(report, "inspect-launch", () =>
 		withOperationLock(root, operation, () => prepareLaunch(root, slug))));
 	return launchAgent(root, prepared.config, prepared.metadata, "launch", additionalArguments, options, prepared.warnings);
-}
-
-// Apply only to interactive start/resume. Preserve custom agents and Pi
-// arguments, which may restrict the available tools or extensions.
-function preferredAgent(config: AgentSessionConfig): AgentSessionConfig {
-	return process.env.AGENT_SESSION_PI_PEERS === "1" &&
-		config.agent_command.length === 1 && config.agent_command[0] === "pi"
-		? { ...config, agent_command: ["pi-peers"] }
-		: config;
 }
 
 export function resume(root: string, slug: string, options: PresentationOptions = {}): number {
