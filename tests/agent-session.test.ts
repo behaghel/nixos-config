@@ -8601,10 +8601,21 @@ exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
 			expect(before.map((session) => session.state)).toEqual(sessions.map(() => "ready"));
 			const calls = readFileSync(trace, "utf8").split("\n");
 			const count = (args: string) => calls.filter((line) => line.endsWith(`built-in: git ${args}`)).length;
-			expect({ common: count("rev-parse --git-common-dir"), topology: count("worktree list --porcelain"),
-				branches: count("branch --show-current") }).toEqual({ common: 2, topology: 2, branches: sessions.length });
 			git(sessions[0].worktreePath, "switch", "--detach");
-			expect(inspect().find((session) => session.slug === "one").state).toBe("conflict");
+			git(sessions[1].worktreePath, "switch", "-c", "other/topic");
+			git(sessions[2].worktreePath, "tag", "agent/three");
+			const after = inspect();
+			const identity = (slug: string) => {
+				const row = after.find((session) => session.slug === slug);
+				return [row.state, row.currentBranch];
+			};
+			expect(identity("one")).toEqual(["conflict", null]);
+			expect(identity("two")).toEqual(["conflict", "other/topic"]);
+			// Git disambiguates the short name in the ownership inventory.
+			expect(identity("three")).toEqual(["conflict", "agent/three"]);
+			expect({ common: count("rev-parse --git-common-dir"), topology: count("worktree list --porcelain"),
+				identity: count("rev-parse --show-toplevel --symbolic-full-name HEAD"),
+				branches: count("branch --show-current") }).toEqual({ common: 2, topology: 2, identity: sessions.length, branches: 0 });
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
