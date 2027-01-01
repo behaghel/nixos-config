@@ -216,20 +216,7 @@ After installing Lix, restart your shell and verify with `nix --version`.
 
 ## Adding NixOS Host Configurations
 
-To add a new NixOS host configuration to this repository:
-
-1. **Customize your configuration**: Edit `./modules/nixos/*.nix` files to customize your NixOS configuration modules.
-
-2. **Import existing configuration**: If you have an existing NixOS configuration, import it by running:
-   ```bash
-   mv /etc/nixos/*.nix ./configurations/nixos/HOSTNAME/
-   ```
-   Replace `HOSTNAME` with your actual hostname.
-
-3. **Apply the configuration**: Run the following command to apply your configuration:
-   ```bash
-   nix --extra-experimental-features "nix-command flakes" run
-   ```
+Keep reusable modules in `modules/nixos/` and live host definitions in a separate deployment flake. With nixos-unified autowiring, place each host in `configurations/nixos/HOSTNAME/default.nix` in that deployment checkout. Before deploying, evaluate `nix eval --raw .#nixosConfigurations.HOSTNAME.config.system.build.toplevel.drvPath` there, replacing `HOSTNAME` with the host name.
 
 ## Workflow
 
@@ -238,27 +225,20 @@ This repository follows the [nixos-unified](https://nixos-unified.org/#why) conv
 ### Hardware tokens
 - [YubiKey setup notes](docs/yubikey.md) – ties the upstream drduh guide into this repo’s GnuPG/SSH configuration.
 
-### Activate
-Run `nix run .#activate` once on a new machine to set up links and defaults.
+### Evaluate the workstation examples
 
-### Apply changes
-On `F2400216`, a successful plain `nix run` by `hubertbehaghel` from clean
-`master` is a production deployment for Pi. The default app checks that the
-checkout matches the flake revision before and after Home Manager runs. Other
-hosts, branches, dirty trees, dry runs and extra arguments do not publish.
+The Darwin configurations and personal workstation profile have moved out of this flake. Evaluate the synthetic examples without activating them:
 
-The app writes one private [deployment receipt](modules/home/pi/goto-pr/README.md#continuing-after-production-deployment)
-per revision in the clone's shared Git directory. It uses first-parent GitHub
-merge subjects and squash suffixes (`Title (#123)`) since the previous receipt,
-starting after #161. Rebased commits without a PR number are not attributed.
-A receipt only wakes sessions with a matching deployment commitment. If receipt
-publication warns after a successful activation, fix the reported issue and
-repeat `nix run` on the same revision; existing receipts are never overwritten.
+```sh
+nix eval --raw .#darwinConfigurations.example.system.drvPath
+nix eval --raw .#homeConfigurations.example.activationPackage.drvPath
+```
 
-After editing the configuration, build and switch to it with `nix run .#switch`. Use `.#boot`, `.#test`, or `.#build` for the corresponding `nixos-rebuild` actions.
+Keep real profiles in a deployment flake that pins this repository. Select managed accounts with `myusers`; grant any additional Nix trust separately. Run Home Manager from the deployment checkout, not from these examples.
 
-### Roll back
-If needed, revert to the previous generation via `nix run .#rollback`.
+### Optional deployment receipts
+
+The shared `modules/flake/activate-home.nix` wrapper publishes no [deployment receipts](modules/home/pi/goto-pr/README.md#continuing-after-production-deployment) by default. To opt in, set `homeActivation.receipt` in the deployment flake with its `repository`, `branch`, `host`, `user` and full first-parent `baseline` revision. Only a successful plain `nix run` on the designated Mac and account, from the matching clean checkout, qualifies. Receipt eligibility does not restrict activation itself.
 
 ### Update sources
 Refresh flake inputs by executing `nix run .#update`.

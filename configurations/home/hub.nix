@@ -25,7 +25,7 @@ in
 
   hub.mail = {
     enable = true;
-    keychainPassEntries = import ./mail-pass-entries.nix;
+    keychainPassEntries = import ./hub/mail-pass-entries.nix;
   };
   hub.syncthing.enable = lib.mkIf (!pkgs.stdenv.isLinux) true;
 

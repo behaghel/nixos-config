@@ -5,7 +5,8 @@ in
 {
   options.homeActivation.receipt = lib.mkOption {
     description = "Production checkout eligible for a local Pi receipt after plain Home Manager activation.";
-    type = lib.types.submodule {
+    default = null;
+    type = lib.types.nullOr (lib.types.submodule {
       options = {
         repository = lib.mkOption { type = lib.types.strMatching "[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+"; };
         branch = lib.mkOption { type = lib.types.nonEmptyStr; };
@@ -13,7 +14,7 @@ in
         user = lib.mkOption { type = lib.types.nonEmptyStr; };
         baseline = lib.mkOption { type = lib.types.strMatching "[a-f0-9]{40}"; };
       };
-    };
+    });
   };
 
   config.perSystem = { self', pkgs, lib, ... }: {
@@ -49,7 +50,7 @@ in
           # Only plain `nix run` can report a deployment. Bind the receipt to
           # the clean flake revision, not just HEAD after the build finishes.
           runner=()
-          ${lib.optionalString (pkgs.stdenv.isDarwin && self ? rev) ''
+          ${lib.optionalString (policy != null && pkgs.stdenv.isDarwin && self ? rev) ''
             receipt_user=${lib.escapeShellArg policy.user}
             if [[ $# -eq 0 && -z "''${DRY_RUN:-}" && "$(id -un)" == "$receipt_user" ]]; then
               runner=(${pkgs.python3}/bin/python3 ${../../scripts/activation-receipt.py}
