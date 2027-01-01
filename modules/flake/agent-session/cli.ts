@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { CliError, styleText, withInspection, cleanupDiagnostic } from "./runtime.ts";
 import { primaryRoot, repositoryRoot } from "./git.ts";
-import { sessionDirectory, resolveSessionTarget } from "./sessions.ts";
+import { navigationDirectory, resolveSessionTarget } from "./sessions.ts";
 import { create, createBranch, runInSession, launch, resume, start, repair } from "./lifecycle.ts";
 import { browseInventory, showInventory } from "./inventory.ts";
 import { showStatus, showExactStatus } from "./inspection.ts";
@@ -45,8 +45,8 @@ export async function main(args: string[]): Promise<number> {
 		const json = ["create", "branch", "ownership", "activity", "list", "doctor", "finish", "batch"].includes(command) && rest.includes("--json");
 		humanError = !protocol && !json;
 		if (command === "cd") {
-			const slug = resolveSessionTarget(parseRequiredSlug(command, rest));
-			process.stdout.write(`${sessionDirectory(primaryRoot(repositoryRoot()), slug)}\n`);
+			const target = parseRequiredSlug(command, rest);
+			process.stdout.write(`${navigationDirectory(target)}\n`);
 			return 0;
 		}
 		if (command === "run") {

@@ -2,7 +2,7 @@
 # Demonstrate the launcher contract, not VM isolation. No model or real remote.
 set -euo pipefail
 umask 077
-agent-session __complete options:start | grep -Fxq -- --sandbox
+agent-session __complete options:start | grep -Fxq -- --profile
 scratch=$(mktemp -d)
 scratch=$(cd "$scratch" && pwd -P)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -12,7 +12,7 @@ cd "$scratch"
 mkdir agent-session
 printf '#!/bin/sh\necho "Adapter: $1 session=$2 source=$3"\n' > adapter
 chmod 700 adapter
-jq -n --arg executable "$scratch/adapter" '{harness:"pi", restricted:{pi:$executable}}' > agent-session/sandbox.json
+jq -n --arg executable "$scratch/adapter" '{harness:"pi", profiles:{review:{mode:"restricted", harness:"pi", executable:$executable}}}' > agent-session/sandbox.json
 
 git init -q -b master demo
 cd demo
@@ -28,10 +28,10 @@ step() {
   printf '\n$ agent-session %s\n' "$*" >&2
   agent-session "$@"
 }
-step audit start --sandbox restricted
+step audit start --profile review
 step audit launch
 step audit resume
-step audit list --inspect --json | jq -e '.sessions[0].execution | select(.profile == "restricted")'
+step audit list --inspect --json | jq -e '.sessions[0].execution | select(.mode == "restricted" and .profile == "review")'
 
 printf '\nExpect refusal: no host execution.\n'
 if step audit run true; then exit 1; fi

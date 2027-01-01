@@ -8,6 +8,34 @@ const templates = readdirSync("templates").filter((name) =>
   existsSync(join("templates", name, "devenv.nix")),
 );
 
+describe("repository agent-session adoption", () => {
+  test("adopts the local module with explicit Pi and ignored local configuration links", () => {
+    const devenv = readFileSync("devenv.nix", "utf8");
+    const ignore = readFileSync(".gitignore", "utf8").split("\n");
+    expect(devenv).toMatch(/imports\s*=\s*\[[^\]]*\.\/modules\/flake\/agent-session\/devenv\.nix(?:\s|\])/);
+    expect(devenv).toContain("./modules/flake/agent-session/devenv.nix");
+    expect(devenv).toContain("agentSession = {");
+    expect(devenv).toContain("enable = true;");
+    expect(devenv).toContain('agentCommand = [ "pi" ];');
+    expect(devenv).toContain("localLinks = [");
+    for (const name of [".envrc.local", "devenv.local.nix", "devenv.local.yaml", ".workon-assistant"]) {
+      expect(devenv).toContain(`"${name}"`);
+      expect(ignore.some((pattern) => pattern === name || pattern === `/${name}`)).toBe(true);
+    }
+    expect(ignore.includes("/.worktrees/")).toBe(true);
+    expect(existsSync(".agent-session.toml")).toBe(false);
+    expect(existsSync("scripts/agent-session")).toBe(false);
+  });
+
+  test("points future Pi sessions at the shared worktree skill without a custom extension", () => {
+    const instructions = readFileSync("AGENTS.md", "utf8");
+    expect(instructions).toContain("## Coding-agent sessions (Pi)");
+    expect(instructions).toContain("marketplace/plugins/devenv-workflow/skills/agent-session/SKILL.md");
+    expect(instructions).toContain("Managed worktrees are required");
+    expect(instructions.includes("as <task-slug> create --json")).toBe(false);
+  });
+});
+
 describe("Pi-only marketplace distribution", () => {
   for (const name of templates) {
     test(`${name} retains managed sessions without legacy generation`, () => {

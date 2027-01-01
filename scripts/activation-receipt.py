@@ -10,29 +10,24 @@ import sys
 import tempfile
 
 
-REPOSITORY = 'behaghel/nixos-config'
-# Last confirmed activation before receipts were introduced (PR #161).
-BASELINE = '685c4d5cedd439871bef3b6cf7621d59603dc274'
-
-
 def git(*args):
     return subprocess.check_output(['git', *args], text=True).strip()
 
 
-def checkout(revision):
-    if (git('branch', '--show-current') != 'master'
+def checkout(revision, repository, branch):
+    if (git('branch', '--show-current') != branch
             or git('rev-parse', 'HEAD') != revision
             or git('status', '--porcelain', '--untracked-files=normal')):
         return None
     remote = git('remote', 'get-url', 'origin').lower().removesuffix('.git')
-    if remote not in {prefix + REPOSITORY for prefix in (
+    if remote not in {prefix + repository.lower() for prefix in (
         'git@github.com:', 'https://github.com/', 'ssh://git@github.com/',
     )}:
         return None
     return Path(git('rev-parse', '--git-common-dir')).resolve()
 
 
-def publish(common, revision, baseline):
+def publish(common, revision, baseline, repository):
     directory = common / 'deployment-events/v1/production'
     destination = directory / f'{revision}.json'
     if destination.exists():
@@ -60,7 +55,7 @@ def publish(common, revision, baseline):
             raise ValueError('no deployment baseline on first-parent history')
 
     receipt = {
-        'repository': REPOSITORY,
+        'repository': repository,
         'environment': 'production',
         'revision': revision,
         'deployedAt': datetime.now(timezone.utc).isoformat(timespec='seconds'),
@@ -78,20 +73,21 @@ def publish(common, revision, baseline):
     print(f"Deployment {revision[:10]}: PRs {receipt['pullRequests']}")
 
 
-def activate(revision, baseline, host, command):
+def activate(revision, baseline, host, command, *, repository, branch,
+             production_host):
     common = None
-    if host == 'F2400216' and re.fullmatch('[a-f0-9]{40}', revision):
+    if host == production_host and re.fullmatch('[a-f0-9]{40}', revision):
         try:
-            common = checkout(revision)
+            common = checkout(revision, repository, branch)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f'Skipping deployment receipt: {error}', file=sys.stderr)
 
     result = subprocess.run(command, check=False)
     if result.returncode == 0 and common is not None:
         try:
-            if checkout(revision) != common:
+            if checkout(revision, repository, branch) != common:
                 raise ValueError('checkout changed during activation')
-            publish(common, revision, baseline)
+            publish(common, revision, baseline, repository)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f'Activated, but no deployment receipt: {error}',
                   file=sys.stderr)
@@ -100,4 +96,6 @@ def activate(revision, baseline, host, command):
 
 if __name__ == '__main__':
     host = os.uname().nodename.split('.')[0]
-    sys.exit(activate(sys.argv[1], BASELINE, host, sys.argv[2:]))
+    revision, baseline, repository, branch, expected_host, *command = sys.argv[1:]
+    sys.exit(activate(revision, baseline, host, command, repository=repository,
+                      branch=branch, production_host=expected_host))

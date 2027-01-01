@@ -25,9 +25,38 @@ let
     }];
   };
   cfg = withHooks.config;
+  moduleSource = lib.fileset.toSource {
+    root = ../modules/flake/agent-session;
+    fileset = lib.fileset.fileFilter (file: file.hasExt "ts" || file.name == "devenv.nix") ../modules/flake/agent-session;
+  };
+  # Repository policy and template edits must not invalidate CLI integration.
+  adoption = pkgs.runCommand "agent-session-adoption-tests" {
+    nativeBuildInputs = [ pkgs.bun pkgs.git pkgs.bash pkgs.nix ];
+  } ''
+    export HOME=$(mktemp -d)
+    export XDG_CONFIG_HOME="$HOME/.config"
+    export GIT_CONFIG_NOSYSTEM=1
+    mkdir tests
+    cp ${./agent-session-templates.test.ts} tests/agent-session-templates.test.ts
+    cp -R ${../templates} templates
+    cp ${../devenv.nix} devenv.nix
+    cp ${../AGENTS.md} AGENTS.md
+    cp ${../.gitignore} .gitignore
+    bun test ./tests/agent-session-templates.test.ts --timeout 90000
+    touch "$out"
+  '';
+  combine = integration: pkgs.runCommand "agent-session-tests" {
+    inherit (integration) AGENT_SESSION_TEST_CLI;
+    passthru = { inherit integration adoption; };
+  } ''
+    test -f ${integration}
+    test -f ${adoption}
+    touch "$out"
+  '';
 in
 assert builtins.all (item: item.assertion) cfg.assertions;
-pkgs.runCommand "agent-session-tests"
+assert !(builtins.pathExists ../.agent-session.toml || builtins.pathExists ../scripts/agent-session);
+combine (pkgs.runCommand "agent-session-integration-tests"
 {
   nativeBuildInputs = cfg.packages ++ [ pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.bash pkgs.zsh pkgs.fish pkgs.nix pkgs.python3 pkgs.lsof ];
   inherit (cfg.env) AGENT_SESSION_CONFIG AGENT_SESSION_COMPLETION_ROOT AGENT_SESSION_SHELL_ROOT;
@@ -58,18 +87,13 @@ pkgs.runCommand "agent-session-tests"
     export XDG_CONFIG_HOME="$HOME/.config"
     export GIT_CONFIG_NOSYSTEM=1
     mkdir -p modules/flake/agent-session tests
-    cp ${../modules/flake/agent-session}/* modules/flake/agent-session/
+    cp ${moduleSource}/* modules/flake/agent-session/
     cp ${./agent-session.test.ts} tests/agent-session.test.ts
     cp ${./agent-session-finish-output.ts} tests/agent-session-finish-output.ts
-    cp ${./agent-session-templates.test.ts} tests/agent-session-templates.test.ts
     cp ${./agent-session-runner.mjs} tests/agent-session-runner.mjs
     cp ${./agent-session-runner.test.mjs} tests/agent-session-runner.test.mjs
     mkdir -p marketplace/plugins/devenv-workflow/pi
     cp ${../marketplace/plugins/devenv-workflow/pi/session-activity.ts} marketplace/plugins/devenv-workflow/pi/session-activity.ts
-    cp -R ${../templates} templates
-    cp ${../devenv.nix} devenv.nix
-    cp ${../AGENTS.md} AGENTS.md
-    cp ${../.gitignore} .gitignore
     node --input-type=module - <<'JS'
     import { readFileSync } from "node:fs";
     const { harness, peer } = JSON.parse(readFileSync(process.env.PEER_CONFIG, "utf8"));
@@ -93,4 +117,4 @@ pkgs.runCommand "agent-session-tests"
     node --test tests/agent-session-runner.test.mjs
     node tests/agent-session-runner.mjs
     touch "$out"
-  ''
+  '')

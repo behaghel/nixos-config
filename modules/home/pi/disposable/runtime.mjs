@@ -100,13 +100,23 @@ export async function open({ image, models, model, source, quitReview, mobile, s
     : `guest offline${revision} · ${quitReview ? 'review on quit' : 'discarded on exit'}`;
   const status = `${profile} · Linux · ${access}`;
   const network = project ? (await import('./network.mjs')).projectNetwork() : {};
-  const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: !!project }, ...network,
+  // Gondolin 0.15.0's krun runner adds an implicit host socket transport
+  // when the network device is absent. Never auto-select a backend here.
+  const vm = await VM.create({ sandbox: { imagePath: image, vmm: project ? 'krun' : 'qemu', netEnabled: !!project }, ...network,
     vfs: project ? await projectMount(project) : null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: `Pi ${profile}` });
   try {
     const workspace = project ? 'test -d /workspace' : 'mkdir /workspace';
     const interfaces = project ? 'eth0\nlo' : 'lo';
     const ready = await vm.exec(`set -e; test "$(ls -1 /sys/class/net)" = "${interfaces}"; ${workspace}; uname -sm`);
     if (ready.exitCode || ready.stdout.trim() !== 'Linux aarch64') throw Error('Guest preflight failed');
+    if (!project) {
+      // A loopback-only interface list does not exclude virtio-vsock (19).
+      // Check the trusted base image before importing any workspace or history.
+      const devices = await vm.exec('cat /sys/bus/virtio/devices/*/device');
+      const ids = devices.stdout.trim().split(/\s+/);
+      if (devices.exitCode || ids.some(id => !/^(?:0x)?[0-9a-f]+$/i.test(id) || Number.parseInt(id, 16) === 19))
+        throw Error('Offline guest device check failed');
+    }
     if (source) {
       const { importSnapshot } = await import('./snapshot.mjs');
       await importSnapshot(vm, state?.files ? state : source);

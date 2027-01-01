@@ -8,16 +8,11 @@ in
   options = {
     myusers = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      description = "List of usernames";
-      defaultText = "All users under ./configuration/users are included by default";
-      default =
-        let
-          dirContents = builtins.readDir (self + /configurations/home);
-          fileNames = builtins.attrNames dirContents;
-          regularFiles = builtins.filter (name: dirContents.${name} == "regular") fileNames;
-          baseNames = map (name: builtins.replaceStrings [ ".nix" ] [ "" ] name) regularFiles;
-        in
-        baseNames;
+      description = ''
+        Accounts to manage using configurations/home/<name>.nix.
+        Configure nix.settings.trusted-users separately on each host.
+      '';
+      default = [ ];
     };
   };
 
@@ -36,10 +31,5 @@ in
     home-manager.users = mapListToAttrs config.myusers (name: {
       imports = [ (self + /configurations/home/${name}.nix) ];
     });
-
-    # All users can add Nix caches.
-    nix.settings.trusted-users = [
-      "root"
-    ] ++ config.myusers;
   };
 }

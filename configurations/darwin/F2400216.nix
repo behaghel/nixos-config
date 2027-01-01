@@ -20,6 +20,7 @@ in
 
   # Users provisioned on this host
   myusers = [ "hubertbehaghel" ];
+  nix.settings.trusted-users = [ "hubertbehaghel" ];
 
   environment.systemPackages = [
     pkgs.graphviz

@@ -31,6 +31,24 @@ function fixture(t) {
   return { cwd, git, record };
 }
 
+test('named profiles use the recorded mode rather than interpreting the profile name as authority', async t => {
+  const { snapshot, projectRoot } = await import('./snapshot.mjs');
+  const { cwd, git } = fixture(t);
+  const set = (mode, profile) => writeFileSync(join(cwd, '../.git/agent-session/sessions/audit.json'), JSON.stringify({
+    version: 5, sessionId: session, worktreePath: cwd, slug: 'audit', branch: 'agent/audit',
+    execution: { harness: 'pi', mode, profile, executable: '/trusted', launcherSha256: 'a'.repeat(64) },
+    branches: [{ name: 'agent/audit', creationCommit: git('rev-parse', 'HEAD') }],
+  }));
+  set('restricted', 'project');
+  assert.equal(snapshot(session, cwd).launcher, '/trusted');
+  assert.throws(() => projectRoot(session, cwd), /binding/);
+  set('project', 'restricted');
+  assert.equal(projectRoot(session, cwd).root, cwd);
+  assert.throws(() => snapshot(session, cwd), /binding/);
+  set(undefined, 'restricted');
+  assert.throws(() => snapshot(session, cwd), /binding/);
+});
+
 test('Project requires its own binding and protects a worktree without relying on its layout', async t => {
   const { projectRoot, snapshot } = await import('./snapshot.mjs');
   const { cwd, record } = fixture(t);

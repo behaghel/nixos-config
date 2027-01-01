@@ -129,6 +129,25 @@ test('Project writes across the worktree with public web only and protected path
   assert.equal(readFileSync(marker, 'utf8'), 'HOSTONLY');
 });
 
+test('offline VMs have no virtio socket device and cannot route a datagram', async t => {
+  const { open, options } = await fixture(t);
+  for (const source of [undefined, { files: [], commit: 'a'.repeat(40) }]) {
+    const rt = await open({ ...options, source });
+    try {
+      const probe = await rt.session.executeBash(`python3 - <<'PY'
+import errno, pathlib, socket
+ids = [int(p.read_text(), 16) for p in pathlib.Path('/sys/bus/virtio/devices').glob('*/device')]
+print('virtio devices:', ids)
+assert ids and 19 not in ids, 'unexpected virtio-vsock'
+# UDP connect checks routing without sending a datagram.
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    assert sock.connect_ex(('192.0.2.1', 12345)) == errno.ENETUNREACH
+PY`);
+      assert.equal(probe.exitCode, 0, probe.output);
+    } finally { await rt.dispose(); }
+  }
+});
+
 test('native Pi executes only the seven guest tools, including after reload', async t => {
   const { open, options, cost } = await fixture(t);
   await assert.rejects(open({ ...options, image: join(home, 'absent') }), /image|manifest|ENOENT|guest/i);

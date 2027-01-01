@@ -49,7 +49,47 @@ class ActivationTest(unittest.TestCase):
         self.rev = git('rev-parse', 'HEAD')
 
     def run_fake(self, code='pass', host='F2400216'):
-        return activate(self.rev, self.base, host, [sys.executable, '-c', code])
+        return activate(
+            self.rev, self.base, host, [sys.executable, '-c', code],
+            repository='behaghel/nixos-config', branch='master',
+            production_host='F2400216',
+        )
+
+    def test_other_project_requires_its_own_origin_branch_and_host(self):
+        def run():
+            return activate(
+                self.rev, self.base, 'fixture-mac', [sys.executable, '-c', 'pass'],
+                repository='acme/example', branch='main',
+                production_host='fixture-mac',
+            )
+
+        self.assertEqual(run(), 0)
+        git('remote', 'set-url', 'origin', 'git@github.com:acme/example.git')
+        self.assertEqual(run(), 0)
+        self.assertFalse(self.directory.exists())
+        git('branch', '-m', 'main')
+        git('remote', 'set-url', 'origin', 'git@github.com:acme/other.git')
+        self.assertEqual(run(), 0)
+        git('remote', 'set-url', 'origin', 'git@github.com:acme/example.git')
+        self.assertEqual(self.run_fake(host='fixture-mac'), 0)
+        self.assertFalse(self.directory.exists())
+        self.assertEqual(run(), 0)
+        path = self.directory / f'{self.rev}.json'
+        receipt = json.loads(path.read_text())
+        self.assertEqual(receipt['repository'], 'acme/example')
+        self.assertEqual(receipt['pullRequests'], [42])
+
+    def test_cli_binds_policy_and_forwards_command_once(self):
+        marker = '.git/ran'
+        subprocess.run([
+            sys.executable, str(helper), self.rev, self.base,
+            'behaghel/nixos-config', 'master', os.uname().nodename.split('.')[0],
+            sys.executable, '-c',
+            "import sys; open(sys.argv[1], 'x').write(sys.argv[2])",
+            marker, 'fixture@',
+        ], check=True)
+        self.assertEqual(Path(marker).read_text(), 'fixture@')
+        self.assertTrue((self.directory / f'{self.rev}.json').is_file())
 
     def test_batch_and_repeat(self):
         self.merge(43)

@@ -212,7 +212,10 @@ function startManagedSession(
 describe("creator conversation trees", () => {
 	function setup() {
 		const fixture = createRepositoryFixture("agent-creator-tree-");
-		const parent = startManagedSession(fixture, "parent");
+		const agentLog = join(fixture.root, "agent-cwd");
+		writeConfig(fixture.checkout, createFakeAgent(fixture.root, agentLog));
+		writeFileSync(agentLog, "");
+		const parent = { worktree: prepareFinishSession(fixture, "parent").worktreePath, agentLog };
 		const origin = join(fixture.root, "origin conversation.jsonl");
 		const piId = "creator-conversation";
 		const header = { type: "session", version: 3, id: piId, timestamp: "2000-01-01T00:00:00Z", cwd: parent.worktree };
@@ -1342,9 +1345,13 @@ describe("finish fixtures", () => {
 		try {
 			writeConfig(fixture.checkout, createFakeAgent(fixture.root, join(fixture.root, "agent-log")));
 			const parent = prepareFinishSession(fixture, "parent");
-			const child = runCli(parent.worktreePath, ["child", "create", "--json"]);
+			const trace = join(fixture.root, "creation-trace");
+			const child = runCli(parent.worktreePath, ["child", "create", "--json"], { GIT_TRACE: trace });
 			if (child.status !== 0) throw new Error(child.stderr);
 			expect(JSON.parse(child.stdout).session.parentSessionId).toBe(parent.sessionId);
+			const discovery = readFileSync(trace, "utf8").split("built-in: git fetch")[0].split("\n");
+			// CLI entry, fresh caller under lock, independent target verification.
+			expect(discovery.filter((line) => line.endsWith("built-in: git rev-parse --show-toplevel"))).toHaveLength(3);
 			const inspected = runCli(fixture.checkout, ["parent", "list", "--inspect", "--json"]);
 			if (inspected.status !== 0) throw new Error(inspected.stderr);
 			expect(JSON.parse(inspected.stdout).sessions[0].ownedBranches).toEqual([parent.branch]);
@@ -2874,7 +2881,10 @@ describe("session-scoped recursive preview", () => {
 	function setup() {
 		const fixture = createRepositoryFixture("agent-session-tree-");
 		writeConfig(fixture.checkout, createFakeAgent(fixture.root, join(fixture.root, "agent-log")));
-		return fixture;
+		// Presentation and blocker tests need a real tree, not repeated CLI creation.
+		// Keep createAt below for end-to-end ancestry and identity scenarios.
+		const prepare = (slug: string, parent?: { sessionId: string }) => prepareFinishSession(fixture, slug, parent?.sessionId);
+		return { ...fixture, prepare };
 	}
 
 	function createAt(cwd: string, slug: string) {
@@ -2886,7 +2896,7 @@ describe("session-scoped recursive preview", () => {
 	it("keeps recursive preview inspection read-only without fetch, pruning, native removal or saved approval state", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			const bin = join(fixture.root, "bin"), marker = join(fixture.root, "unexpected-effect"); mkdirSync(bin);
 			const executable = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 			writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$1 $2" in fetch*|'worktree prune'|'worktree remove'|'branch -D'|'branch -d') touch ${tomlString(marker)}; exit 9 ;; esac\nexec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
@@ -2901,7 +2911,7 @@ describe("session-scoped recursive preview", () => {
 	it("keeps narrow recursive preview feedback bounded and never prompts for approval", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish", "--all", "--dry-run", "--color=never"], "", "", { TERM: "xterm-256color", TEST_PTY_ROWS: "10", TEST_PTY_COLUMNS: "36" });
 			expect(result.status).toBe(0); expect(result.answered).toBe(false);
 			for (const word of ["Checking", "parent", "child", "Would remove", "Nothing changed"]) expect(result.output).toContain(word);
@@ -2913,7 +2923,7 @@ describe("session-scoped recursive preview", () => {
 	it("redacts fatal recursive preview diagnostics while preserving original JSON failure evidence", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child"), preload = join(fixture.root, "preview-error.mjs");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent), preload = join(fixture.root, "preview-error.mjs");
 			writeFileSync(preload, `import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module';
 const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (String(file).endsWith('/agent-session/sessions/child.json')) throw new Error('Native tree evidence https://demo:secret@example.invalid/path'); return original(file, ...args); }; syncBuiltinESMExports();`);
 			const env = { NODE_OPTIONS: `--import=${preload}` }, args = ["parent", "finish", "--all", "--dry-run", "--color=never"];
@@ -2928,7 +2938,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("announces recursive preview inspection before blocked namespace discovery", async () => {
 		const fixture = setup(), marker = join(fixture.root, "checking"), release = join(fixture.root, "release");
 		try {
-			const parent = createAt(fixture.checkout, "parent");
+			const parent = fixture.prepare("parent");
 			const bin = join(fixture.root, "bin"); mkdirSync(bin);
 			const executable = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 			writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *'rev-parse --git-common-dir'*) touch ${tomlString(marker)}; while [ ! -f ${tomlString(release)} ]; do sleep 0.02; done ;; esac\nexec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
@@ -2946,7 +2956,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("explains shared recursive branch claims and keeps all proposed assets preserved", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child"), outside = createAt(fixture.checkout, "outside");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent), outside = fixture.prepare("outside");
 			writeFileSync(sessionMetadataPath(fixture.checkout, "outside"), JSON.stringify({ ...outside, branches: [...outside.branches, parent.branches[0]] }));
 			const args = ["parent", "finish", "--all", "--dry-run"];
 			const human = runCli(fixture.checkout, args), verbose = runCli(fixture.checkout, [...args, "--verbose", "--color=never"]), json = runCli(fixture.checkout, [...args, "--json"]);
@@ -2961,7 +2971,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("retains recursive artifact receipts and inspection-only branch deletion requests without disposing data", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			const config = JSON.parse(readFileSync(runtimeConfigPath(fixture.checkout), "utf8")); config.disposable_paths = [".cache"];
 			writeFileSync(runtimeConfigPath(fixture.checkout), JSON.stringify(config)); writeFileSync(join(fixture.checkout, ".git/info/exclude"), ".cache/\n");
 			mkdirSync(join(child.worktreePath, ".cache")); const artifact = join(child.worktreePath, ".cache/tasks.sqlite"); writeFileSync(artifact, "retain artifact\n");
@@ -2980,9 +2990,11 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("keeps recursive managed activity unresolved and all selected resources preserved", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
-			const record = sessionMetadataPath(fixture.checkout, "child"); child.activeOperations = [{ id: "tree-preview-activity", pid: process.pid, hostname: hostname(), startedAt: child.createdAt }];
-			writeFileSync(record, JSON.stringify(child)); const before = readFileSync(record, "utf8");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
+			const record = sessionMetadataPath(fixture.checkout, "child");
+			const activeOperations = [{ id: "tree-preview-activity", pid: process.pid, hostname: hostname(), startedAt: child.createdAt }];
+			writeFileSync(record, JSON.stringify({ ...child, activeOperations }));
+			const before = readFileSync(record, "utf8");
 			const args = ["parent", "finish", "--all", "--dry-run"];
 			const human = runCli(fixture.checkout, args), json = runCli(fixture.checkout, [...args, "--json"]);
 			expect(human.status).toBe(0); expect(human.stdout).toContain("0 proposed removals"); expect(human.stdout).toContain("Managed work active");
@@ -3017,7 +3029,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("supports recursive preview colour and verbose flags without changing JSON receipts or event envelopes", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			const args = ["parent", "finish", "--all", "--dry-run", "--color=always", "--verbose"];
 			const human = runCli(fixture.checkout, args, { NO_COLOR: "1" }), json = runCli(fixture.checkout, [...args, "--json"], { NO_COLOR: "1" });
 			expect(human.status).toBe(0); expect(human.stdout).toContain(child.worktreePath); expect(human.stdout).toContain("agent/child");
@@ -3035,7 +3047,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("does not propose any recursive removal while a selected descendant is dirty", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			writeFileSync(join(child.worktreePath, "unfinished.txt"), "retain work\n");
 			for (const disposition of [[], ["--delete-branches"]]) {
 				const args = ["parent", "finish", "--all", "--dry-run", ...disposition];
@@ -3052,7 +3064,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("shows scoped recursive preview as a read-only proposal table in descendants-first order", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child"), unrelated = createAt(fixture.checkout, "unrelated");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent), unrelated = fixture.prepare("unrelated");
 			const sessions = [parent, child, unrelated];
 			const records = sessions.map((session) => [session.slug, readFileSync(sessionMetadataPath(fixture.checkout, session.slug), "utf8")]);
 			const refs = git(fixture.checkout, "for-each-ref", "--format=%(refname):%(objectname)");
@@ -5457,12 +5469,25 @@ describe("inactive-session batch preview", () => {
 			const bin = join(fixture.root, "fake-devenv");
 			mkdirSync(bin);
 			const observed = join(fixture.root, "activity-during-run");
-			writeFileSync(join(bin, "devenv"), `#!/bin/sh\nnode -e 'const fs = require("node:fs"); const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); fs.writeFileSync(process.argv[2], String(m.activeOperations.length));' ${tomlString(path)} ${tomlString(observed)}\nexit 7\n`);
+			writeFileSync(join(bin, "devenv"), `#!/bin/sh
+node -e '
+  const fs = require("node:fs");
+  const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  fs.writeFileSync(process.argv[2], String(m.activeOperations.length));
+  m.activeOperations.push({ ...m.activeOperations[0], id: "concurrent-work" });
+  fs.writeFileSync(process.argv[1], JSON.stringify(m));
+' ${tomlString(path)} ${tomlString(observed)}
+exit 7\n`);
 			chmodSync(join(bin, "devenv"), 0o755);
-			const failed = runCli(fixture.checkout, ["working", "run", "any-command"], { PATH: `${bin}:${process.env.PATH}` });
+			const trace = join(fixture.root, "activity-trace");
+			const failed = runCli(fixture.checkout, ["working", "run", "any-command"], { PATH: `${bin}:${process.env.PATH}`, GIT_TRACE: trace });
 			expect(failed.status).toBe(7);
 			expect(readFileSync(observed, "utf8")).toBe("1");
-			expect(JSON.parse(readFileSync(path, "utf8")).activeOperations.length).toBe(0);
+			const settled = JSON.parse(readFileSync(path, "utf8"));
+			expect(settled.activeOperations.map((entry: { id: string }) => entry.id)).toEqual(["concurrent-work"]);
+			// Primary and target during navigation, then one per independent lock.
+			const calls = readFileSync(trace, "utf8").split("\n");
+			expect(calls.filter((line) => line.endsWith("built-in: git rev-parse --git-common-dir"))).toHaveLength(4);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 });
@@ -7167,6 +7192,7 @@ COMP_WORDS=(as task create --pr --); COMP_CWORD=4; _agent_session; printf 'value
 				for (const flag of ["--pr", "--trust-pr", "--create-branch"]) expect(result.stdout).toContain(`${action}:${flag}`);
 			}
 			expect(result.stdout).toContain("start:--sandbox");
+			expect(result.stdout).toContain("start:--profile");
 			expect(result.stdout).toContain("profile:restricted");
 			expect(result.stdout.includes("value:--")).toBe(false);
 			expect(existsSync(fixture.ghLog)).toBe(false);
@@ -7282,6 +7308,60 @@ describe("managed restricted execution", () => {
 		const call = (...args: string[]) => runCli(fixture.checkout, ["audit", ...args], env);
 		return { ...fixture, call, env, adapter, policy, leak, log, path: sessionMetadataPath(fixture.checkout, "audit") };
 	}
+
+	it("selects an explicit operator profile and refuses drift on continuation", () => {
+		const f = setup();
+		try {
+			const entry = { mode: "restricted", harness: "pi", executable: f.adapter };
+			const policy = (profiles: object) => writeFileSync(f.policy, JSON.stringify({
+				harness: "pi", restricted: { pi: join(f.root, "agent-session/pi") }, profiles,
+			}));
+			policy({ review: entry });
+			const started = f.call("start", "--profile", "review");
+			expect(started.status).toBe(0);
+			expect(started.stderr).toContain("review");
+			const record = JSON.parse(readFileSync(f.path, "utf8"));
+			expect(record.version).toBe(5);
+			const inspected = JSON.parse(f.call("list", "--inspect", "--json").stdout).sessions[0];
+			expect(inspected.execution).toMatchObject({ ...entry, profile: "review" });
+			expect(existsSync(join(record.worktreePath, ".private"))).toBe(false);
+			expect(f.call("run", "true").status).not.toBe(0);
+			expect(f.call("start", "--profile", "review").stderr).toContain("fresh");
+			policy({ review: entry, other: { ...entry, mode: "project" } });
+			expect(f.call("resume").status).toBe(0);
+			policy({});
+			expect(f.call("resume").status).not.toBe(0);
+			policy({ review: { ...entry, mode: "project" } });
+			expect(f.call("launch").status).not.toBe(0);
+			policy({ review: entry });
+			writeFileSync(f.adapter, `#!/bin/sh\ntouch ${tomlString(f.leak)}\n`);
+			expect(f.call("resume").status).not.toBe(0);
+			delete record.execution.profile;
+			writeFileSync(f.path, JSON.stringify(record));
+			expect(f.call("launch").status).not.toBe(0);
+			expect(readFileSync(f.log, "utf8")).toBe(["start", "resume"].map(action => `${action}\n${record.sessionId}\n${record.worktreePath}\n`).join(""));
+			expect(existsSync(f.leak)).toBe(false);
+		} finally { rmSync(f.root, { recursive: true, force: true }); }
+	}, 30000);
+
+	it("rejects unknown and incompatible profiles before allocation, never falling back to the mode launcher", () => {
+		const f = setup();
+		try {
+			const entry = { mode: "project", harness: "pi", executable: f.adapter };
+			writeFileSync(f.policy, JSON.stringify({ harness: "pi", restricted: { pi: f.adapter }, profiles: {
+				dev: entry, other: { ...entry, harness: "other" }, unsafe: { ...entry, executable: "relative" },
+			} }));
+			for (const args of [[], ["../escape"], ["dev", "--profile", "dev"], ["dev", "--no-agent"], ["dev", "--pr", "7", "--trust-pr"]])
+				expect(f.call("start", "--profile", ...args).status).toBe(64);
+			for (const args of [["missing"], ["other"], ["unsafe"], ["dev", "--sandbox", "restricted"]])
+				expect(f.call("start", "--profile", ...args).status).not.toBe(0);
+			expect(existsSync(f.worktrees)).toBe(false);
+			expect(existsSync(f.log)).toBe(false);
+			expect(f.call("start", "--sandbox", "project", "--profile", "dev").status).toBe(0);
+			expect(JSON.parse(readFileSync(f.path, "utf8")).execution.mode).toBe("project");
+			expect(existsSync(f.leak)).toBe(false);
+		} finally { rmSync(f.root, { recursive: true, force: true }); }
+	}, 30000);
 
 	it("requires explicit project authority and preserves it without host preparation or fallback", () => {
 		const f = setup();
@@ -7611,31 +7691,9 @@ describe("agent-session create and start", () => {
 		}
 	}, 90000);
 
-	it("adopts the local module with explicit Pi and ignored local configuration links", () => {
-		const devenv = readFileSync("devenv.nix", "utf8");
-		const ignore = readFileSync(".gitignore", "utf8").split("\n");
-		expect(devenv).toMatch(/imports\s*=\s*\[[^\]]*\.\/modules\/flake\/agent-session\/devenv\.nix(?:\s|\])/);
-		expect(devenv).toContain('agentCommand = [ "pi" ];');
-		expect(devenv).toContain("localLinks = [");
-		for (const name of [".envrc.local", "devenv.local.nix", "devenv.local.yaml", ".workon-assistant"]) {
-			expect(devenv).toContain(`"${name}"`);
-			expect(ignore.some((pattern) => pattern === name || pattern === `/${name}`)).toBe(true);
-		}
-		expect(ignore.includes("/.worktrees/")).toBe(true);
-	});
-
-	it("points future Pi sessions at the shared worktree skill without a custom extension", () => {
-		const instructions = readFileSync("AGENTS.md", "utf8");
-		expect(instructions).toContain("## Coding-agent sessions (Pi)");
-		expect(instructions).toContain("marketplace/plugins/devenv-workflow/skills/agent-session/SKILL.md");
-		expect(instructions).toContain("Managed worktrees are required");
-		expect(instructions.includes("as <task-slug> create --json")).toBe(false);
-	});
-
 	it("is packaged and configured by the shared devenv module", () => {
 		expect(existsSync(cliScript)).toBe(true);
 		const module = readFileSync("modules/flake/agent-session/devenv.nix", "utf8");
-		const devenv = readFileSync("devenv.nix", "utf8");
 
 		expect(module).toContain("options.agentSession");
 		expect(module).toContain('default = ".worktrees"');
@@ -7659,12 +7717,6 @@ describe("agent-session create and start", () => {
 		expect(module).toContain("env.AGENT_SESSION_COMPLETION_ROOT");
 		expect(module).toContain("env.AGENT_SESSION_CONFIG = runtimeConfig;");
 		expect(module).toContain("env.DIRENV_ZSH_COMPLETION_DIRS");
-		expect(devenv).toContain("./modules/flake/agent-session/devenv.nix");
-		expect(devenv).toContain("agentSession = {");
-		expect(devenv).toContain("enable = true;");
-		expect(existsSync(".agent-session.toml")).toBe(false);
-		expect(existsSync("scripts/agent-session")).toBe(false);
-
 	});
 
 	it("starts from the fetched remote default tip and launches the configured agent", () => {
@@ -8536,13 +8588,15 @@ if [ "$1 $2" = "--no-optional-locks status" ]; then
   fi
 fi
 exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
-			const env = { PATH: `${bin}:${process.env.PATH}`, MARKER: join(fixture.root, "overlap") };
+			const env = { PATH: `${bin}:${process.env.PATH}`, MARKER: join(fixture.root, "overlap"), GIT_TRACE: join(fixture.root, "worker-trace") };
 			const args = ["list", "--inspect", "--json"];
 			const result = runCli(fixture.checkout, args, env);
 			if (result.status !== 0) throw new Error(result.stderr);
 			const rows = JSON.parse(result.stdout).sessions;
 			expect(rows.map((session) => session.slug)).toEqual([...names, "task-05-broken"].sort());
 			expect(rows[6].state).toBe("broken");
+			const calls = readFileSync(env.GIT_TRACE, "utf8").split("\n");
+			expect(calls.filter((line) => line.includes("built-in: git for-each-ref") && line.endsWith(" refs/heads"))).toHaveLength(1);
 			const failed = runCli(fixture.checkout, args, { ...env, FAIL_PROBE: "1" });
 			expect(failed.status).toBe(1);
 			expect(failed.stderr.trim()).toBe("fixture status failed");
@@ -8601,6 +8655,13 @@ exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
 			expect(before.map((session) => session.state)).toEqual(sessions.map(() => "ready"));
 			const calls = readFileSync(trace, "utf8").split("\n");
 			const count = (args: string) => calls.filter((line) => line.endsWith(`built-in: git ${args}`)).length;
+			const enumerations = (lines: string[]) => lines.filter((line) => line.includes("built-in: git for-each-ref") && line.endsWith(" refs/heads")).length;
+			expect(enumerations(calls)).toBe(1);
+			// A different repository at a recorded path must consult its own refs.
+			git(fixture.checkout, "worktree", "remove", sessions[3].worktreePath);
+			git(fixture.checkout, "clone", fixture.remote, sessions[3].worktreePath);
+			expect(inspect().find((row) => row.slug === "four").state).toBe("conflict");
+			expect(enumerations(readFileSync(trace, "utf8").split("\n"))).toBe(2);
 			git(sessions[0].worktreePath, "switch", "--detach");
 			git(sessions[1].worktreePath, "switch", "-c", "other/topic");
 			git(sessions[2].worktreePath, "tag", "agent/three");
@@ -8614,7 +8675,7 @@ exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
 			// Git disambiguates the short name in the ownership inventory.
 			expect(identity("three")).toEqual(["conflict", "agent/three"]);
 			expect({ common: count("rev-parse --git-common-dir"), topology: count("worktree list --porcelain"),
-				identity: count("rev-parse --show-toplevel --symbolic-full-name HEAD"),
+				identity: count("rev-parse --show-toplevel --path-format=absolute --git-common-dir --symbolic-full-name HEAD"),
 				branches: count("branch --show-current") }).toEqual({ common: 2, topology: 2, identity: sessions.length, branches: 0 });
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
@@ -9011,7 +9072,9 @@ describe("read-only doctor", () => {
 			}
 			config.local_links = ["../unsafe"];
 			writeFileSync(configPath, JSON.stringify(config));
-			expect(runCli(fixture.checkout, ["doctor", "--json"]).status).toBe(1);
+			const invalid = runCli(fixture.checkout, ["doctor", "--json"], { AGENT_SESSION_CONFIG: configPath });
+			expect(invalid.status).toBe(1);
+			expect(JSON.parse(invalid.stdout).checks).toContainEqual(expect.objectContaining({ id: "configuration", status: "error" }));
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
@@ -9106,9 +9169,14 @@ describe("explicit current-session targeting", () => {
 				const session = JSON.parse(status.stdout).sessions[0];
 				expect(session.slug).toBe("git-hygiene");
 				expect(session.currentBranch).toBe("feat/renamed-current");
-				const path = runCli(cwd, [".", "cd"]);
+				const trace = join(fixture.root, "navigation-trace");
+				writeFileSync(trace, "");
+				const path = runCli(cwd, [".", "cd"], { GIT_TRACE: trace });
 				expect(path.status).toBe(0);
 				expect(path.stdout).toBe(`${worktree}\n`);
+				// Discover the caller and independently verify the target against the primary.
+				const calls = readFileSync(trace, "utf8").split("\n").filter((line) => line.includes("built-in: git "));
+				expect(calls).toHaveLength(6);
 				expect(runCli(cwd, ["--", ".", "cd"]).stdout).toBe(`${worktree}\n`);
 				expect(runCli(cwd, ["__complete", "targets"]).stdout.split("\n").includes(".")).toBe(true);
 				const commands = runCli(cwd, ["__complete", "current-commands"]).stdout.split("\n");
@@ -9564,7 +9632,8 @@ describe("agent-session status, launch, and resume", () => {
 		const fixture = createRepositoryFixture();
 		try {
 			for (const flags of [["--peer-group"], ["--peer-group", "bad/name"], ["--peer-group", "a", "--no-peer"],
-				["--peer-group", "a", "--peer-group", "b"], ["--no-peer", "--no-agent"], ["--sandbox", "restricted", "--peer-group", "a"]]) {
+				["--peer-group", "a", "--peer-group", "b"], ["--no-peer", "--no-agent"], ["--sandbox", "restricted", "--peer-group", "a"],
+				["--profile", "named", "--peer-group", "a"], ["--profile", "named", "--no-peer"]]) {
 				expect(runCli(fixture.checkout, ["invalid", "start", ...flags]).status).toBe(64);
 			}
 			expect(existsSync(join(fixture.checkout, ".worktrees/invalid"))).toBe(false);

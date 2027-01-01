@@ -1,6 +1,22 @@
-{ self, ... }:
+{ self, config, lib, ... }:
+let
+  policy = config.homeActivation.receipt;
+in
 {
-  perSystem = { self', pkgs, lib, ... }: {
+  options.homeActivation.receipt = lib.mkOption {
+    description = "Production checkout eligible for a local Pi receipt after plain Home Manager activation.";
+    type = lib.types.submodule {
+      options = {
+        repository = lib.mkOption { type = lib.types.strMatching "[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+"; };
+        branch = lib.mkOption { type = lib.types.nonEmptyStr; };
+        host = lib.mkOption { type = lib.types.nonEmptyStr; };
+        user = lib.mkOption { type = lib.types.nonEmptyStr; };
+        baseline = lib.mkOption { type = lib.types.strMatching "[a-f0-9]{40}"; };
+      };
+    };
+  };
+
+  config.perSystem = { self', pkgs, lib, ... }: {
     checks.activation-receipt = pkgs.runCommand "activation-receipt-tests"
       {
         nativeBuildInputs = [ pkgs.git pkgs.python3 ];
@@ -34,8 +50,10 @@
           # the clean flake revision, not just HEAD after the build finishes.
           runner=()
           ${lib.optionalString (pkgs.stdenv.isDarwin && self ? rev) ''
-            if [[ $# -eq 0 && -z "''${DRY_RUN:-}" && "$(id -un)" == hubertbehaghel ]]; then
-              runner=(${pkgs.python3}/bin/python3 ${../../scripts/activation-receipt.py} ${self.rev})
+            receipt_user=${lib.escapeShellArg policy.user}
+            if [[ $# -eq 0 && -z "''${DRY_RUN:-}" && "$(id -un)" == "$receipt_user" ]]; then
+              runner=(${pkgs.python3}/bin/python3 ${../../scripts/activation-receipt.py}
+                ${lib.escapeShellArgs [ self.rev policy.baseline policy.repository policy.branch policy.host ]})
             fi
           ''}
           "''${runner[@]}" ${lib.getExe self'.packages.activate} "$(id -un)"@ "$@"
