@@ -4,6 +4,7 @@ import { commonGitDirectory, git, primaryRoot, repositoryRoot } from "./git.ts";
 import { loadConfig, metadataPath, metadataSlugs, readMetadata, assertConfiguredWorktreePath, readOperationLock, inspectActiveOperation, resolveSessionTarget, resolveWorktreeRoot, sessionDirectory, validateSlug } from "./sessions.ts";
 import { run, formatStateTable, formatLines, styleText, type InspectionProgress } from "./runtime.ts";
 import { sessionCommand, unrecordedRetirementHint } from "./arguments.ts";
+import { peerDiagnostic } from "./pi.ts";
 import type { AgentSessionConfig, SessionMetadata, PresentationOptions } from "./types.ts";
 
 interface Check {
@@ -26,7 +27,7 @@ function present(path: string): boolean {
 	}
 }
 
-// Only filesystem metadata and local Git topology are inspected. In particular,
+// Named verbose checks also read local peer preferences and provider metadata.
 // do not reuse status inspection: git status can refresh the index or invoke a
 // configured fsmonitor. Never include raw config/metadata errors in diagnostics.
 export function doctor(target?: string, json = false, options: PresentationOptions = {}, progress?: InspectionProgress): number {
@@ -165,6 +166,10 @@ export function doctor(target?: string, json = false, options: PresentationOptio
 					problem("git-binding-invalid", "Worktree exists but Git registration, root or repository membership does not agree. Inspect Git worktree registration before attempting repair or cleanup.");
 					continue;
 				}
+				if (slug && options.verbose) {
+					try { add("peers", "info", peerDiagnostic(settings, metadata), candidate); }
+					catch { add("peers", "warning", "Cannot resolve peer preferences for this session.", candidate); }
+				}
 				for (const path of settings.local_links) {
 					const source = join(primary, path);
 					const target = join(worktree, path);
@@ -199,7 +204,7 @@ export function doctor(target?: string, json = false, options: PresentationOptio
 		const labels: Record<string, string> = {
 			configuration: "Configuration", "shell-artifacts": "Shell integration", "completion-artifacts": "Completions",
 			"shell-parent": "Parent shell", repository: "Repository", lock: "Lifecycle lock", "worktree-root": "Worktree root",
-			binding: "Session binding", activity: "Activity", "activity-history": "Activity history", "local-link": "Local link", sessions: "Sessions",
+			binding: "Session binding", peers: "Peer preferences", activity: "Activity", "activity-history": "Activity history", "local-link": "Local link", sessions: "Sessions",
 		};
 		const reasons: Record<string, string> = {
 			"metadata-missing": "Record missing; review repair", "metadata-missing-renamed": "Record missing; manual review needed",

@@ -9647,9 +9647,9 @@ describe("agent-session status, launch, and resume", () => {
 
 	describe("Pi peer launches", () => {
 		let home: string, pkg: string, agent: string;
-		type Launch = { home?: string; config: { agent_name: string; auto_start_relay: boolean } | null; args: string[] };
+		type Launch = { diagnostics: string; home?: string; config: { agent_name: string; auto_start_relay: boolean } | null; args: string[] };
 		type Invoke = (action: string, ...flags: string[]) => Launch;
-		const launch = (group: string | null, slug: string, exercise: (invoke: Invoke) => Launch = invoke => invoke("start"), trusted = true) => {
+		const launch = (group: string | null, slug: string, exercise: (invoke: Invoke) => Launch = invoke => invoke("start"), trusted = true, enable: boolean | null = true) => {
 			const fixture = createRepositoryFixture();
 			try {
 				const bin = installFixtureCLI(fixture);
@@ -9658,15 +9658,17 @@ console.log(JSON.stringify({home:process.env.REMOTE_PI_HOME, config:JSON.parse(p
 				writeFileSync(join(bin, "pi-peers"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
 				writeConfig(fixture.checkout, "pi");
 				const path = runtimeConfigPath(fixture.checkout);
-				writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), harness: "pi", peer: { enable: true, defaultGroup: group } }));
+				writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), harness: "pi", peer: { enable, defaultGroup: group } }));
 				const root = realpathSync(fixture.checkout);
 				writeFileSync(join(agent, "trust.json"), JSON.stringify({ [root]: true, [join(root, ".worktrees", slug)]: trusted }));
-				const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, PI_CODING_AGENT_DIR: agent, REMOTE_PI_HOME: "", REMOTE_PI_DIRECT_CONFIG: "" };
+				const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, XDG_CONFIG_HOME: home, PI_CODING_AGENT_DIR: agent, REMOTE_PI_HOME: "", REMOTE_PI_DIRECT_CONFIG: "" };
 				const invoke: Invoke = (action, ...flags) => {
 					const result = runCli(root, [slug, action, ...flags], { ...env,
 						...(flags.includes("--no-peer") ? { REMOTE_PI_HOME: "/inherited", REMOTE_PI_DIRECT_CONFIG: '{"agent_name":"parent"}' } : {}) });
 					if (result.status !== 0) throw new Error(result.stderr);
-					return JSON.parse(result.stdout.trim());
+					// Verbose start can emit Git progress before the fixture's JSON line.
+					const payload = result.stdout.trim().split("\n").at(-1) ?? "";
+					return { ...JSON.parse(payload), diagnostics: result.stderr };
 				};
 				return exercise(invoke);
 			} finally { rmSync(fixture.root, { recursive: true, force: true }); }
@@ -9681,6 +9683,56 @@ console.log(JSON.stringify({home:process.env.REMOTE_PI_HOME, config:JSON.parse(p
 			writeFileSync(join(pkg, "dist/index.js"), "");
 		});
 		afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+		const preference = (peer: string) => {
+			mkdirSync(join(home, "agent-session"), { recursive: true });
+			writeFileSync(join(home, "agent-session/config.json"), JSON.stringify({ peer }));
+		};
+
+		it("shows repository defaults, personal restrictions and explicit choices on the actual launch", () => {
+			preference("off");
+			launch("project", "policy", invoke => {
+				const repo = invoke("start", "--verbose");
+				expect(repo.diagnostics).toContain("Peers: on (repository); group: project (repository)");
+				expect(repo.config?.agent_name).toBe("policy");
+				preference("never");
+				const restricted = invoke("resume", "--verbose");
+				expect(restricted.config).toBe(null);
+				expect(restricted.diagnostics).toContain("Peers: off (personal restriction)");
+				const explicit = invoke("resume", "--peer-group", "manual", "--verbose");
+				expect(explicit.config?.agent_name).toBe("policy");
+				expect(explicit.diagnostics).toContain("group: manual (invocation)");
+				const saved = invoke("resume", "--verbose");
+				expect(saved.home).toBe(explicit.home);
+				expect(saved.diagnostics).toContain("group: manual (session)");
+				expect(invoke("resume", "--no-peer", "--verbose").diagnostics).toContain("Peers: off (invocation)");
+				return saved;
+			});
+		}, 30000);
+
+		it("uses a personal default only when the repository inherits", () => {
+			preference("on");
+			const inherited = launch(null, "inherited", invoke => invoke("start", "--verbose"), true, null);
+			expect(inherited.config?.agent_name).toBe("inherited");
+			expect(inherited.diagnostics).toContain("Peers: on (personal); group: clone (built-in)");
+			expect(launch(null, "disabled", undefined, true, false).config).toBe(null);
+		}, 30000);
+
+		it("inspects the selected group without launching and warns on missing support", () => {
+			rmSync(join(pkg, "dist/index.js"));
+			launch("project", "missing", invoke => {
+				const result = invoke("start");
+				expect(result.diagnostics).toContain("Peer collaboration unavailable");
+				expect(result.config).toBe(null);
+				expect(result.args.length).toBe(0);
+				const report = invoke("doctor", "--verbose", "--json") as unknown as { checks: { id: string; message: string }[] };
+				const message = report.checks.find(c => c.id === "peers")?.message ?? "";
+				expect(message).toContain("group: project (repository)");
+				expect(message).toContain("unavailable");
+				expect(existsSync(join(home, ".pi/r"))).toBe(false);
+				return result;
+			});
+		}, 30000);
 
 		it("joins a trusted repository peer group directly with Pi", () => {
 			const first = launch("agent-tooling", "one", invoke => {

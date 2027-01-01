@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { personalPeer } from "./preferences.ts";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { commonGitDirectory } from "./git.ts";
 import type { AgentSessionConfig, LaunchOptions, SessionMetadata } from "./types.ts";
 
@@ -32,32 +33,74 @@ function remoteExtension(): string | undefined {
 	} catch { /* Missing or incomplete personal installation. */ }
 }
 
+function peerChoice(config: AgentSessionConfig, session: SessionMetadata, options: LaunchOptions) {
+	const legacy = process.env.AGENT_SESSION_PI_PEERS;
+	if (options.noPeer || (legacy === "0" && !options.peerGroup)) return { enabled: false, source: "invocation" };
+	if (options.peerGroup) return { enabled: true, source: "invocation", group: options.peerGroup };
+	if (session.peerGroup) return { enabled: true, source: "session", group: session.peerGroup };
+	const personal = personalPeer();
+	if (personal === "never") return { enabled: false, source: "personal restriction" };
+	if (config.peer?.enable != null) return { enabled: config.peer.enable, source: "repository" };
+	if (personal) return { enabled: personal === "on", source: "personal" };
+	if (legacy === "1") return { enabled: true, source: "environment", legacy: true };
+	return { enabled: false, source: "built-in" };
+}
+
+function hasPersonalLauncher(cwd: string) {
+	return (process.env.PATH ?? "").split(delimiter).some(dir => {
+		const path = resolve(cwd, dir, "pi-peers");
+		try { accessSync(path, constants.X_OK); return statSync(path).isFile(); }
+		catch { return false; }
+	});
+}
+
+// Read-only: doctor and the actual launch must describe the same decision.
+function peerPlan(config: AgentSessionConfig, session: SessionMetadata, options: LaunchOptions) {
+	if (session.execution || config.harness !== "pi" || config.agent_command.length !== 1 || config.agent_command[0] !== "pi") {
+		return { mode: "excluded", summary: "Peers: not managed for this execution target" } as const;
+	}
+	const choice = peerChoice(config, session, options);
+	if (!choice.enabled) return { mode: "off", summary: `Peers: off (${choice.source})` } as const;
+	const group = choice.group ?? config.peer?.defaultGroup;
+	const groupSource = choice.group ? choice.source : group ? "repository" : "built-in";
+	const summary = `Peers: on (${choice.source}); group: ${group ?? "clone"} (${groupSource})`;
+	const unavailable = (reason: string) => ({ mode: "unavailable", summary, reason } as const);
+	if (choice.legacy && !group) return hasPersonalLauncher(session.worktreePath)
+		? { mode: "legacy", summary } as const : unavailable("pi-peers not found on PATH");
+	if (!trustedWorktree(session.worktreePath)) return unavailable("no saved Pi trust for this worktree");
+	const entry = remoteExtension();
+	if (!entry) return unavailable("remote-pi@0.7.0 missing from the personal remote-pi-local profile");
+	const scope = group ? `group:${group}` : `clone:${commonGitDirectory(session.worktreePath)}`;
+	const key = createHash("sha256").update(scope).digest("hex").slice(0, 24);
+	const home = join(homedir(), ".pi/r", key);
+	if (Buffer.byteLength(join(home, ".pi/remote/sessions/local/broker.sock")) >= 104) return unavailable("broker socket path too long");
+	return { mode: "direct", summary, entry, home } as const;
+}
+
+export function peerDiagnostic(config: AgentSessionConfig, session: SessionMetadata) {
+	const plan = peerPlan(config, session, {});
+	if (plan.mode === "unavailable") return `${plan.summary}; unavailable: ${plan.reason}`;
+	return plan.summary;
+}
+
 export function interactiveLaunch(config: AgentSessionConfig, session: SessionMetadata, args: string[], options: LaunchOptions) {
 	const plain = { command: [...config.agent_command, ...args], environment: process.env };
-	if (config.harness !== "pi" || config.agent_command.length !== 1 || config.agent_command[0] !== "pi") return plain;
-	const personal = process.env.AGENT_SESSION_PI_PEERS;
-	const choice = options.peerGroup ?? session.peerGroup;
-	const group = choice ?? config.peer?.defaultGroup;
-	const enabled = choice !== undefined || (config.peer?.enable ?? (personal === "1"));
+	const plan = peerPlan(config, session, options);
+	if (options.verbose) process.stderr.write(`${plan.summary}\n`);
+	if (plan.mode === "excluded") return plain;
+	if (plan.mode === "legacy") return { ...plain, command: ["pi-peers", ...args] };
 	const environment = { ...process.env };
 	delete environment.PI_CONTRIBUTION_FD;
 	delete environment.REMOTE_PI_HOME;
 	delete environment.REMOTE_PI_DIRECT_CONFIG;
-	if (options.noPeer || !enabled || (personal === "0" && !options.peerGroup)) return { ...plain, environment };
-	// Keep the existing personal launcher for projects that haven't opted in.
-	if (config.peer?.enable == null && !group) return { ...plain, command: ["pi-peers", ...args] };
+	if (plan.mode === "off") return { ...plain, environment };
 
 	const skip = (reason: string) => {
 		process.stderr.write(`Peer collaboration unavailable: ${reason}. Starting plain Pi.\n`);
 		return { command: plain.command, environment };
 	};
-	if (!trustedWorktree(session.worktreePath)) return skip("no saved Pi trust for this worktree");
-	const entry = remoteExtension();
-	if (!entry) return skip("remote-pi@0.7.0 missing from the personal remote-pi-local profile");
-	const scope = group ? `group:${group}` : `clone:${commonGitDirectory(session.worktreePath)}`;
-	const key = createHash("sha256").update(scope).digest("hex").slice(0, 24);
-	const home = join(homedir(), ".pi/r", key);
-	if (Buffer.byteLength(join(home, ".pi/remote/sessions/local/broker.sock")) >= 104) return skip("broker socket path too long");
+	if (plan.mode === "unavailable") return skip(plan.reason);
+	const { home, entry } = plan;
 	try { mkdirSync(home, { recursive: true, mode: 0o700 }); }
 	catch { return skip("cannot prepare the local peer directory"); }
 	environment.REMOTE_PI_HOME = home;
