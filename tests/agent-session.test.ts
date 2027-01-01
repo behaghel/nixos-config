@@ -5206,35 +5206,40 @@ console.log(JSON.stringify({ result, policy, descendants, directories }));
 	it("snapshots the shared namespace/catalogue once instead of rescanning it for every candidate", () => {
 		const fixture = createRepositoryFixture();
 		try {
-			startManagedSession(fixture, "first");
-			expect(runCli(fixture.checkout, ["second", "create"]).status).toBe(0);
+			writeConfig(fixture.checkout, "true");
+			for (const slug of ["first", "second"]) prepareFinishSession(fixture, slug);
 			const bin = join(fixture.root, "namespace-bin"); mkdirSync(bin);
 			const executable = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 			const log = join(fixture.root, "namespace-calls");
 			writeFileSync(join(bin, "git"), `#!/bin/sh\nif [ "$PWD" = ${tomlString(realpathSync(fixture.checkout))} ]; then\n case "$1 $2" in 'worktree list'|'rev-parse --git-common-dir') printf '%s\\n' "$*" >> ${tomlString(log)};; esac\nfi\nexec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
 			const env = { PATH: `${bin}:${process.env.PATH}` };
-			const measure = () => {
+			const measure = (count: number) => {
 				writeFileSync(log, "");
 				const result = runCli(fixture.checkout, ["batch", "finish", "--inactive-for", "7d", "--dry-run", "--json"], env);
 				expect(result.status).toBe(0);
+				const { resources } = JSON.parse(result.stdout);
+				expect(resources).toHaveLength(count);
+				expect(resources.every(({ reason }: { reason: string }) => reason === "eligible")).toBe(true);
 				return readFileSync(log, "utf8").trim().split("\n").length;
 			};
 			for (const slug of ["first", "second"]) backdateSession(fixture, slug);
-			const small = measure();
+			const small = measure(2);
 			for (const slug of ["third", "fourth", "fifth"]) {
-				expect(runCli(fixture.checkout, [slug, "create"]).status).toBe(0);
+				prepareFinishSession(fixture, slug);
 				backdateSession(fixture, slug);
 			}
-			expect(measure()).toBe(small);
+			expect(measure(5)).toBe(small);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 60000);
 
 	it("snapshots processes once for preview and freshly per selected apply target, with progress", () => {
 		const fixture = createRepositoryFixture();
 		try {
-			startManagedSession(fixture, "one");
-			expect(runCli(fixture.checkout, ["two", "create"]).status).toBe(0);
-			for (const slug of ["one", "two"]) backdateSession(fixture, slug);
+			writeConfig(fixture.checkout, "true");
+			for (const slug of ["one", "two"]) {
+				prepareFinishSession(fixture, slug);
+				backdateSession(fixture, slug);
+			}
 			const bin = join(fixture.root, "process-bin"); mkdirSync(bin);
 			const calls = join(fixture.root, "process-calls");
 			const lsof = join(bin, "lsof");
@@ -5268,10 +5273,8 @@ describe("inactive-session batch preview", () => {
 	it("previews eligible, recent, dirty, live and excluded sessions without mutation", () => {
 		const fixture = createRepositoryFixture();
 		try {
-			startManagedSession(fixture, "eligible");
-			for (const slug of ["recent", "dirty", "live", "retained"]) {
-				expect(runCli(fixture.checkout, [slug, "create"]).status).toBe(0);
-			}
+			writeConfig(fixture.checkout, "true");
+			for (const slug of ["eligible", "recent", "dirty", "live", "retained"]) prepareFinishSession(fixture, slug);
 			for (const slug of ["eligible", "dirty", "live", "retained"]) backdateSession(fixture, slug);
 			const livePath = sessionMetadataPath(fixture.checkout, "live");
 			const liveMetadata = JSON.parse(readFileSync(livePath, "utf8"));

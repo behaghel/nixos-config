@@ -81,6 +81,10 @@ let
     sources = [ ../modules/flake/agent-session/git.ts ./agent-session-repository.ts ];
     tools = [ pkgs.git ];
   };
+  inactivityTests = capability {
+    name = "inactivity";
+    sources = [ ../modules/flake/agent-session/inactivity.ts ];
+  };
   ownershipTests = capability {
     name = "ownership";
     sources = [ ../modules/flake/agent-session/ownership-tree.ts ];
@@ -95,12 +99,13 @@ let
   };
   combine = integration: pkgs.runCommand "agent-session-tests" {
     inherit (integration) AGENT_SESSION_TEST_CLI;
-    passthru = { inherit integration adoption argumentTests gitTests ownershipTests presentationTests; };
+    passthru = { inherit integration adoption argumentTests gitTests inactivityTests ownershipTests presentationTests; };
   } ''
     test -f ${integration}
     test -f ${adoption}
     test -f ${argumentTests}
     test -f ${gitTests}
+    test -f ${inactivityTests}
     test -f ${ownershipTests}
     test -f ${presentationTests}
     touch "$out"
