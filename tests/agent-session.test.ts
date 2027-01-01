@@ -212,7 +212,10 @@ function startManagedSession(
 describe("creator conversation trees", () => {
 	function setup() {
 		const fixture = createRepositoryFixture("agent-creator-tree-");
-		const parent = startManagedSession(fixture, "parent");
+		const agentLog = join(fixture.root, "agent-cwd");
+		writeConfig(fixture.checkout, createFakeAgent(fixture.root, agentLog));
+		writeFileSync(agentLog, "");
+		const parent = { worktree: prepareFinishSession(fixture, "parent").worktreePath, agentLog };
 		const origin = join(fixture.root, "origin conversation.jsonl");
 		const piId = "creator-conversation";
 		const header = { type: "session", version: 3, id: piId, timestamp: "2000-01-01T00:00:00Z", cwd: parent.worktree };
@@ -2874,7 +2877,10 @@ describe("session-scoped recursive preview", () => {
 	function setup() {
 		const fixture = createRepositoryFixture("agent-session-tree-");
 		writeConfig(fixture.checkout, createFakeAgent(fixture.root, join(fixture.root, "agent-log")));
-		return fixture;
+		// Presentation and blocker tests need a real tree, not repeated CLI creation.
+		// Keep createAt below for end-to-end ancestry and identity scenarios.
+		const prepare = (slug: string, parent?: { sessionId: string }) => prepareFinishSession(fixture, slug, parent?.sessionId);
+		return { ...fixture, prepare };
 	}
 
 	function createAt(cwd: string, slug: string) {
@@ -2886,7 +2892,7 @@ describe("session-scoped recursive preview", () => {
 	it("keeps recursive preview inspection read-only without fetch, pruning, native removal or saved approval state", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			const bin = join(fixture.root, "bin"), marker = join(fixture.root, "unexpected-effect"); mkdirSync(bin);
 			const executable = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 			writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$1 $2" in fetch*|'worktree prune'|'worktree remove'|'branch -D'|'branch -d') touch ${tomlString(marker)}; exit 9 ;; esac\nexec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
@@ -2901,7 +2907,7 @@ describe("session-scoped recursive preview", () => {
 	it("keeps narrow recursive preview feedback bounded and never prompts for approval", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			const result = runFixtureOnTerminal(fixture, ["node", cliScript, "parent", "finish", "--all", "--dry-run", "--color=never"], "", "", { TERM: "xterm-256color", TEST_PTY_ROWS: "10", TEST_PTY_COLUMNS: "36" });
 			expect(result.status).toBe(0); expect(result.answered).toBe(false);
 			for (const word of ["Checking", "parent", "child", "Would remove", "Nothing changed"]) expect(result.output).toContain(word);
@@ -2913,7 +2919,7 @@ describe("session-scoped recursive preview", () => {
 	it("redacts fatal recursive preview diagnostics while preserving original JSON failure evidence", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child"), preload = join(fixture.root, "preview-error.mjs");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent), preload = join(fixture.root, "preview-error.mjs");
 			writeFileSync(preload, `import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module';
 const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (String(file).endsWith('/agent-session/sessions/child.json')) throw new Error('Native tree evidence https://demo:secret@example.invalid/path'); return original(file, ...args); }; syncBuiltinESMExports();`);
 			const env = { NODE_OPTIONS: `--import=${preload}` }, args = ["parent", "finish", "--all", "--dry-run", "--color=never"];
@@ -2928,7 +2934,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("announces recursive preview inspection before blocked namespace discovery", async () => {
 		const fixture = setup(), marker = join(fixture.root, "checking"), release = join(fixture.root, "release");
 		try {
-			const parent = createAt(fixture.checkout, "parent");
+			const parent = fixture.prepare("parent");
 			const bin = join(fixture.root, "bin"); mkdirSync(bin);
 			const executable = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 			writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *'rev-parse --git-common-dir'*) touch ${tomlString(marker)}; while [ ! -f ${tomlString(release)} ]; do sleep 0.02; done ;; esac\nexec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
@@ -2946,7 +2952,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("explains shared recursive branch claims and keeps all proposed assets preserved", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child"), outside = createAt(fixture.checkout, "outside");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent), outside = fixture.prepare("outside");
 			writeFileSync(sessionMetadataPath(fixture.checkout, "outside"), JSON.stringify({ ...outside, branches: [...outside.branches, parent.branches[0]] }));
 			const args = ["parent", "finish", "--all", "--dry-run"];
 			const human = runCli(fixture.checkout, args), verbose = runCli(fixture.checkout, [...args, "--verbose", "--color=never"]), json = runCli(fixture.checkout, [...args, "--json"]);
@@ -2961,7 +2967,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("retains recursive artifact receipts and inspection-only branch deletion requests without disposing data", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			const config = JSON.parse(readFileSync(runtimeConfigPath(fixture.checkout), "utf8")); config.disposable_paths = [".cache"];
 			writeFileSync(runtimeConfigPath(fixture.checkout), JSON.stringify(config)); writeFileSync(join(fixture.checkout, ".git/info/exclude"), ".cache/\n");
 			mkdirSync(join(child.worktreePath, ".cache")); const artifact = join(child.worktreePath, ".cache/tasks.sqlite"); writeFileSync(artifact, "retain artifact\n");
@@ -2980,9 +2986,11 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("keeps recursive managed activity unresolved and all selected resources preserved", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
-			const record = sessionMetadataPath(fixture.checkout, "child"); child.activeOperations = [{ id: "tree-preview-activity", pid: process.pid, hostname: hostname(), startedAt: child.createdAt }];
-			writeFileSync(record, JSON.stringify(child)); const before = readFileSync(record, "utf8");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
+			const record = sessionMetadataPath(fixture.checkout, "child");
+			const activeOperations = [{ id: "tree-preview-activity", pid: process.pid, hostname: hostname(), startedAt: child.createdAt }];
+			writeFileSync(record, JSON.stringify({ ...child, activeOperations }));
+			const before = readFileSync(record, "utf8");
 			const args = ["parent", "finish", "--all", "--dry-run"];
 			const human = runCli(fixture.checkout, args), json = runCli(fixture.checkout, [...args, "--json"]);
 			expect(human.status).toBe(0); expect(human.stdout).toContain("0 proposed removals"); expect(human.stdout).toContain("Managed work active");
@@ -3017,7 +3025,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("supports recursive preview colour and verbose flags without changing JSON receipts or event envelopes", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			const args = ["parent", "finish", "--all", "--dry-run", "--color=always", "--verbose"];
 			const human = runCli(fixture.checkout, args, { NO_COLOR: "1" }), json = runCli(fixture.checkout, [...args, "--json"], { NO_COLOR: "1" });
 			expect(human.status).toBe(0); expect(human.stdout).toContain(child.worktreePath); expect(human.stdout).toContain("agent/child");
@@ -3035,7 +3043,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("does not propose any recursive removal while a selected descendant is dirty", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent);
 			writeFileSync(join(child.worktreePath, "unfinished.txt"), "retain work\n");
 			for (const disposition of [[], ["--delete-branches"]]) {
 				const args = ["parent", "finish", "--all", "--dry-run", ...disposition];
@@ -3052,7 +3060,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("shows scoped recursive preview as a read-only proposal table in descendants-first order", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent"), child = createAt(parent.worktreePath, "child"), unrelated = createAt(fixture.checkout, "unrelated");
+			const parent = fixture.prepare("parent"), child = fixture.prepare("child", parent), unrelated = fixture.prepare("unrelated");
 			const sessions = [parent, child, unrelated];
 			const records = sessions.map((session) => [session.slug, readFileSync(sessionMetadataPath(fixture.checkout, session.slug), "utf8")]);
 			const refs = git(fixture.checkout, "for-each-ref", "--format=%(refname):%(objectname)");
