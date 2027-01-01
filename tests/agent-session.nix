@@ -45,29 +45,46 @@ let
     bun test ./tests/agent-session-templates.test.ts --timeout 90000
     touch "$out"
   '';
-  # Exercise the Git adapter without pulling the CLI bundle or host config into its cache key.
-  gitTests = pkgs.runCommand "agent-session-git-tests" {
-    nativeBuildInputs = [ pkgs.bun pkgs.git ];
-  } ''
-    export HOME=$(mktemp -d)
-    export XDG_CONFIG_HOME="$HOME/.config"
-    export GIT_CONFIG_NOSYSTEM=1
-    mkdir -p modules/flake/agent-session tests
-    cp ${../modules/flake/agent-session/git.ts} modules/flake/agent-session/git.ts
-    cp ${../modules/flake/agent-session/runtime.ts} modules/flake/agent-session/runtime.ts
-    cp ${../modules/flake/agent-session/types.ts} modules/flake/agent-session/types.ts
-    cp ${./agent-session-repository.ts} tests/agent-session-repository.ts
-    cp ${./agent-session-git.test.ts} tests/agent-session-git.test.ts
-    bun test ./tests/agent-session-git.test.ts --timeout 90000
-    touch "$out"
-  '';
+  # Keep capability tests independent of the CLI bundle and consumer config.
+  capability = { name, sources, tools ? [ ] }:
+    let
+      test = "tests/agent-session-${name}.test.ts";
+      src = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions (sources ++ [
+          (../. + "/${test}")
+          ../modules/flake/agent-session/runtime.ts
+          ../modules/flake/agent-session/types.ts
+        ]);
+      };
+    in
+    pkgs.runCommand "agent-session-${name}-tests" {
+      nativeBuildInputs = [ pkgs.bun ] ++ tools;
+    } ''
+      export HOME=$(mktemp -d)
+      export XDG_CONFIG_HOME="$HOME/.config"
+      export GIT_CONFIG_NOSYSTEM=1
+      cd ${src}
+      bun test ./${test} --timeout 90000
+      touch "$out"
+    '';
+  gitTests = capability {
+    name = "git";
+    sources = [ ../modules/flake/agent-session/git.ts ./agent-session-repository.ts ];
+    tools = [ pkgs.git ];
+  };
+  ownershipTests = capability {
+    name = "ownership";
+    sources = [ ../modules/flake/agent-session/ownership-tree.ts ];
+  };
   combine = integration: pkgs.runCommand "agent-session-tests" {
     inherit (integration) AGENT_SESSION_TEST_CLI;
-    passthru = { inherit integration adoption gitTests; };
+    passthru = { inherit integration adoption gitTests ownershipTests; };
   } ''
     test -f ${integration}
     test -f ${adoption}
     test -f ${gitTests}
+    test -f ${ownershipTests}
     touch "$out"
   '';
 in

@@ -40,8 +40,9 @@ class CheckTests(unittest.TestCase):
         ])
 
     @patch('subprocess.call', return_value=0)
-    def test_changed_includes_git_capability_and_shared_fixture(self, run):
+    def test_changed_includes_capabilities_and_shared_fixture(self, run):
         for path in (b'tests/agent-session-git.test.ts',
+                     b'tests/agent-session-ownership.test.ts',
                      b'tests/agent-session-repository.ts'):
             with patch('subprocess.check_output', side_effect=[
                 b'', path + b'\0', 'aarch64-darwin',

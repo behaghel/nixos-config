@@ -2804,7 +2804,14 @@ describe("session-scoped recursive preview", () => {
 		// Presentation and blocker tests need a real tree, not repeated CLI creation.
 		// Keep createAt below for end-to-end ancestry and identity scenarios.
 		const prepare = (slug: string, parent?: { sessionId: string }) => prepareFinishSession(fixture, slug, parent?.sessionId);
-		return { ...fixture, prepare };
+		const prepareLegacy = () => {
+			const legacy = prepare("legacy");
+			writeFileSync(sessionMetadataPath(fixture.checkout, "legacy"), JSON.stringify({
+				...legacy, version: 1, sessionId: undefined, parentSessionId: undefined, branches: undefined,
+			}));
+			return legacy.worktreePath;
+		};
+		return { ...fixture, prepare, prepareLegacy };
 	}
 
 	function createAt(cwd: string, slug: string) {
@@ -2926,10 +2933,10 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("keeps unrelated unresolved ancestry out of the human tree but reports it in JSON", () => {
 		const fixture = setup();
 		try {
-			const legacy = createAt(fixture.checkout, "legacy"); legacy.version = 1;
-			delete legacy.sessionId; delete legacy.parentSessionId; delete legacy.branches;
-			const record = sessionMetadataPath(fixture.checkout, "legacy"); writeFileSync(record, JSON.stringify(legacy));
-			createAt(fixture.checkout, "parent"); const before = readFileSync(record, "utf8");
+			const legacyPath = fixture.prepareLegacy();
+			const record = sessionMetadataPath(fixture.checkout, "legacy");
+			fixture.prepare("parent");
+			const before = readFileSync(record, "utf8");
 			const root = runCli(fixture.checkout, ["parent", "finish", "--all", "--dry-run"]);
 			expect(root.status).toBe(0); expect(root.stdout).not.toContain("legacy");
 			expect(root.stdout).toContain("1 proposed removal");
@@ -2942,7 +2949,7 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 			expect(self.status).toBe(0); expect(self.stdout).toContain("Would preserve"); expect(self.stdout).toContain("0 proposed removals");
 			expect(self.stdout).toContain("Ownership needs review");
 			expect(self.stdout.includes("No recorded resources")).toBe(false);
-			expect(readFileSync(record, "utf8")).toBe(before); expect(existsSync(legacy.worktreePath)).toBe(true);
+			expect(readFileSync(record, "utf8")).toBe(before); expect(existsSync(legacyPath)).toBe(true);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
@@ -3045,8 +3052,8 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("explains the preview scope in text, help and session completions", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent");
-			const child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent");
+			const child = fixture.prepare("child", parent);
 			const preview = runCli(fixture.checkout, ["parent", "finish", "--all", "--dry-run"]);
 			expect(preview.status).toBe(0);
 			expect(preview.stdout).toContain("Would remove");
@@ -3065,8 +3072,8 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("refuses duplicate identities, cycles and incomplete identity records without changing bindings", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "parent");
-			const child = createAt(parent.worktreePath, "child");
+			const parent = fixture.prepare("parent");
+			const child = fixture.prepare("child", parent);
 			const store = join(fixture.checkout, ".git", "agent-session", "sessions");
 			for (const change of [
 				{ ...child, sessionId: parent.sessionId, parentSessionId: null },
@@ -3091,21 +3098,15 @@ const original = fs.readFileSync; fs.readFileSync = (file, ...args) => { if (Str
 	it("reports legacy ancestry as unresolved and refuses to guess parentage on creation", () => {
 		const fixture = setup();
 		try {
-			const parent = createAt(fixture.checkout, "legacy");
-			const store = join(fixture.checkout, ".git", "agent-session", "sessions");
-			parent.version = 1;
-			delete parent.sessionId;
-			delete parent.parentSessionId;
-			delete parent.branches;
-			writeFileSync(join(store, "legacy.json"), JSON.stringify(parent));
-			createAt(fixture.checkout, "new-root");
+			const legacyPath = fixture.prepareLegacy();
+			fixture.prepare("new-root");
 			const preview = runCli(fixture.checkout, ["new-root", "finish", "--all", "--dry-run", "--json"]);
 			expect(preview.status).toBe(0);
 			expect(JSON.parse(preview.stdout).skipped.join("\n")).toContain("legacy: unknown ancestry");
 			const legacy = runCli(fixture.checkout, ["legacy", "finish", "--all", "--dry-run", "--json"]);
 			expect(legacy.status).toBe(0);
 			expect(JSON.parse(legacy.stdout).plans.length).toBe(0);
-			const creation = runCli(parent.worktreePath, ["child", "create", "--json"]);
+			const creation = runCli(legacyPath, ["child", "create", "--json"]);
 			expect(creation.status).toBe(1);
 			expect(creation.stderr).toContain("unknown ancestry");
 			expect(existsSync(join(fixture.worktrees, "child"))).toBe(false);
