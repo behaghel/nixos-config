@@ -1537,7 +1537,9 @@ findings share one row with a multiplicity marker; the counts still reflect ever
 check. Successful and informational checks stay hidden unless `--verbose` is
 requested. Verbose reports retain every check and its complete safe explanation;
 JSON always retains the original flat checks array, without grouping or omissions.
-Neither mode reveals configuration contents or performs repairs.
+Only a named or `.` report with `--verbose` includes the resolved peer policy,
+including the group name and its source. Neither mode dumps configuration files
+or performs repairs.
 
 Doctor checks module configuration, ignored worktree-root policy, installed shell
 and completion files, recorded bindings and registered managed slots, configured
@@ -1552,7 +1554,7 @@ Doctor never fetches, probes remotes, executes agent/preparation commands, calls
 credential helpers, acquires/removes locks, repairs state, or deletes files. Its
 Git queries are limited to local topology and ignore policy; it does not run
 `git status`, refresh the index, or invoke fsmonitor. It does not read local-link
-file contents or print configuration commands, metadata values, remote URLs, or
+file contents or print configuration commands, unrelated metadata, remote URLs, or
 raw parse errors. Optional absent local sources do not require links; existing
 sources require matching, non-dangling symlinks in valid sessions.
 
@@ -1630,7 +1632,35 @@ launch and is also valid on `start`. These flags are mutually exclusive and
 aren't available for sandbox or `--no-agent` launches. A saved choice isn't
 proof of connection: trust and the personal profile are checked on each launch.
 
-For projects without repository peer settings, set `AGENT_SESSION_PI_PEERS=1` in your personal environment after [installing pi-peers](../../home/pi/peer/README.md#local-collaboration-with-remote-pi). `start` and `resume` with exactly `agentCommand = [ "pi" ];` launch `pi-peers` instead. `resume` still selects the recorded creator in its parent worktree or continues the latest own conversation. Selection of peers is per invocation, not saved: even a previously isolated conversation can join. Use `AGENT_SESSION_PI_PEERS=0 as <slug> resume` for isolation or if the installed launcher predates resume support. It does not change `launch`, `run`, `--no-agent` or commands with arguments. If the launcher is unavailable, the launch fails; use `as <slug> launch` to open the prepared worktree with the configured agent. To opt out before creation, run `AGENT_SESSION_PI_PEERS=0 as <slug> start`.
+### Inspecting and overriding peer defaults
+
+`as demo doctor --verbose` shows the policy for `demo` without launching Pi
+or creating a broker directory. Use `--verbose --json` for the `peers` check.
+`start --verbose` and `resume --verbose` show the decision for the actual
+launch, including any override or redirection to a creator's session. Example:
+`Peers: on (personal); group: agent-tooling (repository)`. This is a requested
+setting, not a connection report. Missing prerequisites are reported separately.
+
+Set `"peer": "on"` or `"peer": "off"` in your personal
+`$XDG_CONFIG_HOME/agent-session/config.json` (normally
+`~/.config/agent-session/config.json`) to supply a default. Use `"peer": "never"`
+to prevent automatic enablement by repositories. In descending priority:
+
+1. `--no-peer` or `--peer-group NAME` for the invocation. The legacy
+   `AGENT_SESSION_PI_PEERS=0` also opts out unless a group flag is supplied.
+2. A remembered explicit group, including one chosen before setting `never`.
+3. Personal `never`.
+4. Repository `peer.enable`. An omitted value inherits the personal default.
+5. Personal `on` or `off`, then legacy `AGENT_SESSION_PI_PEERS=1`, then off.
+
+The repository's named group applies whenever peers are enabled without an
+explicit group. Otherwise discovery uses the clone. The legacy environment
+opt-in alone still selects [pi-peers](../../home/pi/peer/README.md#local-collaboration-with-remote-pi).
+If that executable is missing the session warns and opens plain Pi. A process
+that has already launched is never retried. None of these settings changes
+`launch`, `run`, `--no-agent`, sandbox profiles or custom agent commands.
+
+### Preparation progress
 
 `create` and `start` show one updating preparation line on capable terminals.
 Redirected output has one plain preparation notice. Successful Git/worktree and

@@ -35,6 +35,28 @@ wake behaviour. An untrusted checkout cannot enable collaboration or authorize
 PR work by declaring itself trusted. Repository defaults require trust from
 outside the checkout. Group membership is not evidence of trust.
 
+### Optional capabilities and mandatory execution guarantees
+
+A capability describes **what the session can do**. An execution guarantee
+constrains **where or how it may run**. Both belong to the same launch decision,
+but their failure behaviour differs:
+
+| Kind | Example | If unavailable |
+| --- | --- | --- |
+| Optional capability | Peer collaboration or PR babysitting | Warn and continue without that capability, within the authorized execution environment. |
+| Mandatory execution guarantee | The selected sandbox profile and its verified launcher binding | Refuse to launch. Never substitute host execution, another profile or a different launcher. |
+
+Resolve execution constraints before optional capabilities. Preferences can
+select among permitted behaviours; they cannot relax a guarantee. A feature
+that only works on the host does not justify leaving a sandbox. Resuming a
+bound session preserves its constraints even if personal defaults change.
+Verification must check the actual execution target: when a required launcher
+is missing or its binding changes, no substitute process starts.
+
+This distinction does not introduce a second preferences system or turn every
+optional setting into a configurable enforcement policy. See the existing
+[sandbox launch contract](../modules/flake/agent-session/README.md).
+
 ### Resolving a launch
 
 Resolve each choice independently, highest priority first:

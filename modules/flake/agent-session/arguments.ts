@@ -563,7 +563,7 @@ function usage(): string {
 		"  agent-session completion <bash|zsh|fish>",
 		"",
 		"Personal colour and interactive branch defaults: $XDG_CONFIG_HOME/agent-session/config.json (fallback ~/.config/agent-session/config.json).",
-		"Personal keys: color=auto|always|never; branches=preserve|delete (reviewed interactive cleanup and previews only).",
+		"Personal keys: peer=on|off|never; color=auto|always|never; branches=preserve|delete (reviewed interactive cleanup and previews only).",
 		"Plain named finish archives the record and deletes verified merged owned branches by default; blocked or risky assets require review.",
 		"Flagged cleanup modes default to preserving branches; --keep-branch wins. Automated finish --yes requires an explicit branch flag. JSON ignores colour preferences.",
 	].join("\n");
