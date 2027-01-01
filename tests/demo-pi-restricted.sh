@@ -4,12 +4,14 @@ set -euo pipefail
 umask 077
 mobile=no
 resume=no
+profile=restricted
 case ${1:-} in
+  --project) profile=project ;;
   --mobile-resume) mobile=yes; resume=yes ;;
   --mobile) mobile=yes ;;
   --resume) resume=yes ;;
   --contribution|'') ;;
-  *) echo 'Usage: demo-pi-restricted.sh [--contribution|--mobile|--resume|--mobile-resume]' >&2; exit 64 ;;
+  *) echo 'Usage: demo-pi-restricted.sh [--contribution|--mobile|--resume|--mobile-resume|--project]' >&2; exit 64 ;;
 esac
 (( $# <= 1 )) || exit 64
 if [[ $mobile == yes ]]; then
@@ -42,11 +44,11 @@ mkdir agent-session
   elif [[ ${1:-} == --mobile ]]; then
     printf 'exec /bin/bash %q mobile %q %q "$@"\n' "$pilot/boot.sh" "$fork" "$tailscale"
   else
-    printf 'exec %q "$@"\n' "$pilot/restricted.sh"
+    printf 'exec %q "$@"\n' "$pilot/$profile.sh"
   fi
 } > adapter
 chmod 700 adapter
-jq -n --arg executable "$scratch/adapter" '{harness:"pi", restricted:{pi:$executable}}' > agent-session/sandbox.json
+jq -n --arg executable "$scratch/adapter" --arg profile "$profile" '{harness:"pi", ($profile):{pi:$executable}}' > agent-session/sandbox.json
 
 git init -q -b master demo
 cd demo
@@ -75,7 +77,10 @@ git remote add origin ../origin.git
 git fetch -q origin
 git branch -u origin/master
 base=$(git rev-parse HEAD)
-if [[ $mobile == yes ]]; then
+if [[ $profile == project ]]; then
+  printf '\nProject: /workspace writes directly to %s/src. This temporary demo removes the worktree after /quit.\n' "$PWD/.worktrees/audit"
+  printf 'Fix total.cjs in the guest. The host will show Git status without executing your edits.\n'
+elif [[ $mobile == yes ]]; then
   printf '\nFictional expenses only. Private until /phone share. Use /phone off to revoke.\n\n'
 else
   printf '\nTry !./total (1000), then fix the refund calculation in the VM.\n'
@@ -84,10 +89,10 @@ if [[ ${1:-} == --contribution ]]; then
   printf 'Use /quit to review the change, revise it or sign a temporary checkpoint.\n\n'
 elif [[ $resume == yes ]]; then
   printf 'Use /quit to suspend. Keep this demo shell open: closing it removes the temporary project and saved state.\n\n'
-else
+elif [[ $profile == restricted ]]; then
   printf 'Use /quit to review and export a private patch, or /export-patch after /changes to keep working.\nNothing is applied. Saved patches survive exit.\n\n'
 fi
-agent-session audit start --sandbox restricted
+agent-session audit start --sandbox "$profile"
 if [[ $resume == yes ]]; then
   while compgen -G "$scratch/state/*.json" >/dev/null; do
     if compgen -G "$scratch/state/*.json.phone" >/dev/null; then
@@ -108,6 +113,13 @@ fi
 # Never execute checkout files on the host, even to verify the result.
 test "$(git rev-parse HEAD)" = "$base"
 test "$(git -C .worktrees/audit rev-parse HEAD)" = "$base"
+if [[ $profile == project ]]; then
+  git -C .worktrees/audit diff --cached --exit-code --quiet HEAD --
+  git -C .worktrees/audit status --porcelain --untracked-files=all
+  git diff --exit-code --quiet HEAD --
+  printf 'Primary unchanged. Removing demo.\n'
+  exit 0
+fi
 git -C .worktrees/audit diff --exit-code --quiet HEAD --
 test -z "$(git -C .worktrees/audit status --porcelain --untracked-files=all)"
 printf 'Host checkout unchanged. Removing demo.\n'

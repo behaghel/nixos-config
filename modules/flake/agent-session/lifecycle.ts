@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { launchRestricted, restrictedExecution } from "./sandbox.ts";
+import { launchManaged, managedExecution } from "./sandbox.ts";
 import { captureProcesses } from "./retirement.ts";
 import { randomUUID } from "node:crypto";
 import { captureCreatorConversation, creatorConversationMatches } from "./creator.ts";
@@ -59,7 +59,7 @@ import {
 	type InspectionProgress,
 	run,
 } from "./runtime.ts";
-import type { AgentSessionConfig, SessionMetadata, BranchOwnership, ProgressReporter, PullRequestSelection, PullRequestMetadata, PresentationOptions } from "./types.ts";
+import type { ManagedProfile, AgentSessionConfig, SessionMetadata, BranchOwnership, ProgressReporter, PullRequestSelection, PullRequestMetadata, PresentationOptions } from "./types.ts";
 
 function linkLocalFiles(root: string, worktree: string, paths: string[]): void {
 	for (const relativePath of paths) {
@@ -121,8 +121,8 @@ function launchAgent(
 	for (const warning of warnings) process.stderr.write(`${cleanupDiagnostic(warning)}\n`);
 	const agentStatus = withSessionActivity(root, metadata, () => {
 		if (metadata.execution) {
-			process.stderr.write("Restricted · host run disabled\n");
-			return launchRestricted(config, metadata, action);
+			process.stderr.write(`${metadata.execution.profile === "project" ? "Project" : "Restricted"} · host run disabled\n`);
+			return launchManaged(config, metadata, action);
 		}
 		const agent = action === "launch" ? config : preferredAgent(config);
 		return executeConfigured([...agent.agent_command, ...additionalArguments], metadata.worktreePath);
@@ -215,7 +215,7 @@ export function resume(root: string, slug: string, options: PresentationOptions 
 		return { ...target, args: ["--session", creator.sessionFile] };
 	})));
 	if (prepared.metadata.execution && prepared.args[0] === "--session")
-		throw new CliError("Cannot redirect a creator conversation to a restricted session.");
+		throw new CliError("Cannot redirect a creator conversation to a sandboxed session.");
 	return launchAgent(root, prepared.config, prepared.metadata, "resume", prepared.args, options, prepared.warnings, prepared.branch);
 }
 
@@ -481,15 +481,15 @@ function createSession(
 	trustPr = false,
 	verbose = false,
 	freshBranch = false,
-	restricted = false,
+	sandbox?: ManagedProfile,
 ): { config: AgentSessionConfig; metadata: SessionMetadata } {
 	validateSlug(slug);
 	assertPrimaryCheckout(root);
 	const config = loadConfig(root);
-	const execution = restricted ? restrictedExecution(config) : undefined;
+	const execution = sandbox ? managedExecution(config, sandbox) : undefined;
 	ensureClean(root);
 	const parentSessionId = creationParentSessionId(root);
-	// Never redirect a restricted resume to the creating agent's host conversation.
+	// Never redirect a sandboxed resume to the creating agent's host conversation.
 	const creatorConversation = execution ? undefined : captureCreatorConversation(parentSessionId, repositoryRoot());
 	const preexistingBranches = [...localBranches(root)].sort();
 
@@ -698,10 +698,10 @@ function createSession(
 
 function prepareSession(
 	root: string, slug: string, report: ProgressReporter, json: boolean,
-	selection?: PullRequestSelection, trustPr = false, verbose = false, freshBranch = false, restricted = false,
+	selection?: PullRequestSelection, trustPr = false, verbose = false, freshBranch = false, sandbox?: ManagedProfile,
 ): { config: AgentSessionConfig; metadata: SessionMetadata; reused: boolean } {
-	if (restricted && (selection || sessionRecordExists(root, slug)))
-		throw new CliError("Restricted execution requires a fresh session; existing sessions cannot be converted.");
+	if (sandbox && (selection || sessionRecordExists(root, slug)))
+		throw new CliError("Sandboxed execution requires a fresh session; existing sessions cannot be converted.");
 	if (selection && sessionRecordExists(root, slug)) {
 		return runPhase(report, "session-reuse", () => {
 			const config = loadConfig(root);
@@ -721,7 +721,7 @@ function prepareSession(
 	if (selection && !trustPr && !process.stdin.isTTY) {
 		throw new CliError("PR execution requires explicit trust. Inspect the PR and re-run with --trust-pr.");
 	}
-	return { ...createSession(root, slug, report, json, selection, trustPr, verbose, freshBranch, restricted), reused: false };
+	return { ...createSession(root, slug, report, json, selection, trustPr, verbose, freshBranch, sandbox), reused: false };
 }
 
 function reportCreated(metadata: SessionMetadata, json = false, reused = false, options: PresentationOptions = {}): void {
@@ -765,10 +765,10 @@ export function start(
 	launchConfiguredAgent: boolean,
 	selection?: PullRequestSelection,
 	trustPr = false,
-	options: PresentationOptions & { restricted?: boolean } = {},
+	options: PresentationOptions & { sandbox?: ManagedProfile } = {},
 ): number {
 	const prepared = withPreparation("start", slug, false, options, (report) => withOperationLock(root, "start", () =>
-		prepareSession(root, slug, report, false, selection, trustPr, options.verbose, false, options.restricted),
+		prepareSession(root, slug, report, false, selection, trustPr, options.verbose, false, options.sandbox),
 	));
 	if (launchConfiguredAgent) {
 		return launchAgent(root, prepared.config, prepared.metadata, "start", [], options);

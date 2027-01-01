@@ -25,6 +25,48 @@ shows the mode. Try `!uname -sm; pwd; ls /sys/class/net`. Expect Linux,
 **`/quit` discards the workspace.** No resume or mobile sharing. Patch export
 is available only in the managed Restricted pilot below.
 
+## Managed Project start
+
+**Live writes, not reviewed export.** From the trusted checkout with the
+prerequisites above, run a fictional managed project:
+
+```sh
+devenv -q shell -- bash tests/demo-pi-restricted.sh --project
+```
+
+Expect `Project · Linux · guest offline · LIVE host src/`. The demo prints
+its temporary host source path before launch. Try these in Pi:
+
+```text
+!pwd; ls /sys/class/net; ls -a
+!node -p "require('./total.cjs')(800,200)"
+!sed -i s/+/-/ total.cjs
+!node -p "require('./total.cjs')(800,200)"
+/quit
+```
+
+Expect `/workspace`, `lo`, `total.cjs` and no `.git`; the result changes
+from `1000` to `600`. The host reports ` M src/total.cjs` (unstaged) and
+`Primary unchanged. Removing demo.` The demo deletes its temporary project.
+It does not execute the edited file on the host. No model turn is required.
+
+The demo uses `agent-session audit start --sandbox project` with a temporary
+operator policy and wrapper around `project.sh`. Outside the demo, edits and
+deletions take effect immediately and persist in the managed worktree even
+on failed commands or abnormal exit. There is no quit review or rollback.
+`launch` and `resume` are refused; the conversation is in memory only.
+This pilot does not enable phone access or install a personal binding.
+
+The adapter verifies the session, branch and creation commit. Gondolin mounts
+only that worktree's existing `src/` as `/workspace` (not `/workspace/src`).
+Use an exclusive, trusted tree: no concurrent host writers, automatic watchers,
+secret files, mounted subtrees or host execution of unreviewed content. All
+files there, including ignored files, can reach model context. Preflight rejects
+links, special files, dotfiles, different devices and over 10,000 entries;
+VFS hooks deny link creation and dot paths. This is not a storage quota or
+protection against a host changing paths during execution. Use Restricted for
+unfamiliar sources or when you need approval before host changes.
+
 ## Managed Restricted start
 
 After preparing the dependencies above, run from the trusted repository root:
@@ -313,7 +355,7 @@ No binding is installed by this pilot.
   guest boots and passes preflight before Pi starts. Manual shell routing does
   not rely on the extension remaining loaded. Pending host edit previews are
   disabled; completed guest diffs still use Pi's renderer.
-- Guest: one CPU, 512 MiB, no VFS mounts or guest network. Shell timeout defaults
+- Guest: one CPU, 512 MiB, no guest network. Only Project mounts host files. Shell timeout defaults
   to 60 seconds (maximum 120); output is capped at 32,000 bytes or 1,800 lines.
   File search and rendering still process guest data on the host. This is not
   protection against resource exhaustion, malicious terminal output, host bugs

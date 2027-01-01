@@ -1,4 +1,4 @@
-import { VM } from '@earendil-works/gondolin';
+import { VM, RealFSProvider } from '@earendil-works/gondolin';
 import {
   createAgentSession, createAgentSessionRuntime, DefaultResourceLoader, SessionManager, SettingsManager,
   createReadToolDefinition, createWriteToolDefinition, createEditToolDefinition, createLsToolDefinition,
@@ -61,14 +61,26 @@ function guestTools(vm, operations) {
   ];
 }
 
-export async function open({ image, models, model, source, quitReview, mobile, state }) {
-  const profile = state?.files ? 'Resumed Restricted' : source ? 'Restricted' : 'Disposable';
+function projectMount(root) {
+  return { mounts: { '/workspace': new RealFSProvider(root) }, hooks: {
+    before({ op, path, oldPath, newPath }) {
+      const paths = [path, oldPath, newPath].filter(p => p !== undefined);
+      if (op === 'symlink' || op === 'link' || paths.some(p => p.split('/').some(part => part.startsWith('.'))))
+        throw Object.assign(Error('Project operation denied'), { code: 'EACCES' });
+    },
+  } };
+}
+
+export async function open({ image, models, model, source, quitReview, mobile, state, project }) {
+  if (project && (source || quitReview || mobile || state)) throw Error('Incompatible Project options');
+  const profile = project ? 'Project' : state?.files ? 'Resumed Restricted' : source ? 'Restricted' : 'Disposable';
   const revision = source ? ` · ${source.commit.slice(0, 12)}` : '';
-  const status = `${profile} · Linux · guest offline${revision} · ${quitReview ? 'review on quit' : 'discarded on exit'}`;
+  const status = `${profile} · Linux · guest offline${revision} · ${project ? 'LIVE host src/' : quitReview ? 'review on quit' : 'discarded on exit'}`;
   const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: false },
-    vfs: null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: `Pi ${profile}` });
+    vfs: project ? projectMount(project) : null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: `Pi ${profile}` });
   try {
-    const ready = await vm.exec('set -e; test "$(ls /sys/class/net)" = lo; mkdir /workspace; uname -sm');
+    const workspace = project ? 'test -d /workspace' : 'mkdir /workspace';
+    const ready = await vm.exec(`set -e; test "$(ls /sys/class/net)" = lo; ${workspace}; uname -sm`);
     if (ready.exitCode || ready.stdout.trim() !== 'Linux aarch64') throw Error('Guest preflight failed');
     if (source) {
       const { importSnapshot } = await import('./snapshot.mjs');
@@ -101,7 +113,7 @@ export async function open({ image, models, model, source, quitReview, mobile, s
       pi.on('session_start', (_, ctx) => ctx.ui.setStatus('gondolin', status));
       pi.on('session_shutdown', async ({ reason }) => { if (reason !== 'reload') await vm.close(); });
       const refuse = (_, ctx) => {
-        ctx.ui.notify(source ? 'Restricted start only. Use /quit to review guest changes.' : 'Quit and relaunch for a fresh disposable workspace.', 'warning');
+        ctx.ui.notify(project ? 'Project edits persist on the host. Session replacement disabled.' : source ? 'Restricted start only. Use /quit to review guest changes.' : 'Quit and relaunch for a fresh disposable workspace.', 'warning');
         return { cancel: true };
       };
       pi.on('session_before_switch', refuse);
@@ -113,7 +125,7 @@ export async function open({ image, models, model, source, quitReview, mobile, s
       cwd: process.cwd(), agentDir, settingsManager, extensionFactories: [{ name: `gondolin-${profile.toLowerCase()}`, factory: controls }],
       noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       appendSystemPrompt: [],
-      systemPrompt: `You are a coding agent in a ${profile.toLowerCase()} Linux VM. Work in ${cwd}.${source ? ` The files are a copy of commit ${source.commit}, without Git history.` : ''} No guest network or host mounts. Files are discarded on exit.`,
+      systemPrompt: project ? 'You are in an offline Project Linux VM. /workspace is the managed worktree src directory. Changes write through to the host immediately. No Git, links or dotfiles. Other guest files are temporary.' : `You are a coding agent in a ${profile.toLowerCase()} Linux VM. Work in ${cwd}.${source ? ` The files are a copy of commit ${source.commit}, without Git history.` : ''} No guest network or host mounts. Files are discarded on exit.`,
     });
     await resourceLoader.reload();
     const loaded = resourceLoader.getExtensions();

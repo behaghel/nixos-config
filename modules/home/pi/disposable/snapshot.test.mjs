@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -21,13 +21,38 @@ function fixture(t) {
   git('worktree', 'add', '-q', '-b', 'agent/audit', cwd);
   const dir = join(root, '.git/agent-session/sessions');
   mkdirSync(dir, { recursive: true });
-  const record = (commit = git('rev-parse', 'HEAD')) => writeFileSync(join(dir, 'audit.json'), JSON.stringify({
+  const record = (commit = git('rev-parse', 'HEAD'), profile = 'restricted') => writeFileSync(join(dir, 'audit.json'), JSON.stringify({
     version: 4, sessionId: session, worktreePath: cwd, slug: 'audit', branch: 'agent/audit',
-    execution: { harness: 'pi', profile: 'restricted' }, branches: [{ name: 'agent/audit', creationCommit: commit }],
+    execution: { harness: 'pi', profile }, branches: [{ name: 'agent/audit', creationCommit: commit }],
   }));
   record();
   return { cwd, git, record };
 }
+
+test('Project requires its own managed binding and a cleanly bounded source directory', async t => {
+  const { projectRoot, snapshot } = await import('./snapshot.mjs');
+  const { cwd, record } = fixture(t);
+  const src = join(cwd, 'src');
+  assert.throws(() => projectRoot(session, cwd), /binding/);
+  record(undefined, 'project');
+  assert.throws(() => snapshot(session, cwd), /binding/);
+  symlinkSync('..', src);
+  assert.throws(() => projectRoot(session, cwd), /Unsupported/);
+  unlinkSync(src);
+  mkdirSync(src);
+  mkdirSync(join(src, 'nested'));
+  const path = join(src, 'nested', 'alias');
+  for (const link of [symlinkSync, linkSync]) {
+    link(join(cwd, 'tool name'), path);
+    assert.throws(() => projectRoot(session, cwd), /Unsupported/);
+    rmSync(path);
+  }
+  writeFileSync(join(src, '.env'), 'private');
+  assert.throws(() => projectRoot(session, cwd), /Unsupported/);
+  rmSync(join(src, '.env'));
+  writeFileSync(path, 'ok');
+  assert.equal(projectRoot(session, cwd), src);
+});
 
 test('only committed bytes and executable modes, independent of checkout files and archive filters', async t => {
   const { snapshot } = await import('./snapshot.mjs');
@@ -67,9 +92,9 @@ test('rejects wrong identity, moved HEAD, links, gitlinks and oversized imports'
   assert.throws(() => snapshot(session, cwd), /limit/);
 });
 
-test('restricted adapter never substitutes a fresh start for continuation', () => {
-  for (const action of ['launch', 'resume']) {
-    const result = spawnSync('/bin/bash', [new URL('./restricted.sh', import.meta.url).pathname, action, session, '/'], { encoding: 'utf8' });
+test('start-only adapters never substitute a fresh start for continuation', () => {
+  for (const adapter of ['restricted', 'project']) for (const action of ['launch', 'resume']) {
+    const result = spawnSync('/bin/bash', [new URL(`./${adapter}.sh`, import.meta.url).pathname, action, session, '/'], { encoding: 'utf8' });
     assert.equal(result.status, 64);
     assert.match(result.stderr, /start only/);
   }

@@ -62,15 +62,16 @@ export interface CreatorConversation {
 	sessionFile: string;
 }
 
-export interface RestrictedExecution {
-	profile: "restricted";
+export type ManagedProfile = "restricted" | "project";
+export interface ManagedExecution {
+	profile: ManagedProfile;
 	harness: string;
 	executable: string;
 }
 
 export interface SessionMetadata {
 	version: 1 | 2 | 3 | 4;
-	execution?: RestrictedExecution;
+	execution?: ManagedExecution;
 	slug: string;
 	branch: string;
 	worktreePath: string;

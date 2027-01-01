@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -32,15 +32,55 @@ test('launcher refuses overrides and absent image before accepting input', () =>
   }
 });
 
-test('native Pi executes only the seven guest tools, including after reload', async t => {
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+test.after(() => rmSync(home, { recursive: true, force: true }));
+
+async function fixture(t) {
   const { open } = await import('./runtime.mjs');
   const { ModelRuntime } = await import('@earendil-works/pi-coding-agent');
   const models = await ModelRuntime.create({ allowModelNetwork: false, modelsPath: null, refreshOnCreate: false });
   const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   models.registerProvider('fiction', { api: 'openai-completions', baseUrl: 'https://test.invalid', apiKey: 'fake',
     models: [{ id: 'test', name: 'test', reasoning: false, input: ['text'], cost, contextWindow: 128000, maxTokens: 1024 }] });
-  const options = { image, models, model: models.getModel('fiction', 'test') };
+  t.after(() => models.dispose());
+  return { open, options: { image, models, model: models.getModel('fiction', 'test') }, cost };
+}
+
+test('Project writes through only src, without links, host configuration, or guest network', async t => {
+  const { open, options } = await fixture(t);
+  const project = join(home, 'src');
+  mkdirSync(project);
+  writeFileSync(join(project, 'total'), 'before\n');
+  const rt = await open({ ...options, project });
+  t.after(() => rt.dispose());
+  const s = rt.session;
+  await s.bindExtensions({ mode: 'rpc', uiContext: { setStatus() {}, notify() {} } });
+  const run = async command => (await s.executeBash(command)).output.trim();
+  assert.equal(await run('cat total; ls /sys/class/net; echo ${FICTIONAL_HOST_ONLY:-absent}'), 'before\nlo\nabsent');
+  assert.match(s.systemPrompt, /write through/);
+  const tool = name => s.agent.state.tools.find(t => t.name === name);
+  await tool('write').execute('create', { path: 'example.js', content: 'first' });
+  await tool('edit').execute('revise', { path: 'example.js', edits: [{ oldText: 'first', newText: 'second' }] });
+  assert.equal(readFileSync(join(project, 'example.js'), 'utf8'), 'second');
+  assert.equal(await run(`test ! -e ../marker && test ! -e '${marker}' && test ! -e .git && echo isolated`), 'isolated');
+  assert.equal(await run('echo after > tmp && mv tmp total && cat total'), 'after');
+  assert.equal(readFileSync(join(project, 'total'), 'utf8'), 'after\n');
+  writeFileSync(join(project, 'other'), 'from-host');
+  assert.equal(await run('cat other'), 'from-host');
+  for (const cmd of ['ln -s ../marker alias', 'ln total linked', 'mkdir .git', 'touch .env', 'mv total .GIT'])
+    assert.ok((await s.executeBash(cmd)).exitCode > 0, cmd);
+  for (const name of ['alias', 'linked', '.git', '.env', '.GIT']) assert.ok(!existsSync(join(project, name)));
+  await s.executeBash('chmod 4755 total');
+  assert.equal(lstatSync(join(project, 'total')).mode & 0o7000, 0);
+  await s.reload();
+  assert.equal(await run('cat total && rm other'), 'after');
+  await rt.dispose();
+  assert.ok(!existsSync(join(project, 'other')));
+  assert.equal(readFileSync(join(project, 'total'), 'utf8'), 'after\n');
+  assert.equal(readFileSync(marker, 'utf8'), 'HOSTONLY');
+});
+
+test('native Pi executes only the seven guest tools, including after reload', async t => {
+  const { open, options, cost } = await fixture(t);
   await assert.rejects(open({ ...options, image: join(home, 'absent') }), /image|manifest|ENOENT|guest/i);
   const rt = await open(options);
   t.after(() => rt.dispose());
