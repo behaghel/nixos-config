@@ -8,6 +8,7 @@ in the disposable Linux VM. This is **not** a sandbox for Pi itself.
 ## Run from the trusted checkout
 
 Requires Apple Silicon, Node 24, Python 3 for the terminal test, `qemu-img`,
+`qemu-system-aarch64` in the same trusted tool directory for offline modes,
 the operator's cached Gondolin Alpine base 0.5.0 arm64 build
 `54dcf475-f250-58af-9aec-79b62dab0ad1` and the separate pilot Codex login at
 `~/.pi-isle/agent/auth.json`. The host cache and installed dependencies are
@@ -24,6 +25,26 @@ shows the mode. Try `!uname -sm; pwd; ls /sys/class/net`. Expect Linux,
 `/workspace` and `lo`. `/reload` keeps the VM. Session replacement is refused.
 **`/quit` discards the workspace.** No resume or mobile sharing. Patch export
 is available only in the managed Restricted pilot below.
+
+### Verify offline isolation without a login
+
+Disposable and all Restricted launches (including resume and mobile) explicitly
+use Gondolin’s QEMU backend without a network device. Do not rely on older
+pilot copies: [Gondolin 0.15.0’s krun runner](https://github.com/earendil-works/gondolin/blob/main/docs/upgrading.md#krun-without-a-network)
+can provide host networking through an implicit socket device even with only
+`lo` visible. Restart with the updated launcher; `/reload` keeps the original VM.
+Project uses krun with a mediated network device and is not an offline mode.
+
+```sh
+devenv -q shell -- node --test --test-name-pattern 'offline VMs' modules/home/pi/disposable/test.mjs
+```
+
+This boots both offline modes with fictional credentials, checks for the absence
+of virtio-vsock and requires the guest kernel to report no route for an IPv4
+UDP socket without sending a datagram. The runtime also checks devices before
+workspace import. These checks cover the reported regression, not every possible
+network path. Do not switch offline modes back to krun without verifying the
+upstream runner, daemon and SDK safeguards together.
 
 ## Managed Project start
 
@@ -370,7 +391,8 @@ simulated Serve in the terminal test. They do not prove live phone usability.
 
 For `as sandbox disposable`, use a reviewed, stable copy of this prepared
 pilot outside agent-writable checkouts. The command deliberately drops the
-caller's PATH. A private executable wrapper can supply `qemu-img`:
+caller's PATH. A private executable wrapper can supply `qemu-img` and
+`qemu-system-aarch64`:
 
 ```sh
 #!/bin/sh
