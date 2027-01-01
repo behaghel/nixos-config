@@ -126,6 +126,7 @@ combine (pkgs.runCommand "agent-session-integration-tests"
       agentSession = {
         harness = "pi";
         peer = { enable = true; defaultGroup = "agent-tooling"; };
+        pullRequests.babysitting = "offer";
       };
     }];
   }).config.env.AGENT_SESSION_CONFIG;
@@ -154,7 +155,9 @@ combine (pkgs.runCommand "agent-session-integration-tests"
     cp ${../marketplace/plugins/devenv-workflow/pi/session-activity.ts} marketplace/plugins/devenv-workflow/pi/session-activity.ts
     node --input-type=module - <<'JS'
     import { readFileSync } from "node:fs";
-    const { harness, peer } = JSON.parse(readFileSync(process.env.PEER_CONFIG, "utf8"));
+    const { harness, peer, pullRequests } = JSON.parse(readFileSync(process.env.PEER_CONFIG, "utf8"));
+    if (pullRequests.babysitting !== "offer" || JSON.parse(readFileSync(process.env.NO_HOOKS_CONFIG, "utf8")).pullRequests.babysitting !== null)
+      throw new Error("PR babysitting defaults module wiring failed");
     if (harness !== "pi" || peer.enable !== true || peer.defaultGroup !== "agent-tooling")
       throw new Error("Peer defaults module wiring failed");
     for (const [variable, expected, hook] of [

@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { stripVTControlCharacters } from "node:util";
 import { accessSync, constants, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { personalPeer } from "./preferences.ts";
 import { homedir } from "node:os";
@@ -54,9 +56,39 @@ function hasPersonalLauncher(cwd: string) {
 	});
 }
 
+function plainPi(config: AgentSessionConfig, session: SessionMetadata) {
+	return !session.execution && config.harness === "pi" && config.agent_command.length === 1 && config.agent_command[0] === "pi";
+}
+
+export function prDiagnostic(config: AgentSessionConfig, session: SessionMetadata) {
+	const mode = config.pullRequests?.babysitting;
+	if (!mode || !plainPi(config, session)) return;
+	return `PR babysitting: ${mode} (repository); check /pr auto in Pi for the effective setting`;
+}
+
+// Probe only trusted, opted-in launches. Unknown extension flags can prevent Pi
+// from starting. Never retry a real session or execute Pi from doctor.
+function prArguments(config: AgentSessionConfig, session: SessionMetadata, environment: NodeJS.ProcessEnv, verbose?: boolean): string[] {
+	const mode = config.pullRequests?.babysitting;
+	if (!mode) return [];
+	if (verbose) process.stderr.write(`${prDiagnostic(config, session)}\n`);
+	const skip = (reason: string) => {
+		process.stderr.write(`PR babysitting unavailable: ${reason}. Leaving Pi preferences unchanged.\n`);
+		return [];
+	};
+	if (!trustedWorktree(session.worktreePath)) return skip("no saved Pi trust for this worktree");
+	const help = spawnSync("pi", ["--offline", "--help"], {
+		cwd: session.worktreePath, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10000,
+	});
+	if (help.status !== 0 || !/^\s*--pr-auto\s+<value>(?:\s|$)/m.test(stripVTControlCharacters(help.stdout))) {
+		return skip("could not confirm --pr-auto support; check your pi-prs installation");
+	}
+	return ["--pr-auto", mode];
+}
+
 // Read-only: doctor and the actual launch must describe the same decision.
 function peerPlan(config: AgentSessionConfig, session: SessionMetadata, options: LaunchOptions) {
-	if (session.execution || config.harness !== "pi" || config.agent_command.length !== 1 || config.agent_command[0] !== "pi") {
+	if (!plainPi(config, session)) {
 		return { mode: "excluded", summary: "Peers: not managed for this execution target" } as const;
 	}
 	const choice = peerChoice(config, session, options);
@@ -65,7 +97,8 @@ function peerPlan(config: AgentSessionConfig, session: SessionMetadata, options:
 	const groupSource = choice.group ? choice.source : group ? "repository" : "built-in";
 	const summary = `Peers: on (${choice.source}); group: ${group ?? "clone"} (${groupSource})`;
 	const unavailable = (reason: string) => ({ mode: "unavailable", summary, reason } as const);
-	if (choice.legacy && !group) return hasPersonalLauncher(session.worktreePath)
+	// The legacy wrapper accepts only conversation selectors, not extension flags.
+	if (choice.legacy && !group && !config.pullRequests?.babysitting) return hasPersonalLauncher(session.worktreePath)
 		? { mode: "legacy", summary } as const : unavailable("pi-peers not found on PATH");
 	if (!trustedWorktree(session.worktreePath)) return unavailable("no saved Pi trust for this worktree");
 	const entry = remoteExtension();
@@ -93,11 +126,13 @@ export function interactiveLaunch(config: AgentSessionConfig, session: SessionMe
 	delete environment.PI_CONTRIBUTION_FD;
 	delete environment.REMOTE_PI_HOME;
 	delete environment.REMOTE_PI_DIRECT_CONFIG;
-	if (plan.mode === "off") return { ...plain, environment };
+	const launchArgs = [...args, ...prArguments(config, session, environment, options.verbose)];
+	const withoutPeers = { command: ["pi", ...launchArgs], environment };
+	if (plan.mode === "off") return withoutPeers;
 
 	const skip = (reason: string) => {
-		process.stderr.write(`Peer collaboration unavailable: ${reason}. Starting plain Pi.\n`);
-		return { command: plain.command, environment };
+		process.stderr.write(`Peer collaboration unavailable: ${reason}. Starting Pi without peers.\n`);
+		return withoutPeers;
 	};
 	if (plan.mode === "unavailable") return skip(plan.reason);
 	const { home, entry } = plan;
@@ -106,6 +141,6 @@ export function interactiveLaunch(config: AgentSessionConfig, session: SessionMe
 	environment.REMOTE_PI_HOME = home;
 	environment.REMOTE_PI_DIRECT_CONFIG = JSON.stringify({ agent_name: session.slug, auto_start_relay: false });
 	// Restore peer tools even when the resumed transcript previously disabled them.
-	const command = ["pi", "-e", entry, "--tools", "+list_peers,+agent_send,+agent_request", ...args, "/remote-pi"];
+	const command = ["pi", "-e", entry, "--tools", "+list_peers,+agent_send,+agent_request", ...launchArgs, "/remote-pi"];
 	return { command, environment };
 }

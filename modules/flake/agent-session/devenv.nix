@@ -10,7 +10,7 @@ let
     version = 1;
     worktree_root = cfg.worktreeRoot;
     agent_command = cfg.agentCommand;
-    inherit (cfg) harness peer;
+    inherit (cfg) harness peer pullRequests;
     prepare_command = cfg.prepareCommand;
     local_links = cfg.localLinks;
     disposable_paths = cfg.disposablePaths;
@@ -99,6 +99,12 @@ in
       type = lib.types.enum [ "pi" ];
       default = "pi";
       description = "Harness for managed session capabilities. Custom agent commands are launched unchanged.";
+    };
+
+    pullRequests.babysitting = lib.mkOption {
+      type = lib.types.nullOr (lib.types.enum [ "on" "offer" "off" ]);
+      default = null;
+      description = "Default for verified PR creations in this repository. Null leaves the harness preferences unchanged.";
     };
 
     peer.enable = lib.mkOption {
