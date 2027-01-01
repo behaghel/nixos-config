@@ -7,6 +7,8 @@ inputs:
     inputs:
       nixpkgs:
         follows: nixpkgs
+  mcp-nixos:
+    url: github:utensils/mcp-nixos/6a517811658c21f97bd7703b35546085117fc310
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
   pre-commit-hooks:

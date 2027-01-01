@@ -1,4 +1,4 @@
-{ pkgs, lib, ... }:
+{ pkgs, lib, inputs, ... }:
 let
   isLinux = pkgs.stdenv.isLinux;
   giTypelibPath = pkgs.lib.makeSearchPath "lib/girepository-1.0" (
@@ -68,6 +68,7 @@ in
   packages = with pkgs; [
     bats
     just
+    inputs.mcp-nixos.packages.${pkgs.stdenv.hostPlatform.system}.mcp-nixos
     nixd
   ] ++ trayDevPackages;
 
