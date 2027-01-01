@@ -42,6 +42,7 @@ class CheckTests(unittest.TestCase):
     @patch('subprocess.call', return_value=0)
     def test_changed_includes_capabilities_and_shared_fixture(self, run):
         for path in (b'tests/agent-session-arguments.test.ts',
+                     b'tests/agent-session-eligibility.test.ts',
                      b'tests/agent-session-git.test.ts',
                      b'tests/agent-session-inactivity.test.ts',
                      b'tests/agent-session-ownership.test.ts',

@@ -5516,12 +5516,15 @@ write(JSON.stringify({before, during, resized, after: chunks.slice(start).join('
 
 	function setup(slugs = ["human"]) {
 		const fixture = createRepositoryFixture();
-		if (!slugs.length) writeConfig(fixture.checkout, "true");
-		for (const slug of slugs) { startManagedSession(fixture, slug); backdateSession(fixture, slug); }
+		writeConfig(fixture.checkout, "true");
+		for (const slug of slugs) { prepareFinishSession(fixture, slug); backdateSession(fixture, slug); }
 		const args = ["batch", "finish", "--inactive-for", "7d"];
 		const preview = runCli(fixture.checkout, [...args, "--dry-run", "--json"]);
 		if (preview.status !== 0) throw new Error(preview.stderr);
-		return { ...fixture, args, receipt: JSON.parse(preview.stdout).receipt };
+		const { resources, receipt } = JSON.parse(preview.stdout);
+		expect(resources.map(({ slug, reason }: { slug: string; reason: string }) => [slug, reason]))
+			.toEqual(slugs.map(slug => [slug, "eligible"]));
+		return { ...fixture, args, receipt };
 	}
 
 	it("shows mixed confirmed, refused and uncertain outcomes and retains original native failure evidence", () => {
