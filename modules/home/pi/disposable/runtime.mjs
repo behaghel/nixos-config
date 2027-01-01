@@ -96,12 +96,16 @@ export async function open({ image, models, model, source, quitReview, mobile, s
   if (project && (source || quitReview || mobile || state)) throw Error('Incompatible Project options');
   const profile = project ? 'Project' : state?.files ? 'Resumed Restricted' : source ? 'Restricted' : 'Disposable';
   const revision = source ? ` · ${source.commit.slice(0, 12)}` : '';
-  const status = `${profile} · Linux · guest offline${revision} · ${project ? 'LIVE worktree' : quitReview ? 'review on quit' : 'discarded on exit'}`;
-  const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: false },
+  const access = project ? 'public HTTP/S · LIVE worktree'
+    : `guest offline${revision} · ${quitReview ? 'review on quit' : 'discarded on exit'}`;
+  const status = `${profile} · Linux · ${access}`;
+  const network = project ? (await import('./network.mjs')).projectNetwork() : {};
+  const vm = await VM.create({ sandbox: { imagePath: image, vmm: 'krun', netEnabled: !!project }, ...network,
     vfs: project ? await projectMount(project) : null, cpus: 1, memory: '512M', startTimeoutMs: 20000, sessionLabel: `Pi ${profile}` });
   try {
     const workspace = project ? 'test -d /workspace' : 'mkdir /workspace';
-    const ready = await vm.exec(`set -e; test "$(ls /sys/class/net)" = lo; ${workspace}; uname -sm`);
+    const interfaces = project ? 'eth0\nlo' : 'lo';
+    const ready = await vm.exec(`set -e; test "$(ls -1 /sys/class/net)" = "${interfaces}"; ${workspace}; uname -sm`);
     if (ready.exitCode || ready.stdout.trim() !== 'Linux aarch64') throw Error('Guest preflight failed');
     if (source) {
       const { importSnapshot } = await import('./snapshot.mjs');
@@ -146,7 +150,7 @@ export async function open({ image, models, model, source, quitReview, mobile, s
       cwd: process.cwd(), agentDir, settingsManager, extensionFactories: [{ name: `gondolin-${profile.toLowerCase()}`, factory: controls }],
       noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true,
       appendSystemPrompt: [],
-      systemPrompt: project ? 'You are in an offline Project Linux VM. /workspace is the managed worktree root. Changes write through to the host immediately. No Git, links or dotfiles. Other guest files are temporary.' : `You are a coding agent in a ${profile.toLowerCase()} Linux VM. Work in ${cwd}.${source ? ` The files are a copy of commit ${source.commit}, without Git history.` : ''} No guest network or host mounts. Files are discarded on exit.`,
+      systemPrompt: project ? 'You are in a Project Linux VM with public HTTP and HTTPS access. Do not send private data. /workspace is the managed worktree root. Changes write through to the host immediately. No Git, links or dotfiles. Other guest files are temporary.' : `You are a coding agent in a ${profile.toLowerCase()} Linux VM. Work in ${cwd}.${source ? ` The files are a copy of commit ${source.commit}, without Git history.` : ''} No guest network or host mounts. Files are discarded on exit.`,
     });
     await resourceLoader.reload();
     const loaded = resourceLoader.getExtensions();

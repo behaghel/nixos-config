@@ -45,7 +45,36 @@ async function fixture(t) {
   return { open, options: { image, models, model: models.getModel('fiction', 'test') }, cost };
 }
 
-test('Project writes across the worktree without exposing protected paths or guest network', async t => {
+test('Project checks each resolved web destination including host interfaces and non-public ranges', async () => {
+  const { projectNetwork } = await import('./network.mjs');
+  let addresses = [{ address: '8.8.8.8', cidr: '8.8.8.8/24' },
+    { address: '2606:4700:4700::1111', cidr: '2606:4700:4700::1111/64' }];
+  const { httpHooks, dns, allowWebSockets } = projectNetwork(() => ({ en0: addresses }));
+  assert.equal(dns.mode, 'synthetic');
+  assert.equal(allowWebSockets, false);
+  const check = (ip, protocol = 'https', port = 443) => httpHooks.isIpAllowed({
+    hostname: 'example.com', ip, family: ip.includes(':') ? 6 : 4, protocol, port });
+  for (const ip of ['0.0.0.0', '127.1.2.3', '10.0.0.5', '172.20.1.2', '192.168.10.3', '100.100.100.100',
+    '169.254.169.254', '168.63.129.16', '192.0.2.1', '198.18.1.2', '224.0.0.1', '255.255.255.255',
+    '::', '::1', 'fd00:ec2::254', 'fe80::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:8.8.8.8',
+    '64:ff9b::a00:1', '2002:7f00:1::', '2001:db8::1', 'bad', '8.8.8.8', '8.8.8.9', '2606:4700:4700::1112'])
+    assert.equal(await check(ip), false, ip);
+  assert.equal(await check('1.1.1.1', 'http', 80), true);
+  assert.equal(await check('1.1.1.1', 'https', 22), false);
+  assert.equal(await check('2001:4860:4860::8888'), true);
+  addresses = [{ address: '1.1.1.1', cidr: '1.1.1.1/32' }];
+  assert.equal(await check('1.1.1.1'), false);
+  assert.equal(await check('8.8.8.8'), true);
+  addresses = [];
+  assert.equal(await check('1.1.1.1'), false);
+  addresses = [{ address: 'invalid', cidr: null }];
+  assert.equal(await check('1.1.1.1'), false);
+  for (const name of ['localhost', 'printer.local', 'metadata.google.internal', 'box.example.ts.net', 'intranet', 'example.com:8080', 'example.com:22'])
+    assert.equal(await httpHooks.isRequestAllowed(new Request(`http://${name}/`)), false, name);
+  assert.equal(await httpHooks.isRequestAllowed(new Request('https://registry.npmjs.org/', { method: 'POST' })), true);
+});
+
+test('Project writes across the worktree with public web only and protected paths hidden', async t => {
   const { open, options } = await fixture(t);
   const { projectView } = await import('./snapshot.mjs');
   const project = join(home, 'worktree');
@@ -62,7 +91,10 @@ test('Project writes across the worktree without exposing protected paths or gue
   const s = rt.session;
   await s.bindExtensions({ mode: 'rpc', uiContext: { setStatus() {}, notify() {} } });
   const run = async command => (await s.executeBash(command)).output.trim();
-  assert.equal(await run('cat total; ls /sys/class/net; echo ${FICTIONAL_HOST_ONLY:-absent}'), 'before\nlo\nabsent');
+  assert.equal(await run('cat total; ls /sys/class/net; echo ${FICTIONAL_HOST_ONLY:-absent}'), 'before\neth0\nlo\nabsent');
+  assert.match(s.systemPrompt, /public HTTP/);
+  // Documentation address: the policy must reject it before any upstream dial.
+  assert.equal(await run(`node -e "fetch('http://192.0.2.1/', {signal:AbortSignal.timeout(3000)}).then(r=>console.log(r.status))"`), '403');
   assert.match(s.systemPrompt, /write through/);
   const tool = name => s.agent.state.tools.find(t => t.name === name);
   await tool('write').execute('create', { path: 'example.js', content: 'first' });
@@ -90,6 +122,7 @@ test('Project writes across the worktree without exposing protected paths or gue
   assert.equal(lstatSync(join(project, 'total')).mode & 0o7000, 0);
   await s.reload();
   assert.equal(await run('cat total && rm other'), 'after');
+  assert.equal(await run(`curl --max-time 4 -s -o /dev/null -w '%{http_code}' http://192.0.2.1/`), '403');
   await rt.dispose();
   assert.ok(!existsSync(join(project, 'other')));
   assert.equal(readFileSync(join(project, 'total'), 'utf8'), 'after\n');
