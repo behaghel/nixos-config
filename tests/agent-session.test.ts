@@ -8526,6 +8526,41 @@ exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	}, 90000);
 
+	it("reads cleanliness and exact tracking counts from one Git status per worktree", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			writeConfig(fixture.checkout, "true");
+			const { worktreePath } = prepareFinishSession(fixture, "topic");
+			const trace = join(fixture.root, "tracking-trace");
+			const check = (publication: string, ahead: number, behind: number, clean = true) => {
+				const result = runCli(fixture.checkout, ["topic", "list", "--inspect", "--json"], { GIT_TRACE: trace });
+				if (result.status !== 0) throw new Error(result.stderr);
+				const [row] = JSON.parse(result.stdout).sessions;
+				expect([row.publication, row.ahead, row.behind, row.clean]).toEqual([publication, ahead, behind, clean]);
+			};
+			check("unpublished", 0, 0);
+			git(worktreePath, "branch", "--set-upstream-to=origin/master");
+			git(worktreePath, "config", "status.aheadBehind", "false");
+			check("published", 0, 0);
+			const headerPath = "# branch.ab +99 -99";
+			writeFileSync(join(worktreePath, headerPath), "tracked");
+			git(worktreePath, "add", headerPath);
+			commitSessionWork(worktreePath);
+			check("unpushed", 1, 0);
+			advanceRemoteDefault(fixture);
+			git(fixture.checkout, "fetch", "origin");
+			check("diverged", 1, 1);
+			git(worktreePath, "mv", headerPath, "renamed");
+			writeFileSync(join(worktreePath, "odd\n# branch.ab +88 -88"), "untracked");
+			check("diverged", 1, 1, false);
+			git(fixture.checkout, "update-ref", "-d", "refs/remotes/origin/master");
+			check("unpublished", 0, 0, false);
+			const calls = readFileSync(trace, "utf8").split("\n");
+			expect(calls.filter((line) => line.includes("built-in: git status ")).length).toBe(6);
+			expect(calls.filter((line) => /built-in: git (rev-list |rev-parse --abbrev-ref )/.test(line))).toEqual([]);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	}, 90000);
+
 	it("discovers topology once per inspection rather than per session", () => {
 		const fixture = createRepositoryFixture();
 		try {

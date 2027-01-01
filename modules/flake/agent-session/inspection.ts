@@ -4,7 +4,6 @@ import { Worker } from "node:worker_threads";
 import { assertReviewSource, pullRequestSummary } from "./github.ts";
 import { sessionCommand } from "./arguments.ts";
 import {
-	countRevisionRange,
 	commonGitDirectory,
 	git,
 	gitRaw,
@@ -135,6 +134,31 @@ export function sessionBaseBranch(metadata: SessionMetadata, defaultBranch = met
 	return metadata.pr?.baseBranch ?? defaultBranch;
 }
 
+function trackingStatus(worktree: string, branch: string) {
+	const output = gitRaw(worktree, ["--no-optional-locks", "status", "--porcelain=v2", "-z",
+		"--branch", "--ahead-behind", "--untracked-files=all"]);
+	let head: string | undefined;
+	let counts: RegExpMatchArray | null = null;
+	let clean = true;
+	// Only the leading headers are metadata. A rename's second path can
+	// look exactly like a header, so stop at the first changed entry.
+	for (const field of output.split("\0")) {
+		if (!field) break;
+		if (!field.startsWith("# ")) { clean = false; break; }
+		if (field.startsWith("# branch.head ")) head = field.slice("# branch.head ".length);
+		if (field.startsWith("# branch.ab ")) {
+			counts = field.match(/^# branch\.ab \+(\d+) -(\d+)$/);
+			if (!counts) throw new CliError("Git did not report exact upstream counts.");
+		}
+	}
+	if (head !== branch) throw new CliError("Session branch changed during inspection.");
+	// Git omits branch.ab for both unconfigured and gone upstreams.
+	const ahead = Number(counts?.[1] ?? 0), behind = Number(counts?.[2] ?? 0);
+	const publication: SessionStatus["publication"] = !counts ? "unpublished"
+		: ahead && behind ? "diverged" : ahead ? "unpushed" : behind ? "behind" : "published";
+	return { clean, publication, ahead, behind };
+}
+
 export function inspectSession(
 	metadata: SessionMetadata,
 	defaultBranch = metadata.defaultBranch,
@@ -196,13 +220,7 @@ export function inspectSession(
 	}
 
 	const branch = actualBranch.stdout;
-	const clean =
-		git(metadata.worktreePath, [
-			"--no-optional-locks",
-			"status",
-			"--porcelain",
-			"--untracked-files=all",
-		]) === "";
+	const { clean, publication, ahead, behind } = trackingStatus(metadata.worktreePath, branch);
 	const fresh =
 		run(
 			"git",
@@ -214,32 +232,6 @@ export function inspectSession(
 			],
 			metadata.worktreePath,
 		).status === 0;
-	const upstream = run(
-		"git",
-		["rev-parse", "--abbrev-ref", `${branch}@{upstream}`],
-		metadata.worktreePath,
-	);
-	let publication: SessionStatus["publication"] = "unpublished";
-	let ahead = 0;
-	let behind = 0;
-	if (upstream.status === 0) {
-		ahead = countRevisionRange(
-			metadata.worktreePath,
-			`${upstream.stdout}..HEAD`,
-		);
-		behind = countRevisionRange(
-			metadata.worktreePath,
-			`HEAD..${upstream.stdout}`,
-		);
-		publication =
-			ahead > 0 && behind > 0
-				? "diverged"
-				: ahead > 0
-					? "unpushed"
-					: behind > 0
-						? "behind"
-						: "published";
-	}
 	const state = !clean
 		? fresh
 			? "dirty"
