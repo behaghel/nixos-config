@@ -15,6 +15,7 @@
       "pi-relative-paths"
       "shell-module"
       "tmux-recovery"
+      "user-trust"
       "workon-herdr"
       "yknotify-context"
       "zsh-direnv-completion"
