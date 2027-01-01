@@ -23,6 +23,7 @@ import {
 } from "./git.ts";
 import { validDisposablePath, validGeneratedLink } from "./artifacts.ts";
 import { CliError, run } from "./runtime.ts";
+import { validExecution } from "./sandbox.ts";
 import { validPullRequest } from "./github.ts";
 import type {
 	AgentSessionConfig,
@@ -263,11 +264,9 @@ function readSessionMetadata(root: string, slug: string, primary: string, path =
 	}
 	const metadata = value as Partial<SessionMetadata>;
 	if (
-		(metadata.version !== 1 && metadata.version !== 2 && metadata.version !== 3 && metadata.version !== 4) ||
-		(metadata.version === 4 ? (
-			(metadata.execution?.profile !== "restricted" && metadata.execution?.profile !== "project") || metadata.pr !== undefined || metadata.initialBranchOwned !== true ||
-			typeof metadata.execution.harness !== "string" || !metadata.execution.harness.trim() ||
-			typeof metadata.execution.executable !== "string" || !isAbsolute(metadata.execution.executable) || metadata.execution.executable.includes("\0")
+		(metadata.version !== 1 && metadata.version !== 2 && metadata.version !== 3 && metadata.version !== 4 && metadata.version !== 5) ||
+		(metadata.version >= 4 ? (
+			!validExecution(metadata.version, metadata.execution) || metadata.pr !== undefined || metadata.initialBranchOwned !== true
 		) : metadata.execution !== undefined) ||
 		(metadata.version >= 3 && (!validSessionId(metadata.sessionId) || !Array.isArray(metadata.branches) || typeof metadata.initialBranchOwned !== "boolean")) ||
 		(metadata.version < 3 && metadata.branches !== undefined) ||
@@ -368,7 +367,7 @@ export function beginSessionActivity(root: string, slug: string, launch?: Sessio
 	const binding = withOperationLock(root, "activity-start", () => {
 		const metadata = readMetadata(root, slug);
 		// Check under the same lock as the activity claim, not just at argument parsing.
-		if (!launch && metadata.execution) throw new CliError(`${metadata.execution.profile === "project" ? "Project" : "Restricted"} sessions do not support host run.`);
+		if (!launch && metadata.execution) throw new CliError(`${(metadata.execution.mode ?? metadata.execution.profile) === "project" ? "Project" : "Restricted"} sessions do not support host run.`);
 		if (launch && (launch.sessionId !== metadata.sessionId || launch.worktreePath !== metadata.worktreePath ||
 			launch.createdAt !== metadata.createdAt || JSON.stringify(launch.execution) !== JSON.stringify(metadata.execution)))
 			throw new CliError("Managed execution binding changed before launch.");

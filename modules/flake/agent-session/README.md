@@ -124,6 +124,41 @@ cannot attest that an arbitrary executable enforces these guarantees. Never
 register a normal agent executable here. There is no project configuration,
 peer substitution or fallback. The launcher's exit status is propagated.
 
+### Select a managed execution profile
+
+`as audit start --profile review` starts a fresh assignment using the operator's
+`review` entry in the same `sandbox.json`. For example:
+
+```json
+{
+  "harness": "pi",
+  "profiles": {
+    "review": { "mode": "restricted", "harness": "pi", "executable": "/trusted/bin/pi-review" },
+    "edit": { "mode": "project", "harness": "pi", "executable": "/trusted/bin/pi-edit" }
+  }
+}
+```
+
+A profile selects its mode, including **live writes** for Project. Add
+`--sandbox restricted` to insist on a snapshot. A mismatch fails before
+allocation. Names are case-sensitive, 1–64 ASCII letters, digits, `_` or `-`,
+starting with a letter or digit. The entry must match both the operator harness
+and the configured single-command agent. No repository defaults or permission
+grants are read. Mode-only starts still use the separate maps below.
+
+Each executable implements one fixed profile using the managed adapter contract
+below. No profile name or policy arguments are passed to it. Use immutable,
+trusted launchers **and dependencies**, including provider configuration.
+`as audit list --inspect --json` shows the recorded binding, not proof of
+enforcement. Version 5 records the name, mode, harness, absolute path and SHA-256
+of the launcher file. Launch and resume recheck them; missing or changed bindings
+block continuation. This detects launcher changes, not changes to imported code,
+external settings or concurrent replacement. Older clients reject version 5;
+update the CLI and adapter together. Version 4 stays readable by the new CLI.
+
+Try `devenv -q shell -- bash tests/demo-managed-restricted.sh` in this repository
+for a temporary recording adapter, not a VM or model call.
+
 ### Managed Restricted execution
 
 `as audit start --sandbox restricted` requires a fresh slug. Use `as audit launch`

@@ -19,7 +19,7 @@ const commandOptions: Record<string, string[]> = {
 	repair: presentationOptions,
 	create: ["--dry-run", "--json", "--fresh-branch", ...prOptions, ...presentationOptions],
 	"start-sandbox": ["restricted", "project"],
-	start: ["--sandbox", "--no-agent", ...prOptions, ...presentationOptions],
+	start: ["--sandbox", "--profile", "--no-agent", ...prOptions, ...presentationOptions],
 	list: ["--inspect", "--json", "--refresh", ...presentationOptions],
 	doctor: ["--json", ...presentationOptions],
 	"global-sandbox": ["disposable"],
@@ -116,7 +116,7 @@ _agent_session() {
       fi
       return
     fi
-    if [[ $action == create || $action == start ]] && [[ \${COMP_WORDS[COMP_CWORD-1]-} == --pr ]]; then
+    if [[ $action == create || $action == start ]] && [[ \${COMP_WORDS[COMP_CWORD-1]-} == --pr || \${COMP_WORDS[COMP_CWORD-1]-} == --profile ]]; then
       COMPREPLY=(); return
     fi
     scope="options:$action"
@@ -167,7 +167,7 @@ else
     _normal
     return
   fi
-  if [[ $action == create || $action == start ]] && [[ $words[$(( CURRENT - 1 ))] == --pr ]]; then
+  if [[ $action == create || $action == start ]] && [[ $words[$(( CURRENT - 1 ))] == --pr || $words[$(( CURRENT - 1 ))] == --profile ]]; then
     _message 'PR number or URL'
     return
   fi
@@ -218,7 +218,7 @@ function __agent_session_candidates
       __fish_complete_subcommand --fcs-skip=3
       return
     end
-    if contains -- "$words[$action_index]" create start; and test "$words[-1]" = --pr
+    if contains -- "$words[$action_index]" create start; and contains -- "$words[-1]" --pr --profile
       return
     end
     set scope "options:$words[$action_index]"

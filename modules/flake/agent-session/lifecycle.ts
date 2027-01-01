@@ -59,7 +59,7 @@ import {
 	type InspectionProgress,
 	run,
 } from "./runtime.ts";
-import type { ManagedProfile, AgentSessionConfig, SessionMetadata, BranchOwnership, ProgressReporter, PullRequestSelection, PullRequestMetadata, PresentationOptions } from "./types.ts";
+import type { ExecutionSelection, AgentSessionConfig, SessionMetadata, BranchOwnership, ProgressReporter, PullRequestSelection, PullRequestMetadata, PresentationOptions } from "./types.ts";
 
 function linkLocalFiles(root: string, worktree: string, paths: string[]): void {
 	for (const relativePath of paths) {
@@ -121,7 +121,9 @@ function launchAgent(
 	for (const warning of warnings) process.stderr.write(`${cleanupDiagnostic(warning)}\n`);
 	const agentStatus = withSessionActivity(root, metadata, () => {
 		if (metadata.execution) {
-			process.stderr.write(`${metadata.execution.profile === "project" ? "Project" : "Restricted"} · host run disabled\n`);
+			const { mode, profile } = metadata.execution;
+			const label = (mode ?? profile) === "project" ? "Project" : "Restricted";
+			process.stderr.write(`${label}${mode ? ` · profile ${profile}` : ""} · host run disabled\n`);
 			return launchManaged(config, metadata, action);
 		}
 		const agent = action === "launch" ? config : preferredAgent(config);
@@ -481,12 +483,12 @@ function createSession(
 	trustPr = false,
 	verbose = false,
 	freshBranch = false,
-	sandbox?: ManagedProfile,
+	executionChoice?: ExecutionSelection,
 ): { config: AgentSessionConfig; metadata: SessionMetadata } {
 	validateSlug(slug);
 	assertPrimaryCheckout(root);
 	const config = loadConfig(root);
-	const execution = sandbox ? managedExecution(config, sandbox) : undefined;
+	const execution = executionChoice ? managedExecution(config, executionChoice) : undefined;
 	ensureClean(root);
 	const parentSessionId = creationParentSessionId(root);
 	// Never redirect a sandboxed resume to the creating agent's host conversation.
@@ -648,8 +650,8 @@ function createSession(
 		});
 
 		const metadata: SessionMetadata = {
-			// Older launchers reject v4 rather than ignoring an execution requirement.
-			version: execution ? 4 : 3,
+			// Older launchers must not treat a named profile as a mode-only binding.
+			version: execution?.mode ? 5 : execution ? 4 : 3,
 			...(execution ? { execution } : {}),
 			sessionId,
 			parentSessionId,
@@ -698,9 +700,9 @@ function createSession(
 
 function prepareSession(
 	root: string, slug: string, report: ProgressReporter, json: boolean,
-	selection?: PullRequestSelection, trustPr = false, verbose = false, freshBranch = false, sandbox?: ManagedProfile,
+	selection?: PullRequestSelection, trustPr = false, verbose = false, freshBranch = false, executionChoice?: ExecutionSelection,
 ): { config: AgentSessionConfig; metadata: SessionMetadata; reused: boolean } {
-	if (sandbox && (selection || sessionRecordExists(root, slug)))
+	if (executionChoice && (selection || sessionRecordExists(root, slug)))
 		throw new CliError("Sandboxed execution requires a fresh session; existing sessions cannot be converted.");
 	if (selection && sessionRecordExists(root, slug)) {
 		return runPhase(report, "session-reuse", () => {
@@ -721,7 +723,7 @@ function prepareSession(
 	if (selection && !trustPr && !process.stdin.isTTY) {
 		throw new CliError("PR execution requires explicit trust. Inspect the PR and re-run with --trust-pr.");
 	}
-	return { ...createSession(root, slug, report, json, selection, trustPr, verbose, freshBranch, sandbox), reused: false };
+	return { ...createSession(root, slug, report, json, selection, trustPr, verbose, freshBranch, executionChoice), reused: false };
 }
 
 function reportCreated(metadata: SessionMetadata, json = false, reused = false, options: PresentationOptions = {}): void {
@@ -765,10 +767,11 @@ export function start(
 	launchConfiguredAgent: boolean,
 	selection?: PullRequestSelection,
 	trustPr = false,
-	options: PresentationOptions & { sandbox?: ManagedProfile } = {},
+	options: PresentationOptions & ExecutionSelection = {},
 ): number {
 	const prepared = withPreparation("start", slug, false, options, (report) => withOperationLock(root, "start", () =>
-		prepareSession(root, slug, report, false, selection, trustPr, options.verbose, false, options.sandbox),
+		prepareSession(root, slug, report, false, selection, trustPr, options.verbose, false,
+			options.sandbox || options.profile ? options : undefined),
 	));
 	if (launchConfiguredAgent) {
 		return launchAgent(root, prepared.config, prepared.metadata, "start", [], options);
