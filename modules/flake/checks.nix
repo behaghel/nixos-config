@@ -1,7 +1,8 @@
-{ inputs, config, ... }:
+{ inputs, ... }:
 {
   perSystem = { pkgs, lib, ... }: {
     checks = lib.genAttrs [
+      "activation-receipt"
       "agent-session"
       "aws-session-once"
       "file-associations"
@@ -24,7 +25,6 @@
     ]
       (name: lib.callPackageWith {
         inherit pkgs lib inputs;
-        receiptPolicy = config.homeActivation.receipt;
       } (../../tests + "/${name}.nix") { });
   };
 }

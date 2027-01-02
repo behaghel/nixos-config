@@ -10,7 +10,7 @@ Keep edits on the session's `agent/` branch or a task-specific `feat/`, `fix/`,
 unavailable, stop and ask. Delivery and activation policy remain below.
 
 ## Project Structure & Module Organization
-- `flake.nix`/`flake.lock`: Flake entry and inputs (nixos-unified autowiring).
+- `flake.nix`/`flake.lock`: Explicit flake-parts imports and pinned inputs.
 - `modules/`: Reusable modules
   - `nixos/`, `darwin/`, `home/`, `flake/` (formatter/devshell/templates glue).
 - `configurations/`: Host- or user-specific configs
@@ -35,8 +35,9 @@ unavailable, stop and ask. Delivery and activation policy remain below.
 - Always ask the user before running `nix run` (activation) or otherwise applying the configuration. The user prefers to trigger activation manually. Only proceed without asking if explicit permission was given in the current session.
 - Never run `sudo` commands yourself; ask the user to run them when needed.
 
-## nixos-unified Autowiring
-- `modules/flake/activate-home.nix` defines the default Home Manager app. Deployment receipts are opt-in and disabled in this public checkout. Do not schedule deployment follow-ups here.
+## Public module exports
+- Register public modules in `modules/flake/exports.nix`; paths are not auto-discovered. Keep workstation profiles in the deployment repository.
+- `flakeModules.homeActivation` is for consumers only. This flake has no default activation app and publishes no deployment receipts. Do not schedule deployment follow-ups here.
 
 ## Coding Style & Naming Conventions
 - Indentation: 2 spaces for `.nix` (see `.editorconfig`).
@@ -60,7 +61,7 @@ unavailable, stop and ask. Delivery and activation policy remain below.
 
 ## Security & Configuration Tips
 - Do not commit secrets. Prefer external secret stores (e.g., `password-store`, GPG) and import at runtime.
-- Pin inputs via `flake.lock`; update with `nix run .#update` and review diffs.
+- Pin inputs via `flake.lock`; update with `nix flake update <input>` and review diffs.
 
 ## Launchd Notes (darwin)
 

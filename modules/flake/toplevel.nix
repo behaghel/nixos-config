@@ -1,13 +1,42 @@
-# Top-level flake glue to get our configuration working
-{ inputs, ... }:
-
+{ inputs, lib, ... }:
+let
+  # Only the remaining Linux deployment and its embedded profile require this.
+  specialArgs.flake = { inherit inputs; };
+in
 {
-  imports = [
-    inputs.nixos-unified.flakeModules.default
-    inputs.nixos-unified.flakeModules.autoWire
-  ];
+  flake.nixosConfigurations.mele-hub = inputs.nixpkgs.lib.nixosSystem {
+    inherit specialArgs;
+    modules = [
+      ../../configurations/nixos/mele-hub
+      inputs.home-manager.nixosModules.home-manager
+      {
+        nix.settings.max-jobs = lib.mkDefault "auto";
+        home-manager = {
+          useGlobalPkgs = true;
+          useUserPackages = true;
+          extraSpecialArgs = specialArgs;
+        };
+      }
+    ];
+  };
 
-  perSystem = { self', pkgs, ... }: {
+  flake.darwinConfigurations.example = inputs.nix-darwin.lib.darwinSystem {
+    modules = [
+      ../../configurations/darwin/example.nix
+      inputs.home-manager.darwinModules.home-manager
+      { home-manager.useGlobalPkgs = true; home-manager.useUserPackages = true; }
+    ];
+  };
+
+  perSystem = { pkgs, ... }: {
+    legacyPackages.homeConfigurations.example = inputs.home-manager.lib.homeManagerConfiguration {
+      inherit pkgs;
+      modules = [
+        ../../configurations/home/example.nix
+        { home.homeDirectory = if pkgs.stdenv.isDarwin then "/Users/example" else "/home/example"; }
+      ];
+    };
+
     # For 'nix fmt'. Filter explicitly so accidental `nix fmt foo.py`
     # cannot mangle non-Nix sources.
     formatter = pkgs.writeShellApplication {
@@ -45,24 +74,6 @@
       '';
     };
 
-    # Enables 'nix run' to activate.
-    packages = {
-      default = self'.packages.activate;
-      pass-keychain = import ../home/pass-keychain { inherit pkgs; };
-    };
-
-    # Flake inputs we want to update periodically
-    # Run: `nix run .#update`.
-    nixos-unified = {
-      primary-inputs = [
-        "nixpkgs"
-        "home-manager"
-        "nix-darwin"
-        "nixos-unified"
-        "nix-index-database"
-        # "nixvim"
-        "omnix"
-      ];
-    };
+    packages.pass-keychain = import ../home/pass-keychain { inherit pkgs; };
   };
 }

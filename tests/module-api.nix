@@ -66,6 +66,9 @@ let
   };
 in
 assert lib.hasSuffix "/bin/activate-home" consumer.apps.${system}.default.program;
+assert lib.isDerivation consumer.checks.${system}.activation-receipt;
+assert lib.all builtins.pathExists (builtins.attrValues platform.homeModules);
+assert lib.all builtins.pathExists (builtins.attrValues platform.darwinModules);
 assert home.config.home.username == "fixture";
 assert mac.config.hub.localNetwork.entries == { };
 assert mac.config.fonts.packages != [ ];
