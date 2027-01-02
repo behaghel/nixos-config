@@ -2062,7 +2062,22 @@ devenv -q --profile agent-session-tests build outputs.agent-session-tests
 devenv -q --profile agent-session-tests shell -- bash tests/zsh-direnv-completion.sh
 ```
 
-`check agent-session` requires independently cached argument, batch receipt, eligibility, Git adapter, inactivity, ownership,
+To exercise repository PR defaults with the installed Pi SDK and a trusted
+local `pi-prs` checkout that supports `--pr-auto` and has its dependencies:
+
+```sh
+devenv -q shell -- env PI_OFFLINE=1 PI_PRS_TEST_DIR=/absolute/path/to/pi-prs \
+  node --test tests/agent-session-pr-smoke.test.mjs
+```
+
+This opt-in test uses a disposable Git worktree, the real Pi help probe, and
+Pi's argument parser and SDK in place of an interactive terminal. It checks
+persisted watches through start and resume. Model tool events and GitHub
+responses are synthetic. It neither creates live PRs nor tests a background
+wake. The fixture skips when `PI_PRS_TEST_DIR` is unset.
+
+`check agent-session` requires independently cached argument, batch receipt,
+eligibility, Git adapter, inactivity, ownership,
 presentation, packaged CLI integration and repository adoption tests (including templates).
 Git and CLI tests share fixture code, not writable repositories. Ownership tests
 check ancestry and branch claims without invoking Git or building the CLI.
