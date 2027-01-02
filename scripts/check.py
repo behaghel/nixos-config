@@ -72,6 +72,7 @@ SOURCES = {
                   'modules/home/pass-launchers.nix'),
     'pi-relative-paths': ('modules/home/pi/relative-paths/*',),
     'public-profiles': ('configurations/darwin/*', 'configurations/home/*',
+                        'modules/flake/exports.nix',
                         'modules/flake/activate-home.nix', 'modules/flake/toplevel.nix'),
     'shell-module': ('modules/home/shell/*',),
     'tmux-recovery': ('modules/home/tmux/*', 'tests/tmux-recovery.sh',

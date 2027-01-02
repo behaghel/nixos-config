@@ -9,7 +9,7 @@ in
 assert lib.assertMsg (lib.all (name: !(builtins.hasAttr name self.packages.${system})
   && !(builtins.hasAttr name self.apps.${system})) deploymentNames)
   "Public outputs must not expose deployment commands";
-assert !(inputs ? nixos-unified || self ? nixos-unified);
+assert !(self ? nixos-unified);
 assert builtins.attrNames self.nixosConfigurations == [ "mele-hub" ];
 assert self.nixosConfigurations.mele-hub.config.home-manager.users.hub.home.homeDirectory == "/home/hub";
 assert lib.assertMsg (builtins.attrNames self.darwinConfigurations == [ "example" ])

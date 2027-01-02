@@ -1,6 +1,23 @@
 { pkgs, lib, inputs }:
 let
   platform = inputs.self;
+  # A newly discovered module must be published without a second registration.
+  # Deployment outputs from the same upstream module must stay isolated.
+  probe = inputs.flake-parts.lib.mkFlake {
+    inputs = inputs // {
+      nixos-unified.flakeModules.autoWire = {
+        flake = {
+          homeModules.probe = ../modules/home/me.nix;
+          darwinModules.probe = ../modules/darwin/default.nix;
+          nixosModules.probe = ../modules/nixos/default.nix;
+          nixosConfigurations.unwanted = throw "Deployment leaked from discovery";
+        };
+      };
+    };
+  } {
+    systems = [ ];
+    imports = [ ../modules/flake/exports.nix ];
+  };
   system = pkgs.stdenv.hostPlatform.system;
   # The consumer supplies only its own inputs and a stand-in activation package.
   # In particular, it does not import nixos-unified or the platform's hosts.
@@ -65,6 +82,9 @@ let
     ];
   };
 in
+assert lib.assertMsg (probe.homeModules ? probe && probe.darwinModules ? probe && probe.nixosModules ? probe)
+  "Discovered modules must not require manual registration";
+assert !(probe.nixosConfigurations ? unwanted);
 assert lib.hasSuffix "/bin/activate-home" consumer.apps.${system}.default.program;
 assert lib.isDerivation consumer.checks.${system}.activation-receipt;
 assert lib.all builtins.pathExists (builtins.attrValues platform.homeModules);

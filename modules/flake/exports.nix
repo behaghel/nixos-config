@@ -1,9 +1,12 @@
 # Named consumer imports, independent of host and profile discovery.
 { lib, inputs, ... }:
 let
-  # Explicit names keep helpers from silently becoming public modules.
-  paths = dir: names: lib.genAttrs names (name: dir + "/${name}");
-  files = dir: names: lib.genAttrs names (name: dir + "/${name}.nix");
+  # Run upstream discovery separately: only project module families into the
+  # public flake. No deployment constructors or per-system outputs are needed.
+  discovered = inputs.flake-parts.lib.mkFlake { inherit inputs; } {
+    systems = [ ];
+    imports = [ inputs.nixos-unified.flakeModules.autoWire ];
+  };
   shared = {
     fonts = ../nixos/gui/fonts.nix;
     localNetwork = ../common/local-network.nix;
@@ -18,20 +21,9 @@ in
       homeActivation = ./activate-home.nix;
       nixpkgs = ./nixpkgs.nix;
     };
-    darwinModules = shared // files ../darwin [
-      "default" "homebrew-apps" "open-source-tailscale" "system-defaults"
-      "utm-builder" "zsh-completion-fix"
-    ] // { keyboard = ../darwin/keyboard; };
-    nixosModules = shared // files ../nixos [ "default" "smtp2go" "utm-builder-image" ]
-      // paths ../nixos [ "common" "gui" ];
-    homeModules = files ../home [
-      "darwin-only" "default" "dev" "gpg" "linux-only" "me" "nix-dev" "nix"
-      "pass-launchers" "starship"
-    ] // paths ../home [
-      "alacritty" "dircolors" "direnv" "emacs" "file-associations" "firefox"
-      "ghostty" "git" "hammerspoon" "herdr" "kitty" "mail" "notify" "opencode"
-      "pass-keychain" "password-store" "pi" "shell" "ssh" "texlive" "tmux" "zsh"
-    ];
+    inherit (discovered) homeModules;
+    darwinModules = discovered.darwinModules // shared;
+    nixosModules = discovered.nixosModules // shared;
     overlays = {
       default = lib.composeManyExtensions (import ../../overlays/default.nix { inherit inputs; });
       isync-oauth = import ../../overlays/isync-oauth.nix;

@@ -36,7 +36,7 @@ unavailable, stop and ask. Delivery and activation policy remain below.
 - Never run `sudo` commands yourself; ask the user to run them when needed.
 
 ## Public module exports
-- Register public modules in `modules/flake/exports.nix`; paths are not auto-discovered. Keep workstation profiles in the deployment repository.
+- `modules/flake/exports.nix` uses nixos-unified to discover `foo.nix` and `foo/default.nix` under `modules/{home,darwin,nixos}` only. Keep helpers nested and shared aliases explicit. Keep workstation profiles in the deployment repository.
 - `flakeModules.homeActivation` is for consumers only. This flake has no default activation app and publishes no deployment receipts. Do not schedule deployment follow-ups here.
 
 ## Coding Style & Naming Conventions

@@ -247,9 +247,9 @@ Keep reusable modules in `modules/nixos/` and live host definitions in a separat
 
 ## Workflow
 
-The public flake exports modules and checks, not a default deployment command. Register modules in `modules/flake/exports.nix`; adding a file does not publish it. The remaining Linux system is explicitly assembled in `modules/flake/toplevel.nix` with its embedded Home Manager profile. The profile is no longer a standalone output.
+The public flake uses [nixos-unified discovery](https://nixos-unified.org/guide/autowiring) only for `homeModules`, `darwinModules` and `nixosModules`. A `foo.nix` or `foo/default.nix` directly under `modules/home`, `modules/darwin` or `modules/nixos` publishes `foo` automatically. Keep helpers inside a module directory. Shared aliases, overlays and opt-in integrations are explicit in `modules/flake/exports.nix`.
 
-When upgrading a deployment flake, remove any `platform.inputs.nixos-unified.follows` override. Consumers can still use their own nixos-unified input. Import `platform.flakeModules.homeActivation` only in a deployment flake that provides `packages.<system>.activate`.
+Discovery does not publish hosts, profiles or activation commands. The remaining Linux system and synthetic examples are listed in `modules/flake/toplevel.nix`; the Linux account is embedded in its system only. Import `platform.flakeModules.homeActivation` only in a deployment flake that provides `packages.<system>.activate`. Consumers do not need to import nixos-unified.
 
 ### Hardware tokens
 - [YubiKey setup notes](docs/yubikey.md) – ties the upstream drduh guide into this repo’s GnuPG/SSH configuration.
