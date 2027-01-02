@@ -14,9 +14,16 @@ describe("repository agent-session adoption", () => {
     const ignore = readFileSync(".gitignore", "utf8").split("\n");
     expect(devenv).toMatch(/imports\s*=\s*\[[^\]]*\.\/modules\/flake\/agent-session\/devenv\.nix(?:\s|\])/);
     expect(devenv).toContain("./modules/flake/agent-session/devenv.nix");
-    expect(devenv).toContain("agentSession = {");
-    expect(devenv).toContain("enable = true;");
-    expect(devenv).toContain('agentCommand = [ "pi" ];');
+    const evaluated = spawnSync("nix-instantiate", ["--eval", "--strict", "--json", "--expr",
+      '(import ./devenv.nix { pkgs = {}; lib = {}; inputs = {}; }).agentSession',
+    ], { encoding: "utf8" });
+    expect(evaluated.status).toBe(0);
+    expect(JSON.parse(evaluated.stdout)).toMatchObject({
+      enable: true,
+      harness: "pi",
+      peer: { enable: true, defaultGroup: "nixos-config" },
+      pullRequests: { babysitting: "on" },
+    });
     expect(devenv).toContain("localLinks = [");
     for (const name of [".envrc.local", "devenv.local.nix", "devenv.local.yaml", ".workon-assistant"]) {
       expect(devenv).toContain(`"${name}"`);

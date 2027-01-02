@@ -42,7 +42,12 @@ in
   ];
   agentSession = {
     enable = true;
-    agentCommand = [ "pi" ];
+    harness = "pi";
+    peer = {
+      enable = true;
+      defaultGroup = "nixos-config";
+    };
+    pullRequests.babysitting = "on";
     # Worktree package installations are disposable; other Pi state is not.
     disposablePaths = [ ".devenv" ".pi/npm" ];
     # Keep local settings explicit; do not link credential stores or Pi state.
