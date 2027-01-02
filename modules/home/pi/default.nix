@@ -53,14 +53,6 @@ let
     };
   };
 
-  piPeers = pkgs.writeShellApplication {
-    name = "pi-peers";
-    runtimeInputs = [ pkgs.coreutils pkgs.git pkgs.jq ];
-    text = ''
-      contribution_launcher=( ${pkgs.python3}/bin/python3 -I ${./peer/contribution-launch.py} )
-    '' + builtins.readFile ./peer/pi-peers.sh;
-  };
-
   piLocal = pkgs.writeShellApplication {
     name = "pi-local";
     runtimeInputs = [
@@ -276,8 +268,7 @@ in
 
   config = lib.mkIf cfg.enable {
     home.packages =
-      [ piPeers ]
-      ++ lib.optionals cfg.installPackage [ cfg.package ]
+      lib.optionals cfg.installPackage [ cfg.package ]
       # The upstream managed installer and `pi update` still need Node/npm.
       ++ lib.optionals (!cfg.installPackage || cfg.npm.enable) [ pkgs.nodejs ]
       ++ lib.optionals cfg.local.enable [ piLocal pkgs.ollama ];
@@ -337,6 +328,10 @@ in
     };
 
     home.file = {
+      # An optional personal socket adapter, not a public Pi or peer launcher.
+      ".local/libexec/agent-session/pi-contribution".source = pkgs.writeShellScript "pi-contribution" ''
+        exec ${pkgs.python3}/bin/python3 -I ${./peer/contribution-launch.py} "$@"
+      '';
       ".pi/agent/extensions/tmux-attention.ts".text = tmuxAttentionExtension;
       ".pi/agent/extensions/goto-pr" = lib.mkIf cfg.prWake.enable { source = prWakeExtension; };
       ".pi/agent/extensions/relative-paths".source = relativePathsExtension;

@@ -117,6 +117,17 @@ function installFixtureCLI(fixture: ReturnType<typeof createRepositoryFixture>):
 	return bin;
 }
 
+function installPeerFixture(home: string, checkout: string) {
+	const agent = join(home, ".pi/agent");
+	const pkg = join(home, ".pi/remote-pi-local/agent/npm/node_modules/remote-pi");
+	mkdirSync(agent, { recursive: true });
+	writeFileSync(join(agent, "trust.json"), JSON.stringify({ [realpathSync(checkout)]: true }));
+	mkdirSync(join(pkg, "dist"), { recursive: true });
+	writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "remote-pi", version: "0.7.0" }));
+	writeFileSync(join(pkg, "dist/index.js"), "");
+	return { HOME: home, PI_CODING_AGENT_DIR: agent, XDG_CONFIG_HOME: home };
+}
+
 function createFakeAgent(root: string, logPath: string): string {
 	const fakeAgent = join(root, "fake-agent");
 	writeFileSync(
@@ -321,18 +332,24 @@ describe("creator conversation trees", () => {
 
 	it("resumes peers in the creator worktree with its exact conversation as one argument", () => {
 		const fixture = setup();
+		const home = mkdtempSync("/tmp/as-creator-");
 		try {
 			expect(fixture.createChild().status).toBe(0);
 			const bin = installFixtureCLI(fixture);
 			writeConfig(fixture.checkout, "pi");
-			writeFileSync(join(bin, "pi-peers"), `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@"\n`, { mode: 0o755 });
-			writeFileSync(join(bin, "pi"), "#!/bin/sh\nexit 42\n", { mode: 0o755 });
+			writeFileSync(join(bin, "pi"), `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@"\n`, { mode: 0o755 });
+			writeFileSync(join(bin, "pi-peers"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
 			const result = runCli(fixture.checkout, ["child", "resume"], {
-				PATH: `${bin}:${process.env.PATH}`, AGENT_SESSION_PI_PEERS: "1",
+				...installPeerFixture(home, fixture.checkout), PATH: `${bin}:${process.env.PATH}`, AGENT_SESSION_PI_PEERS: "1",
 			});
-			expect(result.stdout.trim().split("\n")).toEqual([fixture.parent.worktree, "--session", realpathSync(fixture.origin)]);
+			const argv = result.stdout.trim().split("\n");
+			expect(argv[0]).toBe(fixture.parent.worktree);
+			expect(argv.slice(-3)).toEqual(["--session", realpathSync(fixture.origin), "/remote-pi"]);
 			expect(result.status).toBe(0);
-		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+			rmSync(fixture.root, { recursive: true, force: true });
+		}
 	}, 30000);
 
 	it("resumes the exact creator in its parent worktree rather than the newer conversation, and keeps child launch local", () => {
@@ -9591,10 +9608,7 @@ if (process.argv.includes('--help')) {
 			home = mkdtempSync("/tmp/as-pi-");
 			pkg = join(home, ".pi/remote-pi-local/agent/npm/node_modules/remote-pi");
 			agent = join(home, ".pi/agent");
-			mkdirSync(agent, { recursive: true });
-			mkdirSync(join(pkg, "dist"), { recursive: true });
-			writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "remote-pi", version: "0.7.0" }));
-			writeFileSync(join(pkg, "dist/index.js"), "");
+			installPeerFixture(home, home);
 		});
 		afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -9698,7 +9712,9 @@ if (process.argv.includes('--help')) {
 			const first = launch("agent-tooling", "one");
 			expect(launch("agent-tooling", "two").home).toBe(first.home);
 			expect(launch("unrelated", "three").home === first.home).toBe(false);
-			expect(launch(null, "four").home === first.home).toBe(false);
+			const clone = launch(null, "four");
+			expect(clone.home === first.home).toBe(false);
+			expect(launch(null, "other-clone").home === clone.home).toBe(false);
 			expect(launch("agent-tooling", "five", undefined, false).config).toBe(null);
 		}, 30000);
 
@@ -9729,33 +9745,37 @@ if (process.argv.includes('--help')) {
 
 	it("applies the personal Pi peer preference only to plain Pi start and resume", () => {
 		const fixture = createRepositoryFixture();
+		const home = mkdtempSync("/tmp/as-env-");
 		try {
 			const bin = installFixtureCLI(fixture);
-			for (const name of ["pi", "pi-peers"]) {
-				writeFileSync(join(bin, name), `#!/usr/bin/env bash\necho "${name}:$*"\n`, { mode: 0o755 });
-			}
+			writeFileSync(join(bin, "pi-peers"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+			writeFileSync(join(bin, "pi"), `#!/bin/sh\necho "pi:$*"\n`, { mode: 0o755 });
+			const env = installPeerFixture(home, fixture.checkout);
 			writeConfig(fixture.checkout, "pi");
 			const invoke = (slug: string, args: string[], preference = "1") => {
 				const result = runCli(fixture.checkout, [slug, ...args], {
-					PATH: `${bin}:${process.env.PATH}`, AGENT_SESSION_PI_PEERS: preference,
+					...env, PATH: `${bin}:${process.env.PATH}`, AGENT_SESSION_PI_PEERS: preference,
 				});
 				if (result.status !== 0) throw new Error(result.stderr);
 				return result.stdout.trim();
 			};
-			expect(invoke("collaboration", ["start"])).toBe("pi-peers:");
+			expect(invoke("collaboration", ["start"])).toContain(" /remote-pi");
 			expect(invoke("isolated", ["start"], "0")).toBe("pi:");
 			expect(invoke("default", ["start"], "")).toBe("pi:");
 			expect(invoke("collaboration", ["launch"])).toBe("pi:");
-			expect(invoke("collaboration", ["resume"])).toBe("pi-peers:--continue");
+			expect(invoke("collaboration", ["resume"])).toContain(" --continue /remote-pi");
 			expect(invoke("collaboration", ["resume"], "0")).toBe("pi:--continue");
 			expect(invoke("collaboration", ["resume"], "")).toBe("pi:--continue");
-			expect(invoke("prepare", ["start", "--no-agent"])).not.toContain("pi-peers:");
+			expect(invoke("prepare", ["start", "--no-agent"])).not.toContain("/remote-pi");
 			const path = runtimeConfigPath(fixture.checkout);
 			const config = JSON.parse(readFileSync(path, "utf8"));
 			writeFileSync(path, JSON.stringify({ ...config, agent_command: ["pi", "--offline"] }));
 			expect(invoke("custom", ["start"])).toBe("pi:--offline");
 			expect(invoke("custom", ["resume"])).toBe("pi:--offline --continue");
-		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+			rmSync(fixture.root, { recursive: true, force: true });
+		}
 	}, 30000);
 
 	it("reports managed state as human text and stable JSON without fetching by default", () => {

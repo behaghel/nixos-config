@@ -4,7 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { accessSync, constants, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { personalPeer } from "./preferences.ts";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { commonGitDirectory } from "./git.ts";
 import type { AgentSessionConfig, LaunchOptions, SessionMetadata } from "./types.ts";
 
@@ -44,16 +44,27 @@ function peerChoice(config: AgentSessionConfig, session: SessionMetadata, option
 	if (personal === "never") return { enabled: false, source: "personal restriction" };
 	if (config.peer?.enable != null) return { enabled: config.peer.enable, source: "repository" };
 	if (personal) return { enabled: personal === "on", source: "personal" };
-	if (legacy === "1") return { enabled: true, source: "environment", legacy: true };
+	if (legacy === "1") return { enabled: true, source: "environment" };
 	return { enabled: false, source: "built-in" };
 }
 
-function hasPersonalLauncher(cwd: string) {
-	return (process.env.PATH ?? "").split(delimiter).some(dir => {
-		const path = resolve(cwd, dir, "pi-peers");
-		try { accessSync(path, constants.X_OK); return statSync(path).isFile(); }
-		catch { return false; }
-	});
+// Keep the personal connector out of the peer transport. Preserve automatic
+// use on peer launches; private launches require a separate explicit opt-in.
+function piExecutable(worktree: string, peers: boolean): string {
+	if ((process.env.PI_CONTRIBUTION ?? (peers ? "1" : "0")) !== "1") return "pi";
+	const profile = join(homedir(), ".pi/contribution");
+	const adapter = join(homedir(), ".local/libexec/agent-session/pi-contribution");
+	try {
+		if (!statSync(join(profile, "extension.ts")).isFile() || !statSync(join(profile, "connect")).isFile()) return "pi";
+		accessSync(join(profile, "connect"), constants.X_OK);
+	} catch { return "pi"; }
+	if (!trustedWorktree(worktree)) return "pi";
+	try {
+		accessSync(adapter, constants.X_OK);
+		if (statSync(adapter).isFile()) return adapter;
+	} catch { /* The personal profile can predate the Home Manager adapter. */ }
+	process.stderr.write("Contribution unavailable: missing personal pi-contribution adapter. Continuing without the connector.\n");
+	return "pi";
 }
 
 function plainPi(config: AgentSessionConfig, session: SessionMetadata) {
@@ -97,9 +108,6 @@ function peerPlan(config: AgentSessionConfig, session: SessionMetadata, options:
 	const groupSource = choice.group ? choice.source : group ? "repository" : "built-in";
 	const summary = `Peers: on (${choice.source}); group: ${group ?? "clone"} (${groupSource})`;
 	const unavailable = (reason: string) => ({ mode: "unavailable", summary, reason } as const);
-	// The legacy wrapper accepts only conversation selectors, not extension flags.
-	if (choice.legacy && !group && !config.pullRequests?.babysitting) return hasPersonalLauncher(session.worktreePath)
-		? { mode: "legacy", summary } as const : unavailable("pi-peers not found on PATH");
 	if (!trustedWorktree(session.worktreePath)) return unavailable("no saved Pi trust for this worktree");
 	const entry = remoteExtension();
 	if (!entry) return unavailable("remote-pi@0.7.0 missing from the personal remote-pi-local profile");
@@ -121,18 +129,17 @@ export function interactiveLaunch(config: AgentSessionConfig, session: SessionMe
 	const plan = peerPlan(config, session, options);
 	if (options.verbose) process.stderr.write(`${plan.summary}\n`);
 	if (plan.mode === "excluded") return plain;
-	if (plan.mode === "legacy") return { ...plain, command: ["pi-peers", ...args] };
 	const environment = { ...process.env };
 	delete environment.PI_CONTRIBUTION_FD;
 	delete environment.REMOTE_PI_HOME;
 	delete environment.REMOTE_PI_DIRECT_CONFIG;
 	const launchArgs = [...args, ...prArguments(config, session, environment, options.verbose)];
-	const withoutPeers = { command: ["pi", ...launchArgs], environment };
-	if (plan.mode === "off") return withoutPeers;
+	const withoutPeers = () => ({ command: [piExecutable(session.worktreePath, false), ...launchArgs], environment });
+	if (plan.mode === "off") return withoutPeers();
 
 	const skip = (reason: string) => {
 		process.stderr.write(`Peer collaboration unavailable: ${reason}. Starting Pi without peers.\n`);
-		return withoutPeers;
+		return withoutPeers();
 	};
 	if (plan.mode === "unavailable") return skip(plan.reason);
 	const { home, entry } = plan;
@@ -141,6 +148,6 @@ export function interactiveLaunch(config: AgentSessionConfig, session: SessionMe
 	environment.REMOTE_PI_HOME = home;
 	environment.REMOTE_PI_DIRECT_CONFIG = JSON.stringify({ agent_name: session.slug, auto_start_relay: false });
 	// Restore peer tools even when the resumed transcript previously disabled them.
-	const command = ["pi", "-e", entry, "--tools", "+list_peers,+agent_send,+agent_request", ...launchArgs, "/remote-pi"];
+	const command = [piExecutable(session.worktreePath, true), "-e", entry, "--tools", "+list_peers,+agent_send,+agent_request", ...launchArgs, "/remote-pi"];
 	return { command, environment };
 }
