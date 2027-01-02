@@ -1317,7 +1317,7 @@ describe("finish fixtures", () => {
 			const published = creation.split("built-in: git worktree add").at(-1)!;
 			expect(published.match(/built-in: git rev-parse --git-common-dir/g)).toHaveLength(1);
 			// CLI entry, fresh caller under lock, independent target verification.
-			expect(discovery.filter((line) => line.endsWith("built-in: git rev-parse --show-toplevel"))).toHaveLength(3);
+			expect(discovery.filter((line) => line.includes("built-in: git rev-parse --show-toplevel"))).toHaveLength(3);
 			const inspected = runCli(fixture.checkout, ["parent", "list", "--inspect", "--json"]);
 			if (inspected.status !== 0) throw new Error(inspected.stderr);
 			expect(JSON.parse(inspected.stdout).sessions[0].ownedBranches).toEqual([parent.branch]);
@@ -2279,8 +2279,13 @@ describe("local activity touch", () => {
 			const refs = git(fixture.checkout, "show-ref");
 			const registrations = git(fixture.checkout, "worktree", "list", "--porcelain");
 			const before = Date.now();
-			const touched = runCli(nested, [".", "activity", "touch"]);
+			const trace = join(fixture.root, "touch-trace");
+			const touched = runCli(nested, [".", "activity", "touch"], { GIT_TRACE: trace });
 			expect(touched.status).toBe(0);
+			const calls = readFileSync(trace, "utf8").split("\n");
+			// Caller resolution and the locked touch independently verify the target.
+			expect(calls.filter(line => line.endsWith("built-in: git rev-parse --git-common-dir"))).toHaveLength(2);
+			expect(calls.filter(line => line.endsWith("--show-toplevel --path-format=absolute --git-common-dir"))).toHaveLength(2);
 			expect(touched.stdout).toBe("");
 			const saved = JSON.parse(readFileSync(fixture.record, "utf8"));
 			expect(Date.parse(saved.lastWorkAt) >= before).toBe(true);
@@ -2305,6 +2310,31 @@ describe("local activity touch", () => {
 			rmSync(fixture.worktree, { recursive: true, force: true });
 			expect(runCli(fixture.checkout, ["human", "activity", "touch"]).status).toBe(1);
 			expect(readFileSync(fixture.record, "utf8")).toBe(before);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	});
+
+	for (const action of ["touch", "run"]) it(`refuses ${action} if the session is replaced during checkout verification`, () => {
+		const fixture = setup();
+		try {
+			const bin = join(fixture.root, "bin"); mkdirSync(bin);
+			const replacement = join(fixture.root, "replacement");
+			const changed = JSON.stringify({ ...fixture.metadata, sessionId: randomUUID() });
+			writeFileSync(replacement, changed);
+			const executed = join(fixture.root, "executed");
+			writeFileSync(join(bin, "devenv"), `#!/bin/sh\ntouch ${tomlString(executed)}\n`, { mode: 0o755 });
+			const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+			writeFileSync(join(bin, "git"), `#!/bin/sh
+if [ "$PWD" = ${tomlString(fixture.worktree)} ] && [ "$1 $2" = 'rev-parse --show-toplevel' ]; then
+  cp ${tomlString(replacement)} ${tomlString(fixture.record)}
+fi
+exec ${tomlString(realGit)} "$@"
+`, { mode: 0o755 });
+			const args = action === "touch" ? ["activity", "touch"] : ["run", "true"];
+			const result = runCli(fixture.checkout, ["human", ...args], { PATH: `${bin}:${process.env.PATH}` });
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("Session metadata changed during checkout verification");
+			expect(existsSync(executed)).toBe(false);
+			expect(readFileSync(fixture.record, "utf8")).toBe(changed);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
@@ -5473,9 +5503,11 @@ exit 7\n`);
 			expect(readFileSync(observed, "utf8")).toBe("1");
 			const settled = JSON.parse(readFileSync(path, "utf8"));
 			expect(settled.activeOperations.map((entry: { id: string }) => entry.id)).toEqual(["concurrent-work"]);
-			// Primary and target during navigation, then one per independent lock.
+			// One common directory lookup per independent lock, and a fresh
+			// registration check before spawning the child.
 			const calls = readFileSync(trace, "utf8").split("\n");
-			expect(calls.filter((line) => line.endsWith("built-in: git rev-parse --git-common-dir"))).toHaveLength(4);
+			expect(calls.filter((line) => line.endsWith("built-in: git rev-parse --git-common-dir"))).toHaveLength(2);
+			expect(calls.filter(line => line.endsWith("worktree list --porcelain -z"))).toHaveLength(1);
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 });
@@ -9173,7 +9205,8 @@ describe("explicit current-session targeting", () => {
 				expect(status.status).toBe(0);
 				const probes = readFileSync(inspectionTrace, "utf8").split("\n");
 				// Caller discovery and independent target verification, no second dispatch lookup.
-				expect(probes.filter(line => line.endsWith("built-in: git rev-parse --show-toplevel"))).toHaveLength(2);
+				expect(probes.filter(line => line.endsWith("built-in: git rev-parse --show-toplevel"))).toHaveLength(1);
+				expect(probes.filter(line => line.endsWith("--show-toplevel --path-format=absolute --git-common-dir"))).toHaveLength(1);
 				const session = JSON.parse(status.stdout).sessions[0];
 				expect(session.slug).toBe("git-hygiene");
 				expect(session.currentBranch).toBe("feat/renamed-current");
@@ -9184,7 +9217,7 @@ describe("explicit current-session targeting", () => {
 				expect(path.stdout).toBe(`${worktree}\n`);
 				// Discover the caller and independently verify the target against the primary.
 				const calls = readFileSync(trace, "utf8").split("\n").filter((line) => line.includes("built-in: git "));
-				expect(calls).toHaveLength(6);
+				expect(calls).toHaveLength(5);
 				expect(runCli(cwd, ["--", ".", "cd"]).stdout).toBe(`${worktree}\n`);
 				expect(runCli(cwd, ["__complete", "targets"]).stdout.split("\n").includes(".")).toBe(true);
 				const commands = runCli(cwd, ["__complete", "current-commands"]).stdout.split("\n");
@@ -9304,7 +9337,7 @@ describe("explicit current-session targeting", () => {
 				if (result.status !== 0) throw new Error(result.stderr);
 				const [before, after] = readFileSync(trace, "utf8").split("built-in: git fetch --prune");
 				// Independent caller and target discovery, then the preparation lock.
-				expect(before.match(/built-in: git rev-parse --git-common-dir/g)).toHaveLength(3);
+				expect(before.match(/built-in: git rev-parse --git-common-dir/g)).toHaveLength(2);
 				if (action === "resume") {
 					expect(after.match(/built-in: git worktree list --porcelain -z/g)).toHaveLength(1);
 					expect(after).toContain("--show-toplevel --path-format=absolute --git-common-dir --symbolic-full-name HEAD");
