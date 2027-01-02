@@ -15,6 +15,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import {
+	checkoutMatches,
 	commonGitDirectory,
 	git,
 	primaryRoot,
@@ -388,7 +389,8 @@ export function beginSessionActivity(root: string, slug: string, launch?: Sessio
 	const operation = { id: randomUUID(), pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString() };
 	const binding = withOperationLock(root, "activity-start", (common) => {
 		const path = metadataPath(root, slug, common);
-		const metadata = readSessionMetadata(root, slug, primaryRoot(root), path);
+		const metadata = launch ? readSessionMetadata(root, slug, primaryRoot(root), path)
+			: verifiedSession(root, slug, { lockedCommonDirectory: common });
 		// Check under the same lock as the activity claim, not just at argument parsing.
 		if (!launch && metadata.execution) throw new CliError(`${(metadata.execution.mode ?? metadata.execution.profile) === "project" ? "Project" : "Restricted"} sessions do not support host run.`);
 		if (launch && (launch.sessionId !== metadata.sessionId || launch.worktreePath !== metadata.worktreePath ||
@@ -403,14 +405,15 @@ export function beginSessionActivity(root: string, slug: string, launch?: Sessio
 		});
 		return metadata;
 	});
-	return (interruption?: { signal: string; verify: (worktreePath: string) => void }) => withOperationLock(root, "activity-end", (common) => {
+	const settle = (interruption?: { signal: string; verify: (worktreePath: string) => void }) => withOperationLock(root, "activity-end", (common) => {
 		const path = metadataPath(root, slug, common);
-		const metadata = readSessionMetadata(root, slug, primaryRoot(root), path);
+		const metadata = interruption ? verifiedSession(root, slug, { lockedCommonDirectory: common })
+			: readSessionMetadata(root, slug, primaryRoot(root), path);
 		if (metadata.sessionId !== binding.sessionId || metadata.createdAt !== binding.createdAt || metadata.worktreePath !== binding.worktreePath ||
 			!(metadata.activeOperations ?? []).some((entry) => JSON.stringify(entry) === JSON.stringify(operation))) {
 			throw new CliError("Managed activity binding changed before settlement.");
 		}
-		if (interruption) interruption.verify(sessionDirectory(root, slug));
+		if (interruption) interruption.verify(metadata.worktreePath);
 		const observedAt = new Date().toISOString();
 		writeSessionMetadata(path, {
 			...metadata,
@@ -419,10 +422,11 @@ export function beginSessionActivity(root: string, slug: string, launch?: Sessio
 			...(interruption ? { interruptedOperations: [...(metadata.interruptedOperations ?? []), { ...operation, outcome: "interrupted", signal: interruption.signal, observedAt }] } : {}),
 		});
 	});
+	return { worktreePath: binding.worktreePath, settle };
 }
 
 export function withSessionActivity<T>(root: string, metadata: SessionMetadata, work: () => T, peerGroup?: string): T {
-	const settle = beginSessionActivity(root, metadata.slug, metadata, peerGroup);
+	const { settle } = beginSessionActivity(root, metadata.slug, metadata, peerGroup);
 	try { return work(); }
 	finally { settle(); }
 }
@@ -598,7 +602,7 @@ function currentSession(current: string, root = primaryRoot(current)) {
 	} catch {
 		throw new CliError("Current worktree is not a managed session; use an explicit slug.");
 	}
-	const metadata = verifiedSession(root, slug, true);
+	const metadata = verifiedSession(root, slug, { current: true });
 	if (metadata.worktreePath !== current) {
 		throw new CliError("Current worktree does not match a recorded managed session; use an explicit slug.");
 	}
@@ -612,13 +616,15 @@ export function navigationDirectory(target: string): string {
 // Navigation and ad-hoc commands inspect only local Git evidence. Unlike launch,
 // they neither fetch nor require the primary checkout or session to be clean.
 export function sessionDirectory(root: string, slug: string): string {
-	validateSlug(slug);
-	return verifiedSession(root, slug, false).worktreePath;
+	return verifiedSession(root, slug).worktreePath;
 }
 
-function verifiedSession(root: string, slug: string, current: boolean): SessionMetadata {
+export function verifiedSession(root: string, slug: string, { current, lockedCommonDirectory }: {
+	current?: boolean; lockedCommonDirectory?: string;
+} = {}): SessionMetadata {
+	validateSlug(slug);
 	const { primary, registrations } = worktreeRegistrations(root);
-	const commonDirectory = commonGitDirectory(root);
+	const commonDirectory = lockedCommonDirectory ?? commonGitDirectory(root);
 	const records = metadataReader(root, { primary, commonDirectory });
 	if (current && !records.has(slug)) {
 		throw new CliError("Current worktree has no recorded managed session; use an explicit slug to inspect or repair it.");
@@ -633,10 +639,14 @@ function verifiedSession(root: string, slug: string, current: boolean): SessionM
 	if (
 		path !== metadata.worktreePath ||
 		!registrations.has(path) ||
-		repositoryRoot(path) !== path ||
-		commonGitDirectory(path) !== commonDirectory
+		!checkoutMatches(path, commonDirectory)
 	) {
 		throw new CliError(`Managed worktree is invalid for session ${slug}.`);
+	}
+	// External writers need not honor our lock. Never update a replacement
+	// record or discard new activity while verifying the native checkout.
+	if (lockedCommonDirectory && JSON.stringify(records.read(slug)) !== JSON.stringify(metadata)) {
+		throw new CliError("Session metadata changed during checkout verification; retry with the current binding.");
 	}
 	return metadata;
 }

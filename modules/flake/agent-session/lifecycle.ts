@@ -225,8 +225,7 @@ export function resume(root: string, slug: string, options: LaunchOptions = {}):
 }
 
 export async function runInSession(root: string, slug: string, command: string[]): Promise<number> {
-	const cwd = sessionDirectory(root, slug);
-	const settle = beginSessionActivity(root, slug);
+	const { worktreePath: cwd, settle } = beginSessionActivity(root, slug);
 	let cancelled: NodeJS.Signals | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let child: ReturnType<typeof spawn> | undefined;

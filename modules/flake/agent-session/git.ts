@@ -91,6 +91,14 @@ export function commonGitDirectory(root: string): string {
 	return realpathSync(isAbsolute(path) ? path : resolve(root, path));
 }
 
+// Compare the entire response rather than splitting paths that may contain
+// newlines. Fall back to the canonical path checks for aliases and older Git.
+export function checkoutMatches(path: string, commonDirectory: string): boolean {
+	const result = run("git", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"], path);
+	if (result.status === 0 && result.stdout === `${path}\n${commonDirectory}`) return true;
+	return repositoryRoot(path) === path && commonGitDirectory(path) === commonDirectory;
+}
+
 export function upstreamRemote(root: string, branch: string): string {
 	const upstream = git(root, [
 		"for-each-ref",

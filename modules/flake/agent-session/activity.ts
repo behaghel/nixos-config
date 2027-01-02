@@ -2,16 +2,15 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { captureProcesses, rootKey } from "./retirement.ts";
 import { assertPrimaryCheckout, git } from "./git.ts";
-import { inspectActiveOperation, metadataPath, readMetadata, readMetadataInventory, sessionDirectory, withOperationLock, writeMetadata } from "./sessions.ts";
+import { inspectActiveOperation, metadataPath, readMetadata, readMetadataInventory, sessionDirectory, verifiedSession, withOperationLock, writeMetadata } from "./sessions.ts";
 import { CliError, confirm, writeCommandResult, formatLines, formatStateTable, cleanupDiagnostic, resourceResult, type InspectionProgress } from "./runtime.ts";
 import type { PresentationOptions } from "./types.ts";
 
 // A local engagement signal, not an operation lease or cleanup acknowledgement.
 export function touchActivity(root: string, slug: string): number {
-	return withOperationLock(root, "activity-touch", () => {
-		sessionDirectory(root, slug);
-		const metadata = readMetadata(root, slug);
-		writeMetadata(root, { ...metadata, lastWorkAt: new Date().toISOString() });
+	return withOperationLock(root, "activity-touch", common => {
+		const metadata = verifiedSession(root, slug, { lockedCommonDirectory: common });
+		writeMetadata(root, { ...metadata, lastWorkAt: new Date().toISOString() }, common);
 		return 0;
 	});
 }
