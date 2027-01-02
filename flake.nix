@@ -1,6 +1,6 @@
 {
   inputs = {
-    # main inputs (updated by `nix run .#update`)
+    # Update selected inputs with `nix flake update <name>`.
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-25.11-darwin";
 
     flake-parts.url = "github:hercules-ci/flake-parts";
@@ -34,15 +34,20 @@
     treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  # Keep nixos-unified autowiring, but avoid its mkFlake helper's string
-  # coercion of root, which recopies the source during read-only checking.
   outputs = inputs:
     inputs.flake-parts.lib.mkFlake { inherit inputs; } {
       systems = [ "x86_64-linux" "x86_64-darwin" "aarch64-linux" "aarch64-darwin" ];
-      _module.args.root = ./.;
-      imports = map
-        (name: ./modules/flake + "/${name}")
-        (builtins.attrNames (builtins.readDir ./modules/flake));
+      # Consumer integrations such as homeActivation are exported, not run here.
+      imports = [
+        ./modules/flake/checks.nix
+        ./modules/flake/devshell.nix
+        ./modules/flake/exports.nix
+        ./modules/flake/mele-hub-iso.nix
+        ./modules/flake/nixpkgs.nix
+        ./modules/flake/openwrt.nix
+        ./modules/flake/templates.nix
+        ./modules/flake/toplevel.nix
+      ];
     };
 
 }

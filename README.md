@@ -247,7 +247,9 @@ Keep reusable modules in `modules/nixos/` and live host definitions in a separat
 
 ## Workflow
 
-This repository follows the [nixos-unified](https://nixos-unified.org/#why) conventions. nixos-unified exposes several `nix run` commands to manage the configuration throughout its life cycle.
+The public flake uses [nixos-unified discovery](https://nixos-unified.org/guide/autowiring) only for `homeModules`, `darwinModules` and `nixosModules`. A `foo.nix` or `foo/default.nix` directly under `modules/home`, `modules/darwin` or `modules/nixos` publishes `foo` automatically. Keep helpers inside a module directory. Shared aliases, overlays and opt-in integrations are explicit in `modules/flake/exports.nix`.
+
+Discovery does not publish hosts, profiles or activation commands. The remaining Linux system and synthetic examples are listed in `modules/flake/toplevel.nix`; the Linux account is embedded in its system only. Import `platform.flakeModules.homeActivation` only in a deployment flake that provides `packages.<system>.activate`. Consumers do not need to import nixos-unified.
 
 ### Hardware tokens
 - [YubiKey setup notes](docs/yubikey.md) – ties the upstream drduh guide into this repo’s GnuPG/SSH configuration.
@@ -268,4 +270,4 @@ Keep real profiles in a deployment flake that pins this repository. Select manag
 The shared `modules/flake/activate-home.nix` wrapper publishes no [deployment receipts](modules/home/pi/goto-pr/README.md#continuing-after-production-deployment) by default. To opt in, set `homeActivation.receipt` in the deployment flake with its `repository`, `branch`, `host`, `user` and full first-parent `baseline` revision. Only a successful plain `nix run` on the designated Mac and account, from the matching clean checkout, qualifies. Receipt eligibility does not restrict activation itself.
 
 ### Update sources
-Refresh flake inputs by executing `nix run .#update`.
+Run `nix flake update <input>` for the selected dependency and review the lock diff before evaluation.

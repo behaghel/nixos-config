@@ -18,14 +18,7 @@ in
   };
 
   config.perSystem = { self', pkgs, lib, ... }: {
-    checks.activation-receipt = pkgs.runCommand "activation-receipt-tests"
-      {
-        nativeBuildInputs = [ pkgs.git pkgs.python3 ];
-        RECEIPT_HELPER = ../../scripts/activation-receipt.py;
-      } ''
-      python3 ${../../tests/test-activation-receipt.py}
-      touch "$out"
-    '';
+    checks.activation-receipt = import ../../tests/activation-receipt.nix { inherit pkgs; };
 
     # Enables 'nix run' to activate home-manager config.
     apps.default = {

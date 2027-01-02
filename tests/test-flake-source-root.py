@@ -11,8 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class FlakeSourceRootTests(unittest.TestCase):
     def test_actual_entrypoint_supports_cold_source_discovery(self):
-        # Import the actual entrypoint, but stub mkFlake to exercise its root
-        # argument without fetching the project's full dependency graph.
+        # Exercise the actual import paths without fetching project inputs.
         fixture = '''{
           outputs = _: (import ./project-flake.nix).outputs {
             nixos-unified.lib.mkFlake = { root, ... }:
@@ -21,8 +20,8 @@ class FlakeSourceRootTests(unittest.TestCase):
             flake-parts.lib.mkFlake = _: module:
               assert builtins.length module.imports > 0;
               assert builtins.all builtins.pathExists module.imports;
-              assert builtins.hasAttr "marker.nix" (builtins.readDir
-                (module._module.args.root + "/modules/flake"));
+              assert builtins.all (p: builtins.baseNameOf p != "activate-home.nix")
+                module.imports;
               {};
           };
         }'''
@@ -33,7 +32,8 @@ class FlakeSourceRootTests(unittest.TestCase):
                 modules.mkdir(parents=True)
                 # A unique source prevents a previously realised copy masking
                 # the bug. No cache deletion or store repair is needed.
-                (modules / "marker.nix").write_text(f"# {path}\n{{ }}")
+                for source in (ROOT / "modules/flake").glob("*.nix"):
+                    (modules / source.name).write_text(f"# {path}\n{{ }}")
                 (path / "project-flake.nix").write_text(
                     (ROOT / "flake.nix").read_text(),
                 )

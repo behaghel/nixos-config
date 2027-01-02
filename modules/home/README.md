@@ -28,10 +28,7 @@ The Emacs configuration uses a hybrid approach that preserves Emacs' dynamic phi
    };
    ```
 
-2. **Apply configuration**:
-   ```bash
-   nix run .#switch
-   ```
+2. **Apply the configuration from your deployment checkout**, using its Home Manager activation command.
 
 3. **Your `~/.emacs.d` is automatically synced** on first activation or when the directory doesn't exist.
 
@@ -99,10 +96,7 @@ modules/home/emacs/
 
 ### Troubleshooting
 
-**Sync script not found:**
-```bash
-nix run .#switch  # Rebuild home configuration
-```
+**Sync script not found:** Rebuild your Home Manager profile from the deployment checkout.
 
 **Config not updating:**
 ```bash
