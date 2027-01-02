@@ -376,6 +376,32 @@ describe("creator conversation trees", () => {
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
+	it("refuses resume when fetch replaces the registered checkout with another repository", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			const log = join(fixture.root, "launched");
+			writeConfig(fixture.checkout, createFakeAgent(fixture.root, log));
+			const { worktreePath, branch } = prepareFinishSession(fixture, "replaced");
+			const replacement = join(fixture.root, "replacement");
+			git(fixture.checkout, "clone", fixture.seed, replacement);
+			git(replacement, "checkout", "-b", branch);
+			const bin = join(fixture.root, "bin"); mkdirSync(bin);
+			const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+			writeFileSync(join(bin, "git"), `#!/bin/sh
+set -e
+if [ "$1" = fetch ]; then
+  mv ${tomlString(worktreePath)} ${tomlString(join(fixture.root, "original"))}
+  mv ${tomlString(replacement)} ${tomlString(worktreePath)}
+fi
+exec ${tomlString(realGit)} "$@"
+`, { mode: 0o755 });
+			const result = runCli(fixture.checkout, ["replaced", "resume"], { PATH: `${bin}:${process.env.PATH}` });
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("native checkout identity do not agree");
+			expect(existsSync(log)).toBe(false);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	});
+
 	it("refuses resume on an unowned branch when another record claims the same worktree", () => {
 		const fixture = setup();
 		try {
@@ -1285,7 +1311,11 @@ describe("finish fixtures", () => {
 			const child = runCli(parent.worktreePath, ["child", "create", "--json"], { GIT_TRACE: trace });
 			if (child.status !== 0) throw new Error(child.stderr);
 			expect(JSON.parse(child.stdout).session.parentSessionId).toBe(parent.sessionId);
-			const discovery = readFileSync(trace, "utf8").split("built-in: git fetch")[0].split("\n");
+			const creation = readFileSync(trace, "utf8");
+			const discovery = creation.split("built-in: git fetch")[0].split("\n");
+			// Publication and validated readback address the same metadata store.
+			const published = creation.split("built-in: git worktree add").at(-1)!;
+			expect(published.match(/built-in: git rev-parse --git-common-dir/g)).toHaveLength(1);
 			// CLI entry, fresh caller under lock, independent target verification.
 			expect(discovery.filter((line) => line.endsWith("built-in: git rev-parse --show-toplevel"))).toHaveLength(3);
 			const inspected = runCli(fixture.checkout, ["parent", "list", "--inspect", "--json"]);
@@ -9268,8 +9298,18 @@ describe("explicit current-session targeting", () => {
 			const { worktree, agentLog } = startManagedSession(fixture);
 			const nested = join(worktree, "nested");
 			mkdirSync(nested);
-			expect(runCli(nested, [".", "launch"]).status).toBe(0);
-			expect(runCli(nested, [".", "resume"]).status).toBe(0);
+			for (const action of ["launch", "resume"]) {
+				const trace = join(fixture.root, `${action}-trace`);
+				const result = runCli(nested, [".", action], { GIT_TRACE: trace });
+				if (result.status !== 0) throw new Error(result.stderr);
+				const [before, after] = readFileSync(trace, "utf8").split("built-in: git fetch --prune");
+				// Independent caller and target discovery, then the preparation lock.
+				expect(before.match(/built-in: git rev-parse --git-common-dir/g)).toHaveLength(3);
+				if (action === "resume") {
+					expect(after.match(/built-in: git worktree list --porcelain -z/g)).toHaveLength(1);
+					expect(after).toContain("--show-toplevel --path-format=absolute --git-common-dir --symbolic-full-name HEAD");
+				}
+			}
 			expect(readFileSync(agentLog, "utf8")).toBe(`${worktree}\n${worktree}\n${worktree}\n`);
 			expect(readFileSync(`${agentLog}.args`, "utf8")).toBe("\n\n--continue\n");
 		} finally {
