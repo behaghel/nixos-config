@@ -35,7 +35,7 @@ in
       ./configurations/nixos/mele-hub/hardware-configuration.nix
       # ISO-specific overrides: skip HM users, seed SSH keys.
       ({ lib, pkgs, ... }: {
-        myusers = lib.mkForce [];
+        myusers = lib.mkForce { };
         home-manager.users = lib.mkForce { };
         services.openssh.enable = true;
         users.users.root.openssh.authorizedKeys.keys = [ me.sshKey ];

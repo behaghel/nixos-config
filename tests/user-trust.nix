@@ -1,10 +1,7 @@
 { pkgs, lib, ... }:
 let
   evaluate = settings: (lib.evalModules {
-    specialArgs = {
-      inherit pkgs;
-      flake.inputs.self = ../.;
-    };
+    specialArgs = { inherit pkgs; };
     modules = [
       ../modules/common/myusers.nix
       {
@@ -21,9 +18,9 @@ let
     ];
   }).config;
   empty = evaluate { };
-  selected = evaluate { myusers = [ "alice" ]; };
+  selected = evaluate { myusers.alice = { }; };
   explicit = evaluate {
-    myusers = [ "alice" "bob" ];
+    myusers = { alice = { }; bob = { }; };
     nix.settings.trusted-users = [ "root" "bob" ];
   };
 in

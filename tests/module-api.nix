@@ -26,22 +26,29 @@ let
     inherit pkgs;
     modules = [
       platform.homeModules.me
+      platform.homeModules.nix
+      platform.homeModules.dev
       {
+        hub.devenv.package = pkgs.hello;
         me.username = "fixture";
         home.homeDirectory = "/tmp/fixture";
         home.stateVersion = "25.11";
       }
     ];
   };
+  profile = platform.lib.mkHomeProfile { nixIndexModule = inputs.nix-index-database.homeModules.nix-index; };
   shared = modules: [ modules.managedUsers modules.localNetwork modules.fonts ];
   linux = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
-    specialArgs.flake.inputs.self = ../.;
     modules = shared platform.nixosModules ++ [
+      platform.nixosModules.default
       inputs.home-manager.nixosModules.home-manager
       {
         system.stateVersion = "25.11";
-        myusers = [ "example" ];
+        myusers.alice = {
+          home.stateVersion = "25.11";
+          home.sessionVariables.FIXTURE = "inline";
+        };
       }
     ];
   };
@@ -49,7 +56,12 @@ let
     modules = shared platform.darwinModules ++ [
       inputs.home-manager.darwinModules.home-manager
       platform.darwinModules.utm-builder
-      { nixpkgs.hostPlatform = "aarch64-darwin"; }
+      platform.darwinModules.default
+      {
+        nixpkgs.hostPlatform = "aarch64-darwin";
+        nixpkgs.overlays = platform.lib.mkOverlays { inherit (inputs) emacs; };
+        myusers.example = ../configurations/home/example.nix;
+      }
     ];
   };
 in
@@ -58,9 +70,14 @@ assert home.config.home.username == "fixture";
 assert mac.config.hub.localNetwork.entries == { };
 assert mac.config.fonts.packages != [ ];
 assert !mac.config.hub.darwin.utmBuilder.enable;
-assert mac.config.myusers == [ ];
-assert linux.config.home-manager.users.example.home.username == "example";
-assert !(builtins.elem "example" linux.config.nix.settings.trusted-users);
+assert builtins.elem pkgs.hello home.config.home.packages;
+assert home.config.programs.nix-index.enable;
+assert (import platform.homeModules.default).home.stateVersion == profile.home.stateVersion;
+assert lib.any (m: builtins.isAttrs m && (m.imports or [ ]) != [ ]) profile.imports;
+assert mac.config.home-manager.users.example.home.username == "example";
+assert linux.config.home-manager.users.alice.home.sessionVariables.FIXTURE == "inline";
+assert linux.config.users.users.alice.isNormalUser;
+assert !(builtins.elem "alice" linux.config.nix.settings.trusted-users);
 assert linux.config.hub.localNetwork.entries == { };
 assert linux.config.fonts.packages != [ ];
 pkgs.runCommand "module-api" { } "touch $out"

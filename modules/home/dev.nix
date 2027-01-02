@@ -1,7 +1,5 @@
-{ flake, pkgs, ... }:
-let
-  devenvPkg = flake.inputs.devenv.packages.${pkgs.stdenv.hostPlatform.system}.devenv;
-in
+{ config, lib, pkgs, ... }:
 {
-  home.packages = [ devenvPkg ];
+  options.hub.devenv.package = lib.mkPackageOption pkgs "devenv" { };
+  config.home.packages = [ config.hub.devenv.package ];
 }

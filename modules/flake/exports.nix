@@ -15,6 +15,8 @@ in
   };
 
   config.flake = {
+    lib.mkHomeProfile = import ../lib/home-profile.nix;
+    lib.mkOverlays = { emacs }: import ../../overlays/default.nix { inputs = { inherit emacs; }; };
     flakeModules = {
       homeActivation = ./activate-home.nix;
       nixpkgs = ./nixpkgs.nix;
