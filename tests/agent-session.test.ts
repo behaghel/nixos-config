@@ -3172,7 +3172,31 @@ describe("cheap inventory and exact resource inspection", () => {
 			expect(result.resourceState).toBe("present");
 			expect(result.sessions.length).toBe(1);
 			expect(result.sessions[0].slug).toBe("selected");
-			expect(readFileSync(calls, "utf8").includes(`${fixture.worktrees}/unrelated `)).toBe(false);
+			const trace = readFileSync(calls, "utf8");
+			expect(trace.includes(`${fixture.worktrees}/unrelated `)).toBe(false);
+			expect(trace.split("\n").filter(line => line.startsWith(`${realpathSync(worktree)} rev-parse `))).toEqual([
+				`${realpathSync(worktree)} rev-parse --show-toplevel --path-format=absolute --git-common-dir --symbolic-full-name HEAD`,
+			]);
+		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
+	});
+
+	it("refuses a replacement repository even with the expected branch and a stale registration", () => {
+		const fixture = createRepositoryFixture();
+		try {
+			writeConfig(fixture.checkout, "true");
+			const { worktreePath, branch } = prepareFinishSession(fixture, "replaced");
+			rmSync(worktreePath, { recursive: true });
+			git(fixture.checkout, "clone", fixture.seed, worktreePath);
+			git(worktreePath, "checkout", "-b", branch);
+			for (const detached of [false, true]) {
+				if (detached) git(worktreePath, "checkout", "--detach");
+				const result = runCli(fixture.checkout, ["list", "--inspect", "--worktree", worktreePath, "--json"]);
+				expect(result.status).toBe(0);
+				const inspection = JSON.parse(result.stdout);
+				expect(inspection.resourceState).toBe("unknown");
+				expect(inspection.problem).toContain("native checkout identity do not agree");
+				expect(inspection.sessions).toEqual([]);
+			}
 		} finally { rmSync(fixture.root, { recursive: true, force: true }); }
 	});
 
@@ -9113,8 +9137,13 @@ describe("explicit current-session targeting", () => {
 			writeFileSync(join(worktree, "unfinished"), "session work");
 			git(fixture.checkout, "remote", "set-url", "origin", join(fixture.root, "offline"));
 			for (const cwd of [worktree, nested]) {
-				const status = runCli(cwd, [".", "list", "--inspect", "--json"]);
+				const inspectionTrace = join(fixture.root, "current-inspection-trace");
+				writeFileSync(inspectionTrace, "");
+				const status = runCli(cwd, [".", "list", "--inspect", "--json"], { GIT_TRACE: inspectionTrace });
 				expect(status.status).toBe(0);
+				const probes = readFileSync(inspectionTrace, "utf8").split("\n");
+				// Caller discovery and independent target verification, no second dispatch lookup.
+				expect(probes.filter(line => line.endsWith("built-in: git rev-parse --show-toplevel"))).toHaveLength(2);
 				const session = JSON.parse(status.stdout).sessions[0];
 				expect(session.slug).toBe("git-hygiene");
 				expect(session.currentBranch).toBe("feat/renamed-current");

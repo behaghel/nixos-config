@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { CliError, styleText, withInspection, cleanupDiagnostic } from "./runtime.ts";
 import { primaryRoot, repositoryRoot } from "./git.ts";
-import { navigationDirectory, resolveSessionTarget } from "./sessions.ts";
+import { navigationDirectory, sessionInvocation } from "./sessions.ts";
 import { create, createBranch, runInSession, launch, resume, start, repair } from "./lifecycle.ts";
 import { browseInventory, showInventory } from "./inventory.ts";
 import { showStatus, showExactStatus } from "./inspection.ts";
@@ -53,30 +53,33 @@ export async function main(args: string[]): Promise<number> {
 			const slug = parseRequiredSlug(command, rest.slice(0, 1));
 			const target = rest.slice(1);
 			if (!target[0]) throw argumentError("Missing <command> for 'run'.");
-			return await runInSession(primaryRoot(repositoryRoot()), resolveSessionTarget(slug), target);
+			const session = sessionInvocation(slug);
+			return await runInSession(session.root, session.slug, target);
 		}
 		if (command === "activity") {
 			const options = parseActivityArguments(rest);
 			if (options.action === "touch") {
-				const invocationRoot = repositoryRoot();
-				return touchActivity(primaryRoot(invocationRoot), resolveSessionTarget(options.slug, invocationRoot));
+				const { root, slug } = sessionInvocation(options.slug);
+				return touchActivity(root, slug);
 			}
 			return withInspection("Inspecting activity reconciliation", options.json, options, (progress) => {
-				const invocationRoot = repositoryRoot();
-				return reconcileActivity(primaryRoot(invocationRoot), resolveSessionTarget(options.slug, invocationRoot), options.dryRun, options.json, options, progress);
+				const { root, slug } = sessionInvocation(options.slug);
+				return reconcileActivity(root, slug, options.dryRun, options.json, options, progress);
 			});
 		}
 		if (command === "ownership") {
 			const options = parseOwnershipArguments(rest);
 			return withInspection(options.dryRun ? "Inspecting ownership mapping" : "Mapping reviewed ownership", options.json, options, (progress) => {
-				mapOwnership(primaryRoot(repositoryRoot()), { ...options, slug: resolveSessionTarget(options.slug) }, progress);
+				const { root, slug } = sessionInvocation(options.slug);
+				mapOwnership(root, { ...options, slug }, progress);
 				return 0;
 			});
 		}
 		if (command === "branch") {
 			const options = parseBranchArguments(rest);
 			return withInspection("Creating session-owned branch", options.json, options, (progress) => {
-				createBranch(primaryRoot(repositoryRoot()), resolveSessionTarget(options.slug), options.name, options.json, options, progress);
+				const { root, slug } = sessionInvocation(options.slug);
+				createBranch(root, slug, options.name, options.json, options, progress);
 				return 0;
 			});
 		}
@@ -119,8 +122,8 @@ export async function main(args: string[]): Promise<number> {
 		}
 		if (command === "launch") {
 			const options = parseSessionPresentation("launch", rest);
-			const slug = resolveSessionTarget(options.slug);
-			return launch(primaryRoot(repositoryRoot()), slug, "launch", [], options);
+			const { root, slug } = sessionInvocation(options.slug);
+			return launch(root, slug, "launch", [], options);
 		}
 		if (command === "start") {
 			const options = parseStartArguments(rest);
@@ -129,7 +132,8 @@ export async function main(args: string[]): Promise<number> {
 		}
 		if (command === "resume") {
 			const options = parseResumeArguments(rest);
-			return resume(primaryRoot(repositoryRoot()), resolveSessionTarget(options.slug), options);
+			const { root, slug } = sessionInvocation(options.slug);
+			return resume(root, slug, options);
 		}
 		if (command === "batch") {
 			const options = parseBatchArguments(rest);
@@ -154,9 +158,8 @@ export async function main(args: string[]): Promise<number> {
 					showExactStatus(primaryRoot(repositoryRoot()), options.worktree, options.json, options, progress);
 					return 0;
 				}
-				await showStatus(primaryRoot(repositoryRoot()),
-					options.slug === undefined ? undefined : resolveSessionTarget(options.slug),
-					options.json, options.refresh, options, progress);
+				const { root, slug } = sessionInvocation(options.slug ?? "");
+				await showStatus(root, slug || undefined, options.json, options.refresh, options, progress);
 				return 0;
 			});
 		}
@@ -175,14 +178,13 @@ export async function main(args: string[]): Promise<number> {
 		if (command === "finish") {
 			const options = parseFinishArguments(rest);
 			if (invocation.global && options.slug) throw legacySessionSyntax(command);
-			const invocationRoot = repositoryRoot();
-			const root = primaryRoot(invocationRoot);
+			const { invocationRoot, root, slug } = sessionInvocation(options.slug ?? "");
 			if (options.scopedReview) {
-				return await finishScopedSession(root, invocationRoot, resolveSessionTarget(options.slug!, invocationRoot), options);
+				return await finishScopedSession(root, invocationRoot, slug, options);
 			} else if (options.branches) {
-				return finishWorktreeBranches(root, invocationRoot, resolveSessionTarget(options.slug!, invocationRoot), options.keepBranch, options.dryRun, options.json, options);
+				return finishWorktreeBranches(root, invocationRoot, slug, options.keepBranch, options.dryRun, options.json, options);
 			} else if (options.slug && options.all) {
-				return finishSessionTree(root, invocationRoot, resolveSessionTarget(options.slug, invocationRoot),
+				return finishSessionTree(root, invocationRoot, slug,
 					options.keepBranch, options.dryRun, options.json, options.expected, options);
 			} else if (options.all || options.gone) {
 				finishBulk(
@@ -200,7 +202,7 @@ export async function main(args: string[]): Promise<number> {
 				finish(
 					root,
 					invocationRoot,
-					resolveSessionTarget(options.slug ?? "", invocationRoot),
+					slug,
 					options.yes,
 					options.force,
 					options.keepBranch,

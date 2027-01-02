@@ -579,6 +579,15 @@ export function resolveSessionTarget(target: string, cwd = process.cwd()): strin
 	return target === "." ? currentSession(repositoryRoot(cwd)).slug : target;
 }
 
+// Resolve the caller once per dispatch. currentSession still checks registration,
+// checkout identity and the common directory independently against the primary.
+export function sessionInvocation(target: string) {
+	const invocationRoot = repositoryRoot();
+	const root = primaryRoot(invocationRoot);
+	const slug = target === "." ? currentSession(invocationRoot, root).slug : target;
+	return { invocationRoot, root, slug };
+}
+
 function currentSession(current: string, root = primaryRoot(current)) {
 	if (current === root) {
 		throw new CliError("The primary checkout has no current managed session; use an explicit slug.");
