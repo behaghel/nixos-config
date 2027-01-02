@@ -198,8 +198,8 @@ export function metadataPath(root: string, slug: string, common?: string): strin
 	return join(sessionsDirectory(root, common), `${slug}.json`);
 }
 
-export function writeMetadata(root: string, metadata: SessionMetadata): void {
-	writeSessionMetadata(metadataPath(root, metadata.slug), metadata);
+export function writeMetadata(root: string, metadata: SessionMetadata, commonDirectory?: string): void {
+	writeSessionMetadata(metadataPath(root, metadata.slug, commonDirectory), metadata);
 }
 
 function writeSessionMetadata(statePath: string, metadata: SessionMetadata): void {

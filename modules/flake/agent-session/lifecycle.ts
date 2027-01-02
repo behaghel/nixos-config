@@ -11,6 +11,7 @@ import { unrecordedRetirementHint } from "./arguments.ts";
 import { dirname, join } from "node:path";
 import {
 	git,
+	commonGitDirectory,
 	assertPrimaryCheckout,
 	ensureClean,
 	localBranches,
@@ -23,6 +24,7 @@ import {
 	loadConfig,
 	validateSlug,
 	readMetadata,
+	metadataReader,
 	readMetadataInventory,
 	assertConfiguredWorktreePath,
 	sessionDirectory,
@@ -142,6 +144,7 @@ function launchAgent(
 
 function prepareLaunch(
 	root: string,
+	commonDirectory: string,
 	slug: string,
 	resumeCurrentBranch = false,
 ): { config: AgentSessionConfig; metadata: SessionMetadata; warnings: string[]; branch: string } {
@@ -149,18 +152,23 @@ function prepareLaunch(
 	assertPrimaryCheckout(root);
 	const config = loadConfig(root);
 	ensureClean(root);
-	const metadata = readMetadata(root, slug);
+	const metadata = metadataReader(root, { primary: root, commonDirectory }).read(slug);
 	assertConfiguredWorktreePath(root, config, metadata);
 	const defaultBranch = refreshMetadataRemote(root, metadata);
-	if (resumeCurrentBranch) {
-		const path = sessionDirectory(root, slug);
-		const context = snapshotExactResources(root);
+	// Fetch may change repository evidence. Resume needs a fresh registration
+	// and unique binding, but not a second scan of the same catalogue.
+	const context = resumeCurrentBranch ? snapshotExactResources(root) : undefined;
+	if (context) {
+		const path = metadata.worktreePath;
+		assertConfiguredWorktreePath(root, context.config, metadata);
 		const bindings = context.bindingsByPath.get(path) ?? [];
-		if (context.problem || bindings.length !== 1 || JSON.stringify(bindings[0]) !== JSON.stringify(metadata)) {
+		if (context.problem || context.primary !== root || context.commonDirectory !== commonDirectory ||
+			!context.registrations?.has(path) || bindings.length !== 1 || JSON.stringify(bindings[0]) !== JSON.stringify(metadata)) {
 			throw new CliError(`Cannot verify a unique managed worktree binding for ${slug}; no conversation was launched.`);
 		}
 	}
-	const status = inspectSession(metadata, defaultBranch, resumeCurrentBranch);
+	const status = inspectSession(metadata, defaultBranch, resumeCurrentBranch,
+		context ? { commonDirectory: context.commonDirectory, requireMatch: true } : undefined);
 	if (statusCannotOperate(status)) {
 		throw new CliError(
 			status.problem ?? `Managed session ${slug} is unusable.`,
@@ -183,14 +191,15 @@ export function launch(
 	options: PresentationOptions = {},
 ): number {
 	const prepared = withPreparation(operation, slug, false, options, (report) => runPhase(report, "inspect-launch", () =>
-		withOperationLock(root, operation, () => prepareLaunch(root, slug))));
+		withOperationLock(root, operation, common => prepareLaunch(root, common, slug))));
 	return launchAgent(root, prepared.config, prepared.metadata, "launch", additionalArguments, options, prepared.warnings);
 }
 
 export function resume(root: string, slug: string, options: LaunchOptions = {}): number {
-	const prepared = withPreparation("resume", slug, false, options, (report) => runPhase(report, "inspect-resume", () => withOperationLock(root, "resume", () => {
-		const creator = readMetadata(root, slug).creatorConversation;
-		if (!creator) return { ...prepareLaunch(root, slug, true), args: ["--continue"] };
+	const prepared = withPreparation("resume", slug, false, options, (report) => runPhase(report, "inspect-resume", () => withOperationLock(root, "resume", commonDirectory => {
+		validateSlug(slug);
+		const creator = metadataReader(root, { commonDirectory }).read(slug).creatorConversation;
+		if (!creator) return { ...prepareLaunch(root, commonDirectory, slug, true), args: ["--continue"] };
 		const parents = readMetadataInventory(root).filter((record) => record.sessionId === creator.parentSessionId);
 		if (parents.length !== 1) throw new CliError("Creator worktree is missing or ambiguous; no substitute conversation was launched.");
 		const parent = parents[0];
@@ -199,7 +208,7 @@ export function resume(root: string, slug: string, options: LaunchOptions = {}):
 		if (!creatorConversationMatches(creator, parent.worktreePath)) {
 			throw new CliError("Creator conversation is unavailable or no longer matches its recorded identity/worktree; no substitute conversation was launched.");
 		}
-		const target = prepareLaunch(root, parent.slug, true);
+		const target = prepareLaunch(root, commonDirectory, parent.slug, true);
 		if (target.metadata.sessionId !== creator.parentSessionId || target.metadata.worktreePath !== parent.worktreePath) {
 			throw new CliError("Creator worktree identity changed; no substitute conversation was launched.");
 		}
@@ -663,8 +672,15 @@ function createSession(
 			initialBranchOwned: !borrowed,
 			...(pr ? { pr } : {}),
 		};
-		runPhase(report, "metadata-record", () => writeMetadata(root, metadata));
+		// Discover the store after preparation, then validate the record we
+		// actually published without rediscovering its directory.
+		const commonDirectory = runPhase(report, "metadata-record", () => {
+			const common = commonGitDirectory(root);
+			writeMetadata(root, metadata, common);
+			return common;
+		});
 		recorded = true;
+		return { config, metadata: metadataReader(root, { commonDirectory }).read(slug) };
 	} finally {
 		if (created && !recorded) {
 			const removed = run(
@@ -689,8 +705,6 @@ function createSession(
 		}
 		if (!recorded && createdSourceRemote) git(root, ["remote", "remove", createdSourceRemote]);
 	}
-
-	return { config, metadata: readMetadata(root, slug) };
 }
 
 function prepareSession(
