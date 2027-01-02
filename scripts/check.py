@@ -43,6 +43,7 @@ SOURCES = {
                       'tests/agent-session-finish-output.ts',
                       'tests/agent-session-git.test.ts', 'tests/agent-session-repository.ts',
                       'tests/agent-session-arguments.test.ts', 'tests/agent-session-ownership.test.ts',
+                      'tests/agent-session-batch-receipt.test.ts',
                       'tests/agent-session-eligibility.test.ts', 'tests/agent-session-inactivity.test.ts',
                       'tests/agent-session-presentation.test.ts',
                       'marketplace/plugins/devenv-workflow/pi/session-activity.ts',

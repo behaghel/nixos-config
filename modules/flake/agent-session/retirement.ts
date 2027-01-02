@@ -9,15 +9,8 @@ import { commonGitDirectory, git, gitRaw } from "./git.ts";
 import { inspectExactResource, type ExactInspectionContext } from "./inspection.ts";
 import { assertConfiguredWorktreePath, inspectActiveOperation, loadConfig, metadataPath, readMetadata } from "./sessions.ts";
 import { CliError, run } from "./runtime.ts";
-import type { ProgressReporter, SessionMetadata } from "./types.ts";
-
-export interface Target {
-	slug: string;
-	worktreePath: string;
-	metadataHash: string;
-	branches: Record<string, string>;
-	fingerprint: string;
-}
+import type { ProgressReporter, RetirementTarget as Target, SessionMetadata } from "./types.ts";
+export type { Target };
 
 export interface ProcessSnapshot {
 	observedAt: string;

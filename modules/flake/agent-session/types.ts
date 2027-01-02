@@ -123,6 +123,14 @@ export interface PresentationOptions {
 	verbose?: boolean;
 }
 
+export interface RetirementTarget {
+	slug: string;
+	worktreePath: string;
+	metadataHash: string;
+	branches: Record<string, string>;
+	fingerprint: string;
+}
+
 export interface BatchFinishOptions extends PresentationOptions {
 	inactiveFor: string;
 	inactiveMs: number;

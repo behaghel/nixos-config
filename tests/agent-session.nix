@@ -76,6 +76,10 @@ let
       ../modules/flake/agent-session/preferences.ts
     ];
   };
+  batchReceiptTests = capability {
+    name = "batch-receipt";
+    sources = [ ../modules/flake/agent-session/batch-receipt.ts ../modules/flake/agent-session/names.ts ];
+  };
   eligibilityTests = capability {
     name = "eligibility";
     sources = [ ../modules/flake/agent-session/eligibility.ts ];
@@ -103,11 +107,12 @@ let
   };
   combine = integration: pkgs.runCommand "agent-session-tests" {
     inherit (integration) AGENT_SESSION_TEST_CLI;
-    passthru = { inherit integration adoption argumentTests eligibilityTests gitTests inactivityTests ownershipTests presentationTests; };
+    passthru = { inherit integration adoption argumentTests batchReceiptTests eligibilityTests gitTests inactivityTests ownershipTests presentationTests; };
   } ''
     test -f ${integration}
     test -f ${adoption}
     test -f ${argumentTests}
+    test -f ${batchReceiptTests}
     test -f ${eligibilityTests}
     test -f ${gitTests}
     test -f ${inactivityTests}

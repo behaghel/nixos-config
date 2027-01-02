@@ -5593,7 +5593,7 @@ describe("guarded inactive batch finish", () => {
 			const { worktree: donePath } = startManagedSession(fixture, "done");
 			commitSessionWork(donePath);
 			const doneHead = git(donePath, "rev-parse", "HEAD");
-			for (const slug of ["changed", "late", "dirty", "live", "retained"]) expect(runCli(fixture.checkout, [slug, "create"]).status).toBe(0);
+			for (const slug of ["changed", "late", "dirty", "live", "retained"]) prepareFinishSession(fixture, slug);
 			for (const slug of ["done", "changed", "dirty", "live", "retained"]) backdateSession(fixture, slug);
 			writeFileSync(join(fixture.worktrees, "dirty", "WIP"), "keep\n");
 			const livePath = sessionMetadataPath(fixture.checkout, "live");
@@ -5618,6 +5618,7 @@ describe("guarded inactive batch finish", () => {
 			for (const invalid of [
 				[...common, "--expected", receipt, "--json"],
 				[...common, "--expected", `${receipt}x`, "--yes", "--json"],
+				[...common, "--expected", `${receipt}.extra`, "--yes", "--json"],
 				["batch", "finish", "--inactive-for", "8d", "--exclude", "retained", "--expected", receipt, "--yes", "--json"],
 				["batch", "finish", "--inactive-for", "7d", "--expected", receipt, "--yes", "--json"],
 			]) expect(runCli(fixture.checkout, invalid, env).status).toBe(64);
@@ -5716,9 +5717,11 @@ describe("guarded inactive batch finish", () => {
 	it("rechecks new live activity and ignored data rather than trusting eligibility alone", () => {
 		const fixture = createRepositoryFixture();
 		try {
-			startManagedSession(fixture, "live-after-preview");
-			expect(runCli(fixture.checkout, ["ignored-after-preview", "create"]).status).toBe(0);
-			for (const slug of ["live-after-preview", "ignored-after-preview"]) backdateSession(fixture, slug);
+			writeConfig(fixture.checkout, "true");
+			for (const slug of ["live-after-preview", "ignored-after-preview"]) {
+				prepareFinishSession(fixture, slug);
+				backdateSession(fixture, slug);
+			}
 			const common = ["batch", "finish", "--inactive-for", "7d"];
 			const receipt = JSON.parse(runCli(fixture.checkout, [...common, "--dry-run", "--json"]).stdout).receipt;
 			const path = sessionMetadataPath(fixture.checkout, "live-after-preview");
