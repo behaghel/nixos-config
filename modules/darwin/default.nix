@@ -1,9 +1,5 @@
 # Configuration common to all macOS systems
-{ flake, pkgs, lib, ... }:
-let
-  inherit (flake) inputs config;
-  inherit (inputs) self;
-in
+{ lib, ... }:
 {
   imports = [
     ../common/myusers.nix
@@ -15,7 +11,6 @@ in
   ];
 
   config = {
-    nixpkgs.overlays = import ../../overlays/default.nix { inherit inputs; };
     nix.settings = {
       substituters = lib.mkAfter [
         "https://emacs.cachix.org"

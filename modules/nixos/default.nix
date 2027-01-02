@@ -1,9 +1,9 @@
 # This is your nixos configuration.
 # For home configuration, see /modules/home/*
-{ flake, pkgs, lib, ... }:
+{ pkgs, lib, ... }:
 {
   imports = [
-    flake.inputs.self.nixosModules.common
+    ./common
     ./smtp2go.nix
   ];
   services.openssh.enable = true;

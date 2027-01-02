@@ -705,7 +705,7 @@ in
     execWheelOnly = true;
   };
 
-  myusers = [ "hub" ];
+  myusers.hub = ../../home/hub.nix;
 
   nix = {
     settings = {

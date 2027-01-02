@@ -1,12 +1,5 @@
-{ flake, config, pkgs, lib, ... }:
-let
-  inherit (flake) inputs;
-in
+{ config, pkgs, lib, ... }:
 {
-  imports = [
-    inputs.nix-index-database.homeModules.nix-index
-  ];
-
   # Garbage collect automatically every week
   nix.gc.automatic = true;
 
@@ -25,6 +18,5 @@ in
       enable = true;
       enableZshIntegration = true;
     };
-    nix-index-database.comma.enable = true;
   };
 }

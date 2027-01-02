@@ -229,13 +229,17 @@ modules = [
 | --- | --- |
 | `nixosModules.localNetwork`, `darwinModules.localNetwork` | Configure `hub.localNetwork`; no hosts are selected by default. |
 | `nixosModules.fonts`, `darwinModules.fonts` | Add the shared font selection. |
-| `nixosModules.managedUsers`, `darwinModules.managedUsers` | Import Home Manager's system module too. `myusers` defaults to empty. For selected users, pass the **consumer** source root as `specialArgs.flake.inputs.self` with `configurations/home/<name>.nix`. This does not grant Nix trust. |
+| `nixosModules.managedUsers`, `darwinModules.managedUsers` | Import Home Manager's system module too. `myusers` maps usernames to Home Manager modules or paths, e.g. `myusers.alice = ./profiles/alice.nix;`. No accounts or Nix trust are implicit. |
 | `darwinModules.utm-builder` | Optional local builder, disabled by default. |
 | `homeModules.me` | Home Manager identity options; sets `home.username` from `me.username`. |
+| `homeModules.dev` | Set `hub.devenv.package` to choose a pinned package; defaults to `pkgs.devenv`. |
+| `homeModules.nix` | Enables nix-index without requiring a database input. |
+| `lib.mkHomeProfile` | To retain the previous package order, replace `homeModules.default` with `(platform.lib.mkHomeProfile { nixIndexModule = inputs.nix-index-database.homeModules.nix-index; })` and set `programs.nix-index-database.comma.enable = true` in the profile. |
+| `lib.mkOverlays` | Set `nixpkgs.overlays = platform.lib.mkOverlays { inherit (inputs) emacs; };` to opt into the shared overlays on Darwin. |
 | `flakeModules.nixpkgs` | flake-parts package configuration. Supply `nixpkgs` and `emacs` inputs. Includes overlays, Darwin SDK settings and `allowUnfree = true`. |
 | `flakeModules.homeActivation` | flake-parts default Home Manager app. Supply `packages.<system>.activate` accepting `username@` and forwarded arguments. Receipts are opt-in. |
 
-See [the standalone consumer check](tests/module-api.nix) for examples. The existing aggregate modules and automatically discovered outputs are still available; some still expect the enclosing flake's inputs. The deployment flake owns host selection and activation policy.
+See [the standalone consumer check](tests/module-api.nix) for examples. When migrating from list-valued `myusers`, replace each name with an explicit profile binding. The Darwin default no longer selects overlays and the Home Manager default no longer selects a database input. Neither needs a `flake` module argument. The deployment flake owns host selection and activation policy.
 
 ## Adding NixOS Host Configurations
 

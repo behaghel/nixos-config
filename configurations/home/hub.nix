@@ -6,7 +6,7 @@ let
 in
 {
   imports = [
-    self.homeModules.default
+    (self.lib.mkHomeProfile { nixIndexModule = inputs.nix-index-database.homeModules.nix-index; })
     self.homeModules.emacs
     self.homeModules.password-store
     self.homeModules.linux-only
@@ -22,6 +22,7 @@ in
   home.packages = [ pkgs.devenv ];
 
   programs.gpg.useNixGPG = true;
+  programs.nix-index-database.comma.enable = true;
 
   hub.mail = {
     enable = true;

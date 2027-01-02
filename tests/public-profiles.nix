@@ -10,7 +10,7 @@ assert lib.assertMsg (builtins.attrNames self.darwinConfigurations == [ "example
 # The Linux host still imports hub. Helpers must not become standalone profiles.
 assert lib.assertMsg (builtins.attrNames homes == [ "example" "hub" ])
   "Unexpected public Home Manager profile";
-assert mac.myusers == [ "example" ];
+assert builtins.attrNames mac.myusers == [ "example" ];
 assert !(builtins.elem "example" mac.nix.settings.trusted-users);
 assert mac.home-manager.users.example.home.username == "example";
 assert homes.example.config.home.username == "example";
