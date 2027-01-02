@@ -295,6 +295,7 @@ export interface ExactInspectionContext {
 	root: string;
 	config: AgentSessionConfig;
 	configuredRoot: string;
+	primary?: string;
 	commonDirectory: string;
 	registrations: Set<string> | null;
 	recordsBySlug: Map<string, SessionMetadata>;
@@ -313,6 +314,7 @@ export function snapshotExactResources(root: string): ExactInspectionContext {
 	try {
 		const { primary, registrations } = worktreeRegistrations(root);
 		context.registrations = registrations;
+		context.primary = primary;
 		const topology = { primary, commonDirectory: context.commonDirectory };
 		for (const record of readMetadataInventory(root, topology)) {
 			context.recordsBySlug.set(record.slug, record);

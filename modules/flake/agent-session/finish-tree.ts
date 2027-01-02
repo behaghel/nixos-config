@@ -255,7 +255,7 @@ function applySessionTree(root: string, invocationRoot: string, slug: string, to
 					if (recovery?.resourceState === "absent") return { target, kind: "absent" as const };
 					const record = context.recordsBySlug.get(target.slug);
 					if (!record || record.sessionId !== target.sessionId || record.parentSessionId !== target.parentSessionId || record.version < 3) throw new CliError(`Tree ownership changed: ${target.slug}; approved parent ${target.parentSessionId ?? "root"}, current parent ${record ? record.parentSessionId ?? "root" : "unknown"}. Resource preserved.`);
-					if (recovery && residualRecord(root, target, recovery)) {
+					if (recovery && residualRecord(root, target, recovery, context)) {
 						for (const [branch, revision] of Object.entries(target.branches)) {
 							if (git(root, ["rev-parse", "--verify", `refs/heads/${branch}`]) !== revision) throw new CliError(`Branch evidence changed: ${branch}.`);
 						}

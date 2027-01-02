@@ -134,9 +134,15 @@ function applyBatch(root: string, invocationRoot: string, options: BatchFinishOp
 				const operate = (): Outcome => {
 					try {
 						const context = snapshotExactResources(root);
-						const exact = inspectExactResource(root, target.worktreePath, context);
-						if (exact.resourceState === "absent") return { ...base, outcome: "absent", reason: "confirmed-absence" };
-						if (journal.started(target) && residualRecord(root, target, exact)) return completeRemoval(root, target, true);
+						// An unchanged binding rules out confirmed absence. An unstarted
+						// target cannot need reconciliation. The candidate recheck below
+						// still inspects the exact checkout before any removal.
+						const started = journal.started(target);
+						if (started || context.problem || context.recordsBySlug.get(target.slug)?.worktreePath !== target.worktreePath) {
+							const exact = inspectExactResource(root, target.worktreePath, context);
+							if (exact.resourceState === "absent") return { ...base, outcome: "absent", reason: "confirmed-absence" };
+							if (started && residualRecord(root, target, exact, context)) return completeRemoval(root, target, true);
+						}
 						report(`recheck:${target.slug}`, "started");
 						const candidate = inspectCandidate(root, invocationRoot, target.slug, { ...batchSelection(target.slug, options, context), report });
 						report(`recheck:${target.slug}`, "completed", candidate.reason);

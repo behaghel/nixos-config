@@ -105,9 +105,14 @@ let
       ../modules/flake/agent-session/cleanup-preview.ts
     ];
   };
+  retirementJournalTests = capability {
+    name = "retirement-journal";
+    node = true;
+    sources = [ ../modules/flake/agent-session/retirement-journal.ts ];
+  };
   combine = integration: pkgs.runCommand "agent-session-tests" {
     inherit (integration) AGENT_SESSION_TEST_CLI;
-    passthru = { inherit integration adoption argumentTests batchReceiptTests eligibilityTests gitTests inactivityTests ownershipTests presentationTests; };
+    passthru = { inherit integration adoption argumentTests batchReceiptTests eligibilityTests gitTests inactivityTests ownershipTests presentationTests retirementJournalTests; };
   } ''
     test -f ${integration}
     test -f ${adoption}
@@ -118,6 +123,7 @@ let
     test -f ${inactivityTests}
     test -f ${ownershipTests}
     test -f ${presentationTests}
+    test -f ${retirementJournalTests}
     touch "$out"
   '';
 in
