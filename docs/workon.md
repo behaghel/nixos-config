@@ -21,9 +21,21 @@ agent directory; it is not installed automatically by Home Manager.
 
 For a second session to investigate part of an assignment while the first
 keeps working, see [local collaboration with remote-pi](../modules/home/pi/peer/README.md#local-collaboration-with-remote-pi).
-On F2400216, `as <slug> start` and `as <slug> resume` use `pi-peers` when the project pins a compatible agent-session and configures plain `pi`. Linked worktrees of one clone share discovery. Peer messages can start model turns with normal tools. The preference is checked on each invocation: use `AGENT_SESSION_PI_PEERS=0 as <slug> resume` to keep a private conversation isolated. Plain `pi` and `as <slug> launch` are unchanged.
+In this repository, trusted `as <slug> start` and `as <slug> resume` launches
+join the named `nixos-config` group by default. From another trusted project
+with compatible `agent-session`, use `as <slug> start --peer-group nixos-config`
+to join it explicitly. Peer messages can start model turns with normal tools.
+Use `as <slug> resume --no-peer` to stay private for one launch. Plain `pi` and
+`as <slug> launch` are unchanged. Direct launches do not use the legacy
+`pi-peers` contribution connector.
 
-For existing worktrees or older project pins, use `as <slug> run pi-peers`. For cross-project work, start both with `as <slug> run pi-peers --peer-group NAME`. Herdr still presents the sessions.
+PR babysitting is independent of group membership. This repository requests
+automatic babysitting for verified PRs targeting this repository only. Check
+`/remote-pi peers` for participants, `/pr auto` for the effective policy and
+`/pr list` for actual enrollment. See [Pi package setup](../modules/home/pi/goto-pr/README.md).
+
+For older project pins, use `as <slug> run pi-peers --peer-group nixos-config`.
+Herdr still presents the sessions.
 
 ### BÉPO navigation in Herdr
 
