@@ -143,12 +143,12 @@ function trackingStatus(worktree: string, branch: string) {
 	return { clean, publication, ahead, behind };
 }
 
-interface BranchSnapshot {
-	commonDirectory: string;
-	local: Set<string>;
-}
+// Inventory may fall back to a checkout's own refs. Exact resource inspection
+// must reject a foreign repository, even for detached or ambiguous HEAD.
+type CheckoutContext = { commonDirectory: string; local: Set<string> }
+	| { commonDirectory: string; requireMatch: true };
 
-function checkoutIdentity(worktree: string, snapshot?: BranchSnapshot) {
+function checkoutIdentity(worktree: string, snapshot?: CheckoutContext) {
 	const result = run("git", ["rev-parse", "--show-toplevel",
 		...(snapshot ? ["--path-format=absolute", "--git-common-dir"] : []), "--symbolic-full-name", "HEAD"], worktree);
 	// Ref names cannot contain newlines, but worktree paths can.
@@ -159,7 +159,12 @@ function checkoutIdentity(worktree: string, snapshot?: BranchSnapshot) {
 		const branch = ref.slice("refs/heads/".length);
 		if (!snapshot) return { root: paths, branch };
 		// Never apply the primary's refs to a replacement repository.
-		if (paths === `${worktree}\n${snapshot.commonDirectory}`) return { root: worktree, branch, local: snapshot.local };
+		if (paths === `${worktree}\n${snapshot.commonDirectory}`) {
+			return { root: worktree, branch, local: "local" in snapshot ? snapshot.local : undefined };
+		}
+	}
+	if (snapshot && "requireMatch" in snapshot && commonGitDirectory(worktree) !== snapshot.commonDirectory) {
+		throw new CliError("Managed metadata and native checkout identity do not agree.");
 	}
 	// Detached, unborn or ambiguous HEAD: retain the original conflict diagnostics.
 	const root = run("git", ["rev-parse", "--show-toplevel"], worktree);
@@ -171,7 +176,7 @@ export function inspectSession(
 	metadata: SessionMetadata,
 	defaultBranch = metadata.defaultBranch,
 	allowUnownedAttachedBranch = false,
-	snapshot?: BranchSnapshot,
+	snapshot?: CheckoutContext,
 ): SessionStatus {
 	if (!existsSync(metadata.worktreePath)) {
 		return {
@@ -367,10 +372,12 @@ export function inspectExactResource(root: string, path: string, sharedContext?:
 		} else if (recorded && evidence.registered && evidence.filesystem === "present") {
 			const metadata = ownRecord!;
 			assertConfiguredWorktreePath(root, config, metadata);
-			if (canonicalResourcePath(metadata.worktreePath) !== worktreePath || commonGitDirectory(worktreePath) !== context.commonDirectory) {
+			if (canonicalResourcePath(metadata.worktreePath) !== worktreePath) {
 				throw new CliError("Managed metadata and native checkout identity do not agree.");
 			}
-			const status = inspectSession(metadata);
+			const status = inspectSession(metadata, metadata.defaultBranch, false, {
+				commonDirectory: context.commonDirectory, requireMatch: true,
+			});
 			sessions.push(status);
 			resourceState = statusCannotOperate(status) ? "inconsistent" : "present";
 			problem = status.problem;
