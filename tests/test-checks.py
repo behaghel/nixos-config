@@ -48,6 +48,7 @@ class CheckTests(unittest.TestCase):
                      b'tests/agent-session-inactivity.test.ts',
                      b'tests/agent-session-ownership.test.ts',
                      b'tests/agent-session-presentation.test.ts',
+                     b'tests/agent-session-retirement-journal.test.ts',
                      b'tests/agent-session-repository.ts'):
             with patch('subprocess.check_output', side_effect=[
                 b'', path + b'\0', 'aarch64-darwin',

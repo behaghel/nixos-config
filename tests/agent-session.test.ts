@@ -5612,7 +5612,15 @@ describe("guarded inactive batch finish", () => {
 			const executable = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 			const removals = join(fixture.root, "removals");
 			const unrelated = join(fixture.root, "unrelated-inspected");
-			writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$PWD" in */late) printf blocked > ${tomlString(unrelated)}; exit 97;; esac\nif [ "$1 $2" = "worktree remove" ]; then printf '%s\\n' "$*" >> ${tomlString(removals)}; fi\nexec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
+			const probes = join(fixture.root, "apply-probes");
+			writeFileSync(join(bin, "git"), `#!/bin/sh
+case "$PWD" in */late) printf blocked > ${tomlString(unrelated)}; exit 97;; esac
+case "$1 $2" in
+  '--no-optional-locks status') echo "$3 $PWD" >> ${tomlString(probes)} ;;
+  'worktree remove') echo remove >> ${tomlString(probes)}; printf '%s\\n' "$*" >> ${tomlString(removals)} ;;
+  'worktree list'|'rev-parse --git-common-dir') echo "$*" >> ${tomlString(probes)} ;;
+esac
+exec ${tomlString(executable)} "$@"\n`, { mode: 0o755 });
 			const env = { PATH: `${bin}:${process.env.PATH}` };
 			const args = [...common, "--expected", receipt, "--yes", "--json"];
 			for (const invalid of [
@@ -5635,6 +5643,21 @@ describe("guarded inactive batch finish", () => {
 			const outcomes = Object.fromEntries(result.resources.map((resource: { slug: string; outcome: string }) => [resource.slug, resource.outcome]));
 			expect(outcomes.done).toBe("finished");
 			expect(outcomes.changed).toBe("refused");
+			const calls = readFileSync(probes, "utf8").trim().split("\n");
+			// One tracking inspection per target, plus detailed dirty evidence.
+			const worktrees = realpathSync(fixture.worktrees);
+			for (const slug of ["done", "changed"]) {
+				expect(calls.filter(call => call === `--porcelain=v2 ${join(worktrees, slug)}`)).toHaveLength(1);
+			}
+			expect(calls).toContain(`--porcelain=v1 ${join(worktrees, "changed")}`);
+			// Reuse topology for residual metadata, then rediscover it after unlink.
+			const removal = calls.indexOf("remove");
+			expect(removal).toBeGreaterThan(-1);
+			expect(calls.slice(removal + 1, removal + 6)).toEqual([
+				"rev-parse --git-common-dir", "worktree list --porcelain -z",
+				"rev-parse --git-common-dir", // resolve the unlink path independently
+				"rev-parse --git-common-dir", "worktree list --porcelain -z",
+			]);
 			expect(existsSync(join(fixture.worktrees, "done"))).toBe(false);
 			expect(git(fixture.checkout, "rev-parse", "agent/done")).toBe(doneHead);
 			expect(readFileSync(join(fixture.worktrees, "changed", "new-work"), "utf8")).toBe("preserve\n");

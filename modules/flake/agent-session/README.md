@@ -2033,7 +2033,8 @@ The CLI dispatches to these modules:
 | `batch.ts` | Inactive-batch preview, locked reinspection and removal |
 | `batch-receipt.ts` | Batch receipt validation and comparison against fresh inspection |
 | `eligibility.ts` | Cleanup blocker priority and permission to prepare a review snapshot |
-| `retirement.ts` | Shared worktree evidence, removal journaling, and confirmation of native removal |
+| `retirement.ts` | Shared worktree evidence and confirmation of native removal |
+| `retirement-journal.ts` | Durable removal starts and checks for unchanged residual records |
 | `scoped-finish-review.ts` | Plain named finish and **Finish marked** review, selection, and progress display |
 | `scoped-finish.ts` | Scoped cleanup inspection, rechecks under the operation lock, and local removal |
 | `finish-guards.ts` | Shared worktree safeguards and native Git cleanup errors |
@@ -2078,7 +2079,7 @@ wake. The fixture skips when `PI_PRS_TEST_DIR` is unset.
 
 `check agent-session` requires independently cached argument, batch receipt,
 eligibility, Git adapter, inactivity, ownership,
-presentation, packaged CLI integration and repository adoption tests (including templates).
+presentation, retirement journal, packaged CLI integration and repository adoption tests (including templates).
 Git and CLI tests share fixture code, not writable repositories. Ownership tests
 check ancestry and branch claims without invoking Git or building the CLI.
 Run an individual capability directly with its test file:
@@ -2091,6 +2092,7 @@ devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-el
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-inactivity.test.ts
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-ownership.test.ts
 devenv -q --profile agent-session-tests shell -- node --test tests/agent-session-presentation.test.ts
+devenv -q --profile agent-session-tests shell -- node --test tests/agent-session-retirement-journal.test.ts
 ```
 
 CLI integration runs Node against disposable remotes and covers creation,

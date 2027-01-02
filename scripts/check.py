@@ -45,7 +45,7 @@ SOURCES = {
                       'tests/agent-session-arguments.test.ts', 'tests/agent-session-ownership.test.ts',
                       'tests/agent-session-batch-receipt.test.ts',
                       'tests/agent-session-eligibility.test.ts', 'tests/agent-session-inactivity.test.ts',
-                      'tests/agent-session-presentation.test.ts',
+                      'tests/agent-session-presentation.test.ts', 'tests/agent-session-retirement-journal.test.ts',
                       'marketplace/plugins/devenv-workflow/pi/session-activity.ts',
                       'templates/*', 'devenv.nix', 'AGENTS.md', '.gitignore'),
     'aws-session-once': ('modules/home/darwin/aws-session-once/*',

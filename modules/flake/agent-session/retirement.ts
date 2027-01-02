@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { matchesResidualRecord, openJournal } from "./retirement-journal.ts";
 import { join } from "node:path";
 import { sessionCommand } from "./arguments.ts";
 import { activityBlocker, completeActivity, type ActivityEvidence } from "./inactivity.ts";
 import { canSnapshot, cleanupDecision, type CleanupBlocker } from "./eligibility.ts";
 import { inspectIgnoredData, ignoredDataProblem, type IgnoredDataInspection } from "./artifacts.ts";
 import { commonGitDirectory, git, gitRaw } from "./git.ts";
-import { inspectExactResource, type ExactInspectionContext } from "./inspection.ts";
-import { assertConfiguredWorktreePath, inspectActiveOperation, loadConfig, metadataPath, readMetadata } from "./sessions.ts";
+import { inspectExactResource, snapshotExactResources, type ExactInspectionContext } from "./inspection.ts";
+import { assertConfiguredWorktreePath, inspectActiveOperation, loadConfig, metadataPath, metadataReader, readMetadata } from "./sessions.ts";
 import { CliError, run } from "./runtime.ts";
 import type { ProgressReporter, RetirementTarget as Target, SessionMetadata } from "./types.ts";
 export type { Target };
@@ -259,57 +260,16 @@ export function inspectCandidate(root: string, invocationRoot: string, slug: str
 	return finish();
 }
 
-interface Journal {
-	version: 1;
-	receiptHash: string;
-	started: Record<string, string>;
-}
-
 export function journalStore(root: string, targets: readonly Target[], token: string) {
-	const directory = join(commonGitDirectory(root), "agent-session", "retirements");
-	const receiptHash = hash(token);
-	const path = join(directory, `${receiptHash}.json`);
-	let journal: Journal = { version: 1, receiptHash, started: {} };
-	try {
-		const stat = lstatSync(directory);
-		if (!stat.isDirectory() || stat.isSymbolicLink()) throw new CliError("Invalid retirement journal directory.");
-		try {
-			const file = lstatSync(path);
-			if (!file.isFile() || file.isSymbolicLink()) throw new CliError("Invalid retirement journal file.");
-			const value = JSON.parse(readFileSync(path, "utf8")) as Journal;
-			if (value.version !== 1 || value.receiptHash !== receiptHash || !value.started || typeof value.started !== "object" || Array.isArray(value.started) ||
-				Object.entries(value.started).some(([slug, fingerprint]) => !targets.some((target) => target.slug === slug && target.fingerprint === fingerprint))) throw new CliError("Invalid retirement journal content.");
-			journal = value;
-		} catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-	} catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-	return {
-		started: (target: Target) => journal.started[target.slug] === target.fingerprint,
-		start: (target: Target) => {
-			mkdirSync(directory, { recursive: true });
-			if (!lstatSync(directory).isDirectory() || lstatSync(directory).isSymbolicLink()) throw new CliError("Invalid retirement journal directory.");
-			journal.started[target.slug] = target.fingerprint;
-			const temporary = `${path}.tmp.${process.pid}`;
-			let fd: number | undefined;
-			try {
-				fd = openSync(temporary, "wx", 0o600);
-				writeFileSync(fd, `${JSON.stringify(journal)}\n`);
-				fsyncSync(fd);
-				closeSync(fd); fd = undefined;
-				renameSync(temporary, path);
-				const directoryFd = openSync(directory, "r");
-				try { fsyncSync(directoryFd); } finally { closeSync(directoryFd); }
-			} finally {
-				if (fd !== undefined) closeSync(fd);
-				rmSync(temporary, { force: true });
-			}
-		},
-	};
+	return openJournal(join(commonGitDirectory(root), "agent-session", "retirements"), targets, token);
 }
 
-export function residualRecord(root: string, target: Target, exact: ReturnType<typeof inspectExactResource>): boolean {
-	return exact.resourceState === "inconsistent" && exact.evidence.filesystem === "absent" && exact.evidence.registered === false &&
-		exact.bindingSlugs.length === 1 && exact.bindingSlugs[0] === target.slug && metadataHash(root, target.slug) === target.metadataHash &&
-		readMetadata(root, target.slug).worktreePath === target.worktreePath;
+export function residualRecord(root: string, target: Target, exact: ReturnType<typeof inspectExactResource>, context: ExactInspectionContext): boolean {
+	// Reuse only path discovery from this inspection. Read both the bytes and
+	// the validated record again; never authorize unlink from cached metadata.
+	return matchesResidualRecord(target, exact,
+		() => metadataHash(root, target.slug, context.commonDirectory),
+		() => metadataReader(root, context).read(target.slug).worktreePath);
 }
 
 // Call only after the workflow has revalidated its approval and journaled the start.
@@ -322,8 +282,9 @@ export function removeRetirementWorktree(root: string, target: Target): Outcome 
 
 export function completeRemoval(root: string, target: Target, reconciled: boolean): Outcome {
 	const base = { slug: target.slug, worktreePath: target.worktreePath };
-	const exact = inspectExactResource(root, target.worktreePath);
-	if (!residualRecord(root, target, exact)) return { ...base, outcome: "uncertain", reason: "residual-evidence-changed", problem: exact.problem ?? "Expected unique unchanged metadata and confirmed native/filesystem absence." };
+	const context = snapshotExactResources(root);
+	const exact = inspectExactResource(root, target.worktreePath, context);
+	if (!residualRecord(root, target, exact, context)) return { ...base, outcome: "uncertain", reason: "residual-evidence-changed", problem: exact.problem ?? "Expected unique unchanged metadata and confirmed native/filesystem absence." };
 	for (const [branch, revision] of Object.entries(target.branches)) {
 		if (git(root, ["rev-parse", "--verify", `refs/heads/${branch}`]) !== revision) return { ...base, outcome: "uncertain", reason: "branch-evidence-changed" };
 	}
