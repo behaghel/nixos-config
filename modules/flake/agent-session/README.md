@@ -1613,8 +1613,8 @@ for the worktree or an ancestor. The nearest decision wins. If trust or the
 profile is missing, the launcher warns and opens plain Pi. A new trust decision
 made inside Pi takes effect at the next managed launch. Check `/remote-pi peers`
 to verify actual participants. `AGENT_SESSION_PI_PEERS=0` opts out for the
-invocation. Direct launches do not currently start the optional contribution
-connector.
+invocation. The [optional personal contribution connector](../../home/pi/peer/README.md#optional-personal-contribution-integration)
+is separate from peer discovery.
 
 Choose a group explicitly even without repository peer settings:
 
@@ -1655,9 +1655,8 @@ to prevent automatic enablement by repositories. In descending priority:
 
 The repository's named group applies whenever peers are enabled without an
 explicit group. Otherwise discovery uses the clone. The legacy environment
-opt-in alone still selects [pi-peers](../../home/pi/peer/README.md#local-collaboration-with-remote-pi).
-If that executable is missing the session warns and opens plain Pi. A process
-that has already launched is never retried. None of these settings changes
+opt-in uses the same direct launch and saved trust checks. A process that
+has already launched is never retried. None of these settings changes
 `launch`, `run`, `--no-agent`, sandbox profiles or custom agent commands.
 
 ### PR babysitting defaults
@@ -1674,8 +1673,8 @@ this default. Only configured launches of plain Pi check `pi --offline --help`
 for the `--pr-auto` flag. This loads extension help, not a second conversation.
 If trust or support is missing, the launcher warns and omits the flag; Pi's
 own preferences still apply. In particular, an unsupported `"off"` is not a
-guarantee against enrollment. With both features enabled, managed launches
-load Remote Pi directly rather than passing new flags to `pi-peers`.
+guarantee against enrollment. Missing peer support does not suppress the PR
+default, and an unavailable PR flag does not disable peers.
 
 `as demo doctor --verbose` shows the repository request without executing Pi.
 Use `/pr auto` inside Pi to see the effective choice and `/pr list` to verify

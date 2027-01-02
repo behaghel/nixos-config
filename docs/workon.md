@@ -26,16 +26,18 @@ join the named `nixos-config` group by default. From another trusted project
 with compatible `agent-session`, use `as <slug> start --peer-group nixos-config`
 to join it explicitly. Peer messages can start model turns with normal tools.
 Use `as <slug> resume --no-peer` to stay private for one launch. Plain `pi` and
-`as <slug> launch` are unchanged. Direct launches do not use the legacy
-`pi-peers` contribution connector.
+`as <slug> launch` are unchanged. See [personal contribution setup](../modules/home/pi/peer/README.md#optional-personal-contribution-integration)
+for the optional connector.
 
 PR babysitting is independent of group membership. This repository requests
 automatic babysitting for verified PRs targeting this repository only. Check
 `/remote-pi peers` for participants, `/pr auto` for the effective policy and
 `/pr list` for actual enrollment. See [Pi package setup](../modules/home/pi/goto-pr/README.md).
 
-For older project pins, use `as <slug> run pi-peers --peer-group nixos-config`.
-Herdr still presents the sessions.
+Before removing the old Home Manager launcher, check older project pins.
+If `agent-session` still delegates to `pi-peers`, upgrade the project pin or
+use `AGENT_SESSION_PI_PEERS=0` to launch without peers. Herdr still presents
+the sessions.
 
 ### BÉPO navigation in Herdr
 
