@@ -2030,7 +2030,9 @@ The CLI dispatches to these modules:
 | `finish.ts` | Explicit single-session inspection, approval, and removal |
 | `finish-bulk.ts` | Repository-wide finish selection, review, and reporting; reuses explicit single-session inspection and removal |
 | `finish-tree.ts` | Recorded descendant selection, recursive review, and tree receipt verification |
-| `batch.ts` | Inactivity selection and inactive-batch receipt verification |
+| `batch.ts` | Inactive-batch preview, locked reinspection and removal |
+| `batch-receipt.ts` | Batch receipt validation and comparison against fresh inspection |
+| `eligibility.ts` | Cleanup blocker priority and permission to prepare a review snapshot |
 | `retirement.ts` | Shared worktree evidence, removal journaling, and confirmation of native removal |
 | `scoped-finish-review.ts` | Plain named finish and **Finish marked** review, selection, and progress display |
 | `scoped-finish.ts` | Scoped cleanup inspection, rechecks under the operation lock, and local removal |
@@ -2074,7 +2076,8 @@ persisted watches through start and resume. Model tool events and GitHub
 responses are synthetic. It neither creates live PRs nor tests a background
 wake. The fixture skips when `PI_PRS_TEST_DIR` is unset.
 
-`check agent-session` requires independently cached argument, Git adapter, inactivity, ownership,
+`check agent-session` requires independently cached argument, batch receipt,
+eligibility, Git adapter, inactivity, ownership,
 presentation, packaged CLI integration and repository adoption tests (including templates).
 Git and CLI tests share fixture code, not writable repositories. Ownership tests
 check ancestry and branch claims without invoking Git or building the CLI.
@@ -2083,6 +2086,8 @@ Run an individual capability directly with its test file:
 ```sh
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-arguments.test.ts
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-git.test.ts
+devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-batch-receipt.test.ts
+devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-eligibility.test.ts
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-inactivity.test.ts
 devenv -q --profile agent-session-tests shell -- bun test tests/agent-session-ownership.test.ts
 devenv -q --profile agent-session-tests shell -- node --test tests/agent-session-presentation.test.ts

@@ -1,28 +1,16 @@
-import { createHash } from "node:crypto";
+import { decodeReceipt, encodeReceipt, replayRefusal } from "./batch-receipt.ts";
 import { assertPrimaryCheckout, ensureClean } from "./git.ts";
 import { inspectExactResource, snapshotExactResources, type ExactInspectionContext } from "./inspection.ts";
 import { listedActivity, sessionActivityTree } from "./inactivity.ts";
-import { discoverManagedWorktrees, loadConfig, metadataSlugs, validateSlug, withOperationLock } from "./sessions.ts";
+import { discoverManagedWorktrees, loadConfig, metadataSlugs, withOperationLock } from "./sessions.ts";
 import { CliError, progressReporter, withInspection, writeCommandResult, type InspectionProgress } from "./runtime.ts";
 import { BatchOutput } from "./batch-output.ts";
 import { BatchPreview } from "./batch-preview.ts";
 import {
 	captureProcesses, completeRemoval, inspectCandidate, journalStore, removeRetirementWorktree, residualRecord, rootKey,
-	type Candidate, type Outcome, type ProcessSnapshot, type Target,
+	type Candidate, type Outcome, type ProcessSnapshot,
 } from "./retirement.ts";
 import type { BatchFinishOptions, ProgressReporter, SessionMetadata } from "./types.ts";
-
-const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-
-interface Receipt {
-	version: 1;
-	rootKey: string;
-	observedAt: string;
-	inactiveMs: number;
-	exclusions: string[];
-	keepBranch: true;
-	targets: Target[];
-}
 
 interface ActivityProjection {
 	nodes: Map<string, ReturnType<typeof sessionActivityTree>[number]>;
@@ -53,32 +41,6 @@ function batchSelection(slug: string, options: BatchFinishOptions, context: Exac
 			return listedActivity(metadata, now, options.inactiveMs, nodes.get(metadata.slug), problem);
 		},
 	};
-}
-
-function encodeReceipt(receipt: Receipt): string {
-	const body = Buffer.from(JSON.stringify(receipt)).toString("base64url");
-	return `batch-v1.${body}.${hash(body)}`;
-}
-
-function decodeReceipt(root: string, options: BatchFinishOptions): Receipt {
-	try {
-		const [prefix, body = "", checksum] = options.expected!.split(".");
-		if (prefix !== "batch-v1" || body.length > 2_000_000 || hash(body) !== checksum) throw new Error("Invalid checksum.");
-		const value: Receipt = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
-		if (value.version !== 1 || value.keepBranch !== true || value.rootKey !== rootKey(root) ||
-			!Number.isFinite(Date.parse(value.observedAt)) || value.inactiveMs !== options.inactiveMs ||
-			JSON.stringify(value.exclusions) !== JSON.stringify(options.exclusions) || !Array.isArray(value.targets) || value.targets.length > 10000) throw new Error("Preview context does not match.");
-		const slugs = new Set<string>(), paths = new Set<string>();
-		for (const target of value.targets) {
-			validateSlug(target.slug);
-			if (slugs.has(target.slug) || paths.has(target.worktreePath) || options.exclusions.includes(target.slug) ||
-				typeof target.worktreePath !== "string" || !/^[a-f0-9]{64}$/.test(target.fingerprint) || !/^[a-f0-9]{64}$/.test(target.metadataHash) ||
-				!target.branches || typeof target.branches !== "object" || Array.isArray(target.branches) || !Object.keys(target.branches).length ||
-				Object.values(target.branches).some((revision) => !/^[a-f0-9]{40,64}$/.test(revision))) throw new Error("Invalid preview selection.");
-			slugs.add(target.slug); paths.add(target.worktreePath);
-		}
-		return value;
-	} catch (error) { throw new CliError(`Invalid or mismatched batch receipt; obtain a fresh preview. ${String(error)}`, 64); }
 }
 
 export function batchFinish(root: string, invocationRoot: string, options: BatchFinishOptions): number {
@@ -156,7 +118,7 @@ export function batchFinish(root: string, invocationRoot: string, options: Batch
 function applyBatch(root: string, invocationRoot: string, options: BatchFinishOptions, progress: InspectionProgress): number {
 	if (options.verbose) progress.flush();
 	const report: ProgressReporter = options.json || options.verbose ? progressReporter("batch finish", options.json) : () => {};
-	const receipt = decodeReceipt(root, options);
+	const receipt = decodeReceipt(options, () => rootKey(root));
 	const display = options.json ? undefined : new BatchOutput(receipt.targets, options);
 	progress.flush(); display?.start();
 	let resources: Outcome[];
@@ -179,8 +141,8 @@ function applyBatch(root: string, invocationRoot: string, options: BatchFinishOp
 						const candidate = inspectCandidate(root, invocationRoot, target.slug, { ...batchSelection(target.slug, options, context), report });
 						report(`recheck:${target.slug}`, "completed", candidate.reason);
 						const { snapshot: _snapshot, ...inspection } = candidate;
-						if (candidate.reason !== "eligible") return { ...base, outcome: "refused", reason: candidate.reason, problem: candidate.problem, inspection };
-						if (candidate.snapshot?.fingerprint !== target.fingerprint || candidate.worktreePath !== target.worktreePath) return { ...base, outcome: "refused", reason: "changed-since-preview", inspection };
+						const refusal = replayRefusal(target, candidate);
+						if (refusal) return { ...base, outcome: "refused", ...refusal, inspection };
 						journal.start(target);
 						display?.removing(target.slug);
 						return removeRetirementWorktree(root, target);

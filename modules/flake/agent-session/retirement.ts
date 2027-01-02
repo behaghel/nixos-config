@@ -3,20 +3,14 @@ import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, rea
 import { join } from "node:path";
 import { sessionCommand } from "./arguments.ts";
 import { activityBlocker, completeActivity, type ActivityEvidence } from "./inactivity.ts";
+import { canSnapshot, cleanupDecision, type CleanupBlocker } from "./eligibility.ts";
 import { inspectIgnoredData, ignoredDataProblem, type IgnoredDataInspection } from "./artifacts.ts";
 import { commonGitDirectory, git, gitRaw } from "./git.ts";
 import { inspectExactResource, type ExactInspectionContext } from "./inspection.ts";
 import { assertConfiguredWorktreePath, inspectActiveOperation, loadConfig, metadataPath, readMetadata } from "./sessions.ts";
 import { CliError, run } from "./runtime.ts";
-import type { ProgressReporter, SessionMetadata } from "./types.ts";
-
-export interface Target {
-	slug: string;
-	worktreePath: string;
-	metadataHash: string;
-	branches: Record<string, string>;
-	fingerprint: string;
-}
+import type { ProgressReporter, RetirementTarget as Target, SessionMetadata } from "./types.ts";
+export type { Target };
 
 export interface ProcessSnapshot {
 	observedAt: string;
@@ -29,7 +23,7 @@ export interface Candidate {
 	worktreePath?: string;
 	reason: string;
 	problem?: string;
-	blockers: { reason: string; problem?: string }[];
+	blockers: CleanupBlocker[];
 	inspectionComplete: boolean;
 	activity?: ActivityEvidence;
 	ignoredData?: IgnoredDataInspection;
@@ -196,13 +190,7 @@ export function inspectCandidate(root: string, invocationRoot: string, slug: str
 }: CandidateInspection = {}): Candidate {
 	const candidate: Candidate = { slug, reason: "eligible", blockers: [], inspectionComplete: true };
 	const block = (reason: string, problem?: string) => candidate.blockers.push({ reason, ...(problem ? { problem } : {}) });
-	const finish = () => {
-		const priority = ["excluded", "invoking-worktree", "unresolved-resource", "dirty", "uncertain-operation", "live-operation", "unknown-process-evidence", "live-cwd", "other-owner", "ignored-local-data", "unknown-activity", "recent-activity", "worktree-locked", "submodules", "unresolved-evidence"];
-		candidate.blockers.sort((a, b) => priority.indexOf(a.reason) - priority.indexOf(b.reason));
-		candidate.reason = candidate.blockers[0]?.reason ?? "eligible";
-		if (candidate.blockers.length) candidate.problem = candidate.blockers.map((item) => item.problem ?? item.reason).join("; ");
-		return candidate;
-	};
+	const finish = () => ({ ...candidate, ...cleanupDecision(candidate.blockers, candidate.inspectionComplete) });
 	if (excluded) {
 		block("excluded"); candidate.inspectionComplete = false;
 		return finish();
@@ -257,7 +245,7 @@ export function inspectCandidate(root: string, invocationRoot: string, slug: str
 		candidate.processEvidence = { observedAt: activity.snapshot.observedAt, source: processes ? "preview-snapshot" : "apply-recheck", pids: activity.pids, operations: activity.operations, ...(activity.snapshot.problem ? { problem: activity.snapshot.problem } : {}) };
 		if (activity.snapshot.problem) candidate.inspectionComplete = false;
 		for (const blocker of activity.blockers) block(blocker.reason, blocker.problem);
-		if (candidate.blockers.every(({ reason }) => reviewDirty && reason === "dirty")) {
+		if (canSnapshot(candidate.blockers, candidate.inspectionComplete, reviewDirty)) {
 			const branches = Object.fromEntries([...new Set([...status.ownedBranches, status.currentBranch!])].sort()
 				.map((branch) => [branch, git(root, ["rev-parse", "--verify", `refs/heads/${branch}`])]));
 			const snapshot = { slug, worktreePath: metadata.worktreePath, metadataHash: metadataHash(root, slug, sharedContext?.commonDirectory), branches };
